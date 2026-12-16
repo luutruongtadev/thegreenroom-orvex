@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+ xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+ xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+ xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:orvex:examples">
+  <bpmn:process id="Invoice" isExecutable="true">
+    <bpmn:startEvent id="Received"/>
+    <bpmn:serviceTask id="Check" name="Check invoice">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="check-invoice" retries="3"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Approve" name="Approve payment"/>
+    <bpmn:endEvent id="Done"/>
+    <bpmn:sequenceFlow id="a" sourceRef="Received" targetRef="Check"/>
+    <bpmn:sequenceFlow id="b" sourceRef="Check" targetRef="Approve"/>
+    <bpmn:sequenceFlow id="c" sourceRef="Approve" targetRef="Done"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram">
+    <bpmndi:BPMNPlane id="Plane" bpmnElement="Invoice">
+      <bpmndi:BPMNShape id="Received_di" bpmnElement="Received">
+        <dc:Bounds x="130" y="182" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Check_di" bpmnElement="Check">
+        <dc:Bounds x="250" y="160" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Approve_di" bpmnElement="Approve">
+        <dc:Bounds x="440" y="160" width="100" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Done_di" bpmnElement="Done">
+        <dc:Bounds x="630" y="182" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="a_di" bpmnElement="a">
+        <di:waypoint x="166" y="200"/>
+        <di:waypoint x="250" y="200"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="b_di" bpmnElement="b">
+        <di:waypoint x="350" y="200"/>
+        <di:waypoint x="440" y="200"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="c_di" bpmnElement="c">
+        <di:waypoint x="540" y="200"/>
+        <di:waypoint x="630" y="200"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

@@ -1,0 +1,23 @@
+# Ghi chú nghiên cứu và quyết định kiến trúc
+
+Cơ sở đối chiếu là tài liệu Camunda 8.10 đã đọc trong giai đoạn khởi tạo. Các liên kết tài liệu có thể chuyển sang bản mới. Đánh dấu phiên bản khi tái kiểm tra.
+
+## Camunda và các lựa chọn
+
+- Camunda 7 CE đã EOL. Camunda 8 Self-Managed dùng miễn phí cho phát triển, production cần Enterprise theo chính sách công bố. Kiểm tra từng giấy phép trước khi phân phối thành phần Camunda. [C7](https://github.com/camunda/camunda-bpm-platform) · [Pricing](https://camunda.com/pricing/) · [Licenses](https://docs.camunda.io/docs/reference/licenses/)
+- Zeebe định tuyến command tới partition, sao chép log bằng Raft, cập nhật state cục bộ và snapshot. Xử lý tuần tự trong partition giúp bảo toàn thứ tự. Tải lệch, độ trễ commit, IOPS và quorum có thể giới hạn thông lượng. Exporter tạo độ trễ giữa cập nhật runtime và truy vấn. Xác định nút thắt bằng profile trước khi đổi ngôn ngữ. [Sizing](https://docs.camunda.io/docs/components/best-practices/architecture/sizing-self-managed/)
+- Từ 8.8 broker, gateway, Operate, Tasklist và Identity hợp nhất trong Orchestration Cluster. Từ 8.9 PostgreSQL dùng được làm secondary storage. Optimize vẫn cần Elasticsearch/OpenSearch. Hướng dẫn HA đề xuất ít nhất ba broker qua ba vùng khả dụng. [Production RDBMS](https://docs.camunda.io/docs/self-managed/deployment/manual/rdbms/rdbms-production-architecture/)
+- Nếu ưu tiên chuyển C7 nhanh, so với [Operaton](https://github.com/operaton/operaton) và [CIB seven](https://github.com/cibseven/cibseven). Nếu cần BPMN/DMN/CMMN trưởng thành, thử [Flowable](https://www.flowable.com/open-source). Ba engine dùng Apache 2.0. Camunda cũng có [công cụ migration](https://docs.camunda.io/docs/guides/migrating-from-camunda-7/migration-tooling/). Nghiên cứu Temporal, Restate, River và DBOS về durable execution và job queue. Rà giấy phép theo commit trước khi lấy code.
+
+## Đã chọn cho giai đoạn 1
+
+Go cho CLI và compiler dùng chung. Gin phục vụ HTTP và Studio. bpmn-js chỉnh sửa file. Parse theo namespace, tách đồ thị khỏi DI. Kế hoạch preview sắp xếp topo trong O(V+E), giả định mọi nhánh parallel đều chạy. Không suy diễn tính hợp lệ khi deploy từ kết quả preview.
+
+## Đề xuất cho runtime
+
+- Modular monolith Go, pgx, PostgreSQL, một binary kèm tài nguyên UI khi đóng gói. Rust chỉ cân nhắc cho điểm nóng CPU hoặc bộ nhớ đã đo. JVM, GC và network là các biến cần đo riêng.
+- Definition bất biến theo version. Instance lưu business key, version, revision, token, variables có scope. Đưa instance sẵn sàng vào worker pool hữu hạn. Tuần tự hóa cập nhật một instance bằng revision hoặc row lock. Tránh giữ goroutine cho từng instance chờ.
+- Một transaction ghi trạng thái, lịch sử nghiệp vụ, timer/job và outbox tại điểm chờ. Giữ I/O bên ngoài transaction. Đọc trạng thái ngay sau commit từ primary. Tách truy vấn thống kê khi tranh tài nguyên với runtime.
+- Nhận job bằng SKIP LOCKED, lease có thời hạn và fencing token. ACK sau commit. Giao ít nhất một lần, chống lặp bằng khóa ổn định tại hệ thống đích. LISTEN/NOTIFY để đánh thức, quét bù khi mất tín hiệu. [Ngữ nghĩa job Zeebe](https://docs.camunda.io/docs/components/concepts/job-workers/)
+- Gin cho REST, SSE cho màn hình vận hành. gRPC + Protobuf cho worker. Thử unary trước, đo stream hai chiều, credit theo capacity, reconnect và batch có giới hạn thời gian. Zeebe đã dùng gRPC. Kích thước JSON variables và số lần commit có thể quan trọng hơn giao thức.
+- Camunda đã có AI Agent, MCP, Copilot và đánh giá agent. Đo giá trị của ngân sách trên từng hồ sơ, model local/BYOK, trace và phê duyệt. Tách replay khỏi dịch vụ thật, ẩn dữ liệu nhạy cảm, ghi lại phiên bản model và policy. [Agentic orchestration](https://docs.camunda.io/docs/components/agentic-orchestration/overview/)
