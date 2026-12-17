@@ -37,8 +37,10 @@ type Case struct {
 	Now       int64
 }
 type Mock struct {
-	Seconds int64
-	Output  map[string]any
+	// Additional message deliveries, in seconds from subscription creation.
+	RepeatAt []int64 `json:",omitempty"`
+	Seconds  int64
+	Output   map[string]any
 }
 type Policy struct{ When, Require string }
 type Trace struct {
@@ -111,17 +113,27 @@ func Compile(src Source, types map[string]string) (Program, error) {
 	for _, sc := range p.Scopes {
 		m.scopeMap[sc.ID] = sc
 		if !sc.Event {
-			m.opens[sc.Entry], m.closes[sc.Exit] = sc.ID, sc.ID
+			m.opens[sc.Entry] = sc.ID
+		}
+		if sc.Exit != "" {
+			m.closes[sc.Exit] = sc.ID
 		}
 	}
 	if err := m.scopes(); err != nil {
 		return Program{}, err
 	}
+	seenBoundary := map[[2]string]bool{}
 	for _, s := range p.Steps {
 		if s.Event() && m.nodes[s.AttachedTo] == nil {
 			m.events[s.AttachedTo] = append(m.events[s.AttachedTo], s)
-			if m.scopeMap[s.Scope].Event {
+			if ir.Trigger(m.scopeMap, p.Process, s) {
 				m.trigger[s.Scope] = s
+			} else if s.Kind == "boundaryMessage" {
+				key := [2]string{s.AttachedTo, s.Message}
+				if seenBoundary[key] {
+					return Program{}, fmt.Errorf("%s: duplicate boundary message %q", s.AttachedTo, s.Message)
+				}
+				seenBoundary[key] = true
 			}
 		}
 	}
@@ -177,7 +189,60 @@ func Compile(src Source, types map[string]string) (Program, error) {
 	return m, nil
 }
 
+// Non-interrupting branches are disjoint and read-only. Simulate each
+// additional delivery against the same main path at its own arrival time.
+// This also suppresses messages arriving after cancellation or completion.
 func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
+	t, err := m.runOnce(ctx, vars, now, mocks)
+	if err != nil {
+		return t, err
+	}
+	for _, event := range m.plan.Steps {
+		if event.Kind != "boundaryMessage" || !event.NonInterrupting || len(mocks[event.Message].RepeatAt) == 0 {
+			continue
+		}
+		side := map[string]bool{event.ID: true}
+		decisions := map[string]bool{}
+		for _, s := range m.plan.Steps {
+			if !side[s.ID] {
+				continue
+			}
+			for _, r := range m.routes[s.ID] {
+				side[r.Target] = true
+				decisions[r.ID] = true
+			}
+		}
+		repeat := maps.Clone(mocks)
+		mock := mocks[event.Message]
+		for _, sec := range mock.RepeatAt {
+			if err := ctx.Err(); err != nil {
+				return t, err
+			}
+			mock.Seconds = sec
+			repeat[event.Message] = mock
+			next, err := m.runOnce(ctx, vars, now, repeat)
+			if err != nil {
+				return t, err
+			}
+			if !slices.Contains(next.Path, event.ID) {
+				continue
+			}
+			for _, id := range next.Path {
+				if side[id] {
+					t.Path = append(t.Path, id)
+				}
+			}
+			for _, id := range next.Decisions {
+				if decisions[id] {
+					t.Decisions = append(t.Decisions, id)
+				}
+			}
+			t.Now = max(t.Now, next.Now)
+		}
+	}
+	return t, nil
+}
+func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
 	t := Trace{Now: now, Outputs: map[string]map[string]any{}, Inputs: map[string]map[string]any{}}
 	vars = maps.Clone(vars)
 	delete(vars, "now")
@@ -208,6 +273,7 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 		targets := s.Next
 		// output is what the step writes once it completes in time.
 		var output map[string]any
+		var remind *ir.Step
 		writes := false
 		if s.Event() {
 			// The wait was counted on the task or scope it interrupts.
@@ -248,10 +314,9 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			// interrupted: its output is discarded and the timer path runs.
 			b := m.nodes[s.Boundary]
 			if b != nil && duration > b.Seconds && b.NonInterrupting {
-				// The timer starts its side path; the task carries on.
-				ready[b.ID]++
-				clocks[b.ID] = at + b.Seconds
-				side[b.ID] = maps.Clone(local)
+				// The timer starts its side path; the task carries on,
+				// unless a scope event cuts it before the timer fires.
+				remind = b
 				b = nil
 			}
 			if b != nil && duration > b.Seconds {
@@ -267,7 +332,13 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 		}
 		// A step of a subprocess still running when an interrupting event
 		// of the scope fires is cut short: no output, no next step.
-		if m.cut(s, at+duration, local, c) {
+		cut, cutAt := m.cut(s, at+duration, local, c)
+		if remind != nil && at+remind.Seconds < cutAt {
+			ready[remind.ID]++
+			clocks[remind.ID] = at + remind.Seconds
+			side[remind.ID] = maps.Clone(local)
+		}
+		if cut {
 			continue
 		}
 		if s.Kind == "businessRuleTask" {
@@ -286,6 +357,11 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			t.Outputs[s.ID] = m.projected(s, vars, output)
 		}
 		at += duration
+		if sc := m.scopeMap[s.Scope]; s.Kind == "endEvent" && sc.Event {
+			if exit := m.scopeMap[sc.Parent].Exit; exit != "" {
+				clocks[exit] = max(clocks[exit], at)
+			}
+		}
 		t.Now = max(at, t.Now)
 		if s.Kind == "eventBasedGateway" {
 			winner, err := m.race(s, mocks)
@@ -351,13 +427,15 @@ func (m Program) arm(scope string, at int64, mocks map[string]Mock, deadline map
 // cut applies the events of every scope holding s to a step that would
 // finish at finish. The earliest interrupting event that fires before
 // then cuts the step and starts its own path. Non-interrupting events that
-// fire earlier start their side paths. It reports whether s was cut.
+// fire earlier start their side paths. It reports whether s was cut, and
+// when, or MaxInt64 when it was not.
 //
-// A step inside an event subprocess cannot trigger events of the scopes
-// above it, whose events Topology orders before it, but is still cut by
-// an interrupt that has fired. An interrupting event subprocess is never
-// cut by the scope it interrupts.
-func (m Program) cut(s *ir.Step, finish int64, local map[string]any, c clock) bool {
+// Boundary events of a scope apply to every step inside it, its event
+// subprocesses included: Topology orders them after all of those. The
+// trigger of an event subprocess applies to the main flow of its scope. A
+// step inside an event subprocess is still cut by a trigger that has fired
+// unless its own event subprocess is the one that interrupted.
+func (m Program) cut(s *ir.Step, finish int64, local map[string]any, c clock) (bool, int64) {
 	var chain []string
 	for sc := s.Scope; sc != ""; sc = m.scopeMap[sc].Parent {
 		chain = append(chain, sc)
@@ -365,35 +443,36 @@ func (m Program) cut(s *ir.Step, finish int64, local map[string]any, c clock) bo
 	chain = append(chain, m.plan.Process)
 	cutBy, cutAt := "", int64(math.MaxInt64)
 	var early []*ir.Step
-	inEvent, skip := false, false
+	prev, inEvent := "", false
 	for _, a := range chain {
-		mode := "active"
-		if inEvent {
-			mode = "passive"
-		}
-		if skip || s.Event() && s.AttachedTo == a || m.closes[s.ID] == a {
-			mode = "skip"
-		}
-		skip = false
-		if mode != "skip" {
-			for _, e := range m.events[a] {
-				d, ok := c.deadline[e.ID]
-				if !ok || d >= finish {
+		skip := m.closes[s.ID] == a || s.Event() && s.AttachedTo == a
+		below := m.scopeMap[prev]
+		for _, e := range m.events[a] {
+			d, ok := c.deadline[e.ID]
+			if skip || !ok || d >= finish {
+				continue
+			}
+			active := true
+			if m.trigger[e.Scope] == e {
+				// Another event subprocess of the scope: it no longer
+				// starts once an interrupting one runs.
+				if below.Event && (!m.trigger[prev].NonInterrupting || e.NonInterrupting) {
 					continue
 				}
-				if e.NonInterrupting {
-					if mode == "active" {
-						early = append(early, e)
-					}
-				} else if (mode == "active" || c.fired[e.ID]) && d < cutAt {
-					cutBy, cutAt = e.ID, d
+				active = !inEvent
+			}
+			if e.NonInterrupting {
+				if active {
+					early = append(early, e)
 				}
+			} else if (active || c.fired[e.ID]) && d < cutAt {
+				cutBy, cutAt = e.ID, d
 			}
 		}
-		if sc := m.scopeMap[a]; sc.Event {
+		if m.scopeMap[a].Event {
 			inEvent = true
-			skip = !m.trigger[a].NonInterrupting
 		}
+		prev = a
 	}
 	for _, e := range early {
 		if d := c.deadline[e.ID]; d < cutAt && !c.fired[e.ID] {
@@ -404,14 +483,17 @@ func (m Program) cut(s *ir.Step, finish int64, local map[string]any, c clock) bo
 		}
 	}
 	if cutBy == "" {
-		return false
+		return false, math.MaxInt64
+	}
+	if event := m.nodes[cutBy]; m.trigger[event.Scope] != event {
+		delete(c.ready, m.scopeMap[event.AttachedTo].Exit)
 	}
 	if !c.fired[cutBy] {
 		c.fired[cutBy] = true
 		c.ready[cutBy]++
 		c.clocks[cutBy] = cutAt
 	}
-	return true
+	return true, cutAt
 }
 
 // projected reports what a step wrote to the process variables.
@@ -534,6 +616,13 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 	}
 	mocks := map[string]Mock{}
 	for k, v := range suite.Mocks {
+		last := v.Seconds
+		for _, sec := range v.RepeatAt {
+			if sec < last {
+				return report, fmt.Errorf("mock %q: RepeatAt must be ordered after Seconds", k)
+			}
+			last = sec
+		}
 		if v.Seconds < 0 {
 			return report, fmt.Errorf("invalid mock %q (check output and seconds)", k)
 		}
@@ -556,7 +645,15 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 		}
 		policies = append(policies, test)
 	}
-	if (len(before.plan.Steps) + len(after.plan.Steps) + len(policies)) > 1000000/len(suite.Cases) {
+	passes := 1
+	for _, p := range []Program{before, after} {
+		for _, s := range p.plan.Steps {
+			if s.Kind == "boundaryMessage" && s.NonInterrupting {
+				passes += len(mocks[s.Message].RepeatAt)
+			}
+		}
+	}
+	if (len(before.plan.Steps) + len(after.plan.Steps) + len(policies)) > 1000000/len(suite.Cases)/passes {
 		return report, fmt.Errorf("suite too large: split into smaller batches")
 	}
 	report.Findings = append(before.analyze(ctx, "before"), after.analyze(ctx, "after")...)
@@ -691,4 +788,19 @@ func (m Program) DecisionLabels() map[string]string {
 		}
 	}
 	return labels
+}
+
+// Trigger reports whether an event step starts an event subprocess.
+func (m Program) Trigger(step string) bool {
+	s := m.nodes[step]
+	return s != nil && m.trigger[s.Scope] == s
+}
+
+// TaskScope names the scope around a task that holds its extra boundary
+// events, if it has any.
+func (m Program) TaskScope(step string) string {
+	if sc := m.opens[step]; m.scopeMap[sc].Task {
+		return sc
+	}
+	return ""
 }

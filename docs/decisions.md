@@ -56,7 +56,7 @@ BPMN `subProcess` được làm phẳng khi nạp:
 
 Mỗi subprocess, và cả process, là một **scope**. Event của scope gắn theo hai cách:
 
-- **Boundary event trên subprocess**: `boundaryEvent attachedToRef="Review"` với timer `PT<n>S` hoặc message. Đường đi của event nằm ngoài subprocess.
+- **Boundary event trên subprocess**: `boundaryEvent attachedToRef="Review"` với timer (ISO 8601, ví dụ `PT1H`, hoặc `timeCycle`) hoặc message. Một subprocess có thể có nhiều boundary. Đường đi của event nằm ngoài subprocess.
 - **Event subprocess**: `subProcess triggeredByEvent="true"` đặt trong process hoặc trong một subprocess, bắt đầu bằng start event có timer hoặc message.
 
 Cả hai có thể interrupting (mặc định) hoặc non-interrupting (`cancelActivity="false"` hoặc `isInterrupting="false"`).
@@ -65,11 +65,10 @@ Cả hai có thể interrupting (mặc định) hoặc non-interrupting (`cancel
 - **Interrupting** hủy mọi việc đang chạy trong scope (task, job, join, event lồng bên trong), rồi đi theo đường của event.
   - Boundary event: đi tiếp ngoài subprocess.
   - Event subprocess cấp process: kết thúc process tại end của nó.
-  - Event subprocess trong subprocess: hoàn tất subprocess đó, rồi đi tiếp theo luồng ra của subprocess.
+  - Event subprocess trong subprocess: hoàn tất subprocess đó, rồi đi tiếp theo luồng ra của subprocess. Trong lúc event subprocess chạy, boundary event của subprocess vẫn còn hiệu lực và có thể hủy cả event subprocess, như BPMN. Các event subprocess khác của cùng scope thì dừng.
   - Message interrupting ghi được payload theo Result types.
-- **Non-interrupting** chạy một nhánh phụ bên cạnh, như timer non-interrupting trên task. Nhánh phụ phải tự kết thúc và không ghi biến. Mỗi event chỉ nổ một lần mỗi lần vào scope; message thứ hai không còn subscription nên nhận 404, hoặc vào bộ đệm nếu có `TimeToLive`.
-- Verify dùng đồng hồ ảo: một bước trong scope chưa xong khi event interrupting nổ thì bị cắt (không output, không đi tiếp), và event sớm nhất thắng. Message nổ sau `seconds` của mock tính từ lúc vào scope; không có mock thì không bao giờ nổ. Hoàn thành đúng lúc event nổ vẫn tính là kịp.
+- **Non-interrupting** chạy một nhánh phụ bên cạnh, như timer non-interrupting trên task. Nhánh phụ phải tự kết thúc và không ghi biến. Message non-interrupting nổ lại với mỗi message cho tới khi scope kết thúc, như Camunda. Timer nổ một lần, hoặc theo `timeCycle`. Các lần nổ chạy song song, lần sau có hậu tố riêng như `Note#1` (xem [events.md](events.md#nhiều-boundary-trên-một-task--523)).
+- Verify dùng đồng hồ ảo: một bước trong scope chưa xong khi event interrupting nổ thì bị cắt (không output, không đi tiếp), và event sớm nhất thắng. Boundary event của subprocess cắt được cả bước của event subprocess bên trong. Message nổ sau `seconds` của mock tính từ lúc vào scope; không có mock thì không bao giờ nổ. Hoàn thành đúng lúc event nổ vẫn tính là kịp. Verify hỗ trợ mock `RepeatAt` cho message non-interrupting và mô phỏng lần đầu của timer lặp. Xem giới hạn mô phỏng trong [events.md](events.md).
 - Giới hạn:
-  - Khi một event subprocess interrupting chạy, các event khác của cùng scope bị hủy, kể cả boundary event trên subprocess đó. Đây là cách Verify và Engine cùng mô hình hóa; BPMN đầy đủ vẫn cho boundary event còn hiệu lực.
-  - Message boundary chỉ gắn được vào subprocess, chưa gắn được vào task.
   - Không gắn event vào event subprocess. Không có luồng nào đi vào event subprocess.
+  - Boundary error, escalation, signal và conditional chưa được hỗ trợ.

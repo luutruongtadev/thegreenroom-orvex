@@ -239,7 +239,7 @@ func (e *Engine) Correlate(ctx context.Context, tenant string, m Message) (Insta
 	return p.Instance, err
 }
 
-// Publish correlates the message, or buffers it when nothing waits and it
+// PublishMessage correlates the message, or buffers it when nothing waits and it
 // has a time to live.
 func (e *Engine) PublishMessage(ctx context.Context, tenant string, m Message) (Publication, error) {
 	if m.Name == "" || m.CorrelationKey == "" {

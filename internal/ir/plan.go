@@ -3,6 +3,7 @@ package ir
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 )
@@ -25,7 +26,11 @@ type Step struct {
 	Worker  string
 	Retries string
 	Next    []string
-	Seconds int64  `json:",omitempty"`
+	Seconds int64 `json:",omitempty"`
+	// Repeat makes a non-interrupting timer fire again every Seconds: n
+	// times in all, or until its task or scope ends when -1. Interrupting
+	// timers fire once.
+	Repeat  int    `json:",omitempty"`
 	Default string `json:"-"`
 	// Message and Correlation describe a message catch event. Correlation is
 	// a variable path whose value must equal the published correlation key.
@@ -61,6 +66,9 @@ type Scope struct {
 	ID, Parent, Entry, Exit string
 	// Event marks an event subprocess. Its trigger is an event of Parent.
 	Event bool `json:",omitempty"`
+	// Task marks the scope around one task that holds its boundary events
+	// beyond the first timer. Entry is the task; it has no Exit.
+	Task bool `json:",omitempty"`
 }
 
 // Rule is one row of a decision table.
@@ -110,9 +118,15 @@ type Edge struct {
 // checks references, degrees, boundaries and side paths, not conditions;
 // verify.Compile type-checks those. It does not select a route.
 func (g *Workflow) Topology() (*Plan, error) {
+	if strings.Contains(g.Process, "#") {
+		return nil, fmt.Errorf("reserved # in process id")
+	}
 	nodes := make(map[string]*Step)
 	start := ""
 	for _, n := range g.Nodes {
+		if strings.Contains(n.ID, "#") {
+			return nil, fmt.Errorf("reserved # in id %q", n.ID)
+		}
 		if n.ID == "" || nodes[n.ID] != nil {
 			return nil, fmt.Errorf("empty or duplicate id %q", n.ID)
 		}
@@ -128,6 +142,9 @@ func (g *Workflow) Topology() (*Plan, error) {
 	}
 	scopes := map[string]Scope{}
 	for _, sc := range g.Scopes {
+		if strings.Contains(sc.ID, "#") {
+			return nil, fmt.Errorf("reserved # in id %q", sc.ID)
+		}
 		if sc.ID == "" || sc.ID == g.Process || scopes[sc.ID].ID != "" || nodes[sc.ID] != nil {
 			return nil, fmt.Errorf("empty or duplicate scope %q", sc.ID)
 		}
@@ -141,26 +158,59 @@ func (g *Workflow) Topology() (*Plan, error) {
 			return nil, fmt.Errorf("%s: subprocess needs a start and an end", sc.ID)
 		}
 	}
-	// Scope events run once every step they can interrupt has been
-	// ordered, so Verify knows whether the scope outlived the deadline.
-	after := map[string][]string{}
-	order := map[string]int{}
 	for _, n := range nodes {
 		if n.Scope != "" && scopes[n.Scope].ID == "" {
 			return nil, fmt.Errorf("%s: unknown scope %q", n.ID, n.Scope)
 		}
-		if !n.Event() {
+	}
+	// A task keeps its first fixed boundary timer on the task itself. Its
+	// other boundaries, messages and repeating timers, are events of a
+	// scope around the task alone, entered and left with it.
+	var implicit []Scope
+	for _, node := range g.Nodes {
+		n := nodes[node.ID]
+		task := nodes[n.AttachedTo]
+		if !n.Event() || task == nil {
 			continue
 		}
-		if task := nodes[n.AttachedTo]; task != nil {
-			// BPMN only attaches boundary events to activities, not to events.
-			if n.Kind != "boundaryTimer" || task.Kind != "userTask" && task.Kind != "serviceTask" {
-				return nil, fmt.Errorf("%s: a task boundary must be a timer on a job or human step", n.ID)
-			}
-			if task.Boundary != "" {
-				return nil, fmt.Errorf("%s: only one boundary timer per step", task.ID)
-			}
+		// BPMN only attaches boundary events to activities, not to events.
+		if task.Kind != "userTask" && task.Kind != "serviceTask" {
+			return nil, fmt.Errorf("%s: a task boundary must attach to a job or human step", n.ID)
+		}
+		parent := task.Scope
+		if sc := scopes[parent]; sc.Task {
+			parent = sc.Parent
+		}
+		if n.Scope != parent {
+			return nil, fmt.Errorf("%s: boundary and task must share a scope", n.ID)
+		}
+		if n.Kind == "boundaryTimer" && n.Repeat == 0 && task.Boundary == "" {
 			task.Boundary = n.ID
+			continue
+		}
+		id := task.ID + ":boundary"
+		if nodes[id] != nil || id == g.Process || (scopes[id].ID != "" && !scopes[id].Task) {
+			return nil, fmt.Errorf("%s: conflicting boundary scope", id)
+		}
+		if scopes[id].ID == "" {
+			sc := Scope{ID: id, Parent: task.Scope, Entry: task.ID, Task: true}
+			scopes[id] = sc
+			implicit = append(implicit, sc)
+			task.Scope = id
+		}
+		n.AttachedTo = id
+	}
+	// Scope events run once every step they can interrupt has been
+	// ordered, so Verify knows whether the scope outlived the deadline. A
+	// boundary event also waits for the event subprocesses of its scope,
+	// which it can interrupt too. The trigger of an event subprocess waits
+	// only for the main flow: two event subprocesses never wait for each
+	// other.
+	after := map[string][]string{}
+	order := map[string]int{}
+	for _, node := range g.Nodes {
+		n := nodes[node.ID]
+		if !n.Event() || nodes[n.AttachedTo] != nil {
 			continue
 		}
 		sc, ok := scopes[n.AttachedTo]
@@ -170,8 +220,16 @@ func (g *Workflow) Topology() (*Plan, error) {
 		if sc.Event {
 			return nil, fmt.Errorf("%s: events cannot attach to an event subprocess", n.ID)
 		}
+		trigger := Trigger(scopes, g.Process, n)
 		for _, m := range nodes {
-			if m.ID != n.ID && m.ID != sc.Exit && MainMember(scopes, g.Process, m, n.AttachedTo) {
+			if m.ID == n.ID || m.ID == sc.Exit {
+				continue
+			}
+			member := MainMember(scopes, g.Process, m, n.AttachedTo)
+			if !trigger {
+				member = Within(scopes, g.Process, m.Scope, n.AttachedTo)
+			}
+			if member {
 				after[m.ID] = append(after[m.ID], n.ID)
 				order[n.ID]++
 			}
@@ -232,8 +290,17 @@ func (g *Workflow) Topology() (*Plan, error) {
 			return nil, fmt.Errorf("%s: invalid degree (%d in, %d out)", n.ID, in, out)
 		}
 	}
-	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}, Scopes: g.Scopes}
-	for _, n := range nodes {
+	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}, Scopes: append(slices.Clone(g.Scopes), implicit...)}
+	for _, node := range g.Nodes {
+		n := nodes[node.ID]
+		// Order a non-interrupting handler before the containing exit without
+		// adding a flow that would activate an untaken handler.
+		if sc := scopes[n.Scope]; n.Kind == "endEvent" && sc.Event {
+			if exit := scopes[sc.Parent].Exit; exit != "" {
+				after[n.ID] = append(after[n.ID], exit)
+				incoming[exit]++
+			}
+		}
 		if n.Event() && nodes[n.AttachedTo] == nil {
 			// Scope events are not reached by a flow: they wait for the
 			// steps of their scope instead of a trigger.
@@ -316,4 +383,18 @@ func MainMember(scopes map[string]Scope, process string, s *Step, scope string) 
 			return false
 		}
 	}
+}
+
+// Trigger reports whether an event starts an event subprocess, rather
+// than being a boundary event of its scope.
+func Trigger(scopes map[string]Scope, process string, e *Step) bool {
+	sc, ok := scopes[e.Scope]
+	if !ok || !sc.Event {
+		return false
+	}
+	parent := sc.Parent
+	if parent == "" {
+		parent = process
+	}
+	return parent == e.AttachedTo
 }

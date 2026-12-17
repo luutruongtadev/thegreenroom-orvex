@@ -499,3 +499,71 @@ func TestCalledDecisionVerify(t *testing.T) {
 		}
 	}
 }
+
+func TestEventSubprocessKeepsBoundaryVerify(t *testing.T) {
+	data, err := os.ReadFile("testdata/scoped.bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Replace(string(data), `<sequenceFlow id="f4" sourceRef="Withdrawn" targetRef="WithdrawEnd"/>`,
+		`<sequenceFlow id="f4" sourceRef="Withdrawn" targetRef="Confirm"/><userTask id="Confirm"/><sequenceFlow id="f4b" sourceRef="Confirm" targetRef="WithdrawEnd"/>`, 1)
+	s := Source{Format: ".bpmn", Source: src}
+	for confirm, path := range map[int64][]string{
+		// The confirmation ends before the subprocess timer.
+		100: {"Start", "ReviewStart", "Approve", "Withdrawn", "Confirm", "WithdrawEnd", "ReviewEnd", "Merge", "Done"},
+		// The subprocess timer cuts the event subprocess too.
+		7200: {"Start", "ReviewStart", "Approve", "Withdrawn", "Confirm", "Late", "Escalate", "Merge", "Done"},
+	} {
+		suite := Suite{Mocks: map[string]Mock{"Approve": {Seconds: 7200}, "withdraw": {Seconds: 30}, "Confirm": {Seconds: confirm}}, Cases: []Case{{ID: "a", Variables: map[string]any{"orderId": "A"}}}}
+		r, err := Compare(context.Background(), Request{Before: s, After: s, Suite: suite})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Cases[0].After.Path; !slices.Equal(got, path) {
+			t.Fatal(confirm, got)
+		}
+	}
+}
+
+func TestTaskBoundariesVerify(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="x">
+<message id="M" name="cancel"><extensionElements><zeebe:subscription correlationKey="= orderId"/></extensionElements></message>
+<process id="P"><extensionElements><zeebe:properties><zeebe:property name="orvex.variables" value='{"orderId":"string"}'/></zeebe:properties></extensionElements>
+<startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="Approve"/><userTask id="Approve"/><sequenceFlow id="b" sourceRef="Approve" targetRef="E"/><endEvent id="E"/>
+<boundaryEvent id="Late" attachedToRef="Approve"><timerEventDefinition><timeDuration>PT1H</timeDuration></timerEventDefinition></boundaryEvent>
+<sequenceFlow id="c" sourceRef="Late" targetRef="Escalated"/><endEvent id="Escalated"/>
+<boundaryEvent id="Cancel" attachedToRef="Approve"><messageEventDefinition messageRef="M"/></boundaryEvent>
+<sequenceFlow id="d" sourceRef="Cancel" targetRef="Cancelled"/><endEvent id="Cancelled"/>
+<boundaryEvent id="Remind" attachedToRef="Approve" cancelActivity="false"><timerEventDefinition><timeDuration>PT10M</timeDuration></timerEventDefinition></boundaryEvent>
+<sequenceFlow id="e" sourceRef="Remind" targetRef="Nudged"/><endEvent id="Nudged"/>
+</process></definitions>`
+	s := Source{Format: ".bpmn", Source: src}
+	for name, c := range map[string]struct {
+		mocks map[string]Mock
+		end   string
+		nudge bool
+	}{
+		"in time":   {map[string]Mock{"Approve": {Seconds: 60}}, "E", false},
+		"reminded":  {map[string]Mock{"Approve": {Seconds: 1200}}, "E", true},
+		"late":      {map[string]Mock{"Approve": {Seconds: 7200}}, "Escalated", true},
+		"cancelled": {map[string]Mock{"Approve": {Seconds: 7200}, "cancel": {Seconds: 300}}, "Cancelled", false},
+		// The reminder fires before the cancellation.
+		"both": {map[string]Mock{"Approve": {Seconds: 7200}, "cancel": {Seconds: 900}}, "Cancelled", true},
+	} {
+		suite := Suite{Mocks: c.mocks, Cases: []Case{{ID: "a", Variables: map[string]any{"orderId": "A"}}}}
+		r, err := Compare(context.Background(), Request{Before: s, After: s, Suite: suite})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		path := r.Cases[0].After.Path
+		ends := 0
+		for _, id := range []string{"E", "Escalated", "Cancelled"} {
+			if slices.Contains(path, id) {
+				ends++
+			}
+		}
+		if ends != 1 || !slices.Contains(path, c.end) || slices.Contains(path, "Nudged") != c.nudge {
+			t.Fatal(name, path)
+		}
+	}
+}

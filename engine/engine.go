@@ -67,6 +67,11 @@ type Instance struct {
 	Correlation       string     `json:",omitempty"`
 	Deadline          *time.Time `json:",omitempty"`
 	Race              string     `json:",omitempty"`
+	// Fired counts the firings of each non-interrupting scope event, and
+	// Spawned numbers the side paths of repeated firings.
+	Deferred []string       `json:",omitempty"`
+	Fired    map[string]int `json:",omitempty"`
+	Spawned  int            `json:",omitempty"`
 	// focused is the wait the current transition acts on. kept names a
 	// wait a non-interrupting timer left running.
 	focused               Wait
@@ -374,6 +379,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			i.Failure = ""
 		case "cancel":
 			i.Waits = nil
+			i.Deferred = nil
 			i.Arrivals = nil
 			i.Branches = nil
 			i.Form = nil
@@ -459,6 +465,11 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		return Instance{}, err
 	}
 	e.signal()
+	// The outer delivery loop owns its batch. Avoid recursively draining
+	// the buffer when a non-interrupting subscription re-arms.
+	if c.Buffered != 0 {
+		return i, nil
+	}
 	for _, w := range i.Waits {
 		if w.Status == "message" && w.Revision == i.Revision {
 			return e.deliver(ctx, tenant, i), nil
