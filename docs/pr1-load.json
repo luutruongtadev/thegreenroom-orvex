@@ -1,0 +1,32 @@
+{
+  "run": "3a311a93119c4455a0198b706d4fc7b3",
+  "version": {
+    "Process": "LoadApproval",
+    "Version": 3
+  },
+  "scheduled": 1500,
+  "rate": 100,
+  "concurrency": 32,
+  "dropped": 0,
+  "outcomes": {
+    "verified": 1500
+  },
+  "verified_per_second": 99.9,
+  "percentiles_ms": {
+    "lag_ms": {
+      "p50": 0.273,
+      "p95": 8.186,
+      "p99": 30.7
+    },
+    "start_ms": {
+      "p50": 5.467,
+      "p95": 18.875,
+      "p99": 54.742
+    },
+    "end_to_end_ms": {
+      "p50": 22.463,
+      "p95": 72.892,
+      "p99": 141.643
+    }
+  }
+}
