@@ -1,0 +1,21 @@
+groups:
+  - name: orvex
+    rules:
+      - alert: OrvexScrapeFailed
+        expr: up{job="orvex"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Check readiness, database and operator token for {{ $labels.tenant }}'
+      - alert: OrvexIncidents
+        expr: orvex_incident_waits > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Review failed jobs in Operations for {{ $labels.tenant }}'
+      - alert: OrvexSchedulerBehind
+        expr: (orvex_expired_leases + orvex_overdue_waits) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Check scheduler and worker capacity for {{ $labels.tenant }}'

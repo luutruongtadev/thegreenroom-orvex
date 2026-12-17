@@ -39,7 +39,24 @@ func (p Policy) check(program verify.Program) error {
 		if n.Kind == "serviceTask" && p.Workers != nil && !slices.Contains(p.Workers, n.Worker) {
 			return fmt.Errorf("%s: worker %q forbidden by host policy", n.ID, n.Worker)
 		}
-		if p.Approval == "" || !unapproved[n.ID] || (n.Kind == "userTask" && n.ID == p.Approval) {
+		if p.Approval == "" || !unapproved[n.ID] {
+			continue
+		}
+		// A subscription can fire before its owner completes the approval.
+		if n.ID == nodes[0].ID {
+			for _, event := range program.Events(program.Process()) {
+				unapproved[event.ID] = true
+			}
+		}
+		if scope := program.Opens(n.ID); scope != "" {
+			for _, event := range program.Events(scope) {
+				unapproved[event.ID] = true
+			}
+		}
+		if n.Boundary != "" {
+			unapproved[n.Boundary] = true
+		}
+		if n.Kind == "userTask" && n.ID == p.Approval {
 			continue
 		}
 		if n.Kind == "serviceTask" || n.Kind == "endEvent" {

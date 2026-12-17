@@ -215,6 +215,7 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool {
 					return within(w.Step, scope, suf) || !trigger && w.Scope == scope+suf
 				})
+				i.Deferred = slices.DeleteFunc(i.Deferred, func(exit string) bool { return within(exit, scope, suf) })
 				for id := range i.Arrivals {
 					if within(id, scope, suf) {
 						delete(i.Arrivals, id)
@@ -269,7 +270,24 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		i.Arrivals = map[string]int{}
 	}
 
-	for len(queue) > 0 {
+	// An embedded scope stays open until its active event handlers finish.
+	busy := func(token string) bool {
+		scope := p.Closes(base(token))
+		return scope != "" && slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Scope == "" && within(w.Step, scope, suffix(token)) })
+	}
+	for {
+		if len(queue) == 0 {
+			i.Deferred = slices.DeleteFunc(i.Deferred, func(exit string) bool {
+				if busy(exit) {
+					return false
+				}
+				queue = append(queue, exit)
+				return true
+			})
+			if len(queue) == 0 {
+				break
+			}
+		}
 		token := queue[0]
 		queue = queue[1:]
 		id, suf := base(token), suffix(token)
@@ -283,6 +301,10 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				continue
 			}
 			delete(i.Arrivals, token)
+		}
+		if busy(token) {
+			i.Deferred = append(i.Deferred, token)
+			continue
 		}
 		local := p.Enter(s, i.Variables, i.Branches)
 		i.Path = append(i.Path, id)

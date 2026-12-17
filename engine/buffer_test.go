@@ -29,7 +29,7 @@ func TestMessageBuffer(t *testing.T) {
 	dep, err := e.Deploy(ctx, tenant, Definition{Format: ".yaml", Source: payment})
 	check(err)
 	pay := func(key string, amount any, ttl int64, id string) (Publication, error) {
-		return e.Publish(ctx, tenant, Message{Name: "payment-received", CorrelationKey: key, Variables: map[string]any{"amount": amount}, TimeToLive: ttl, MessageID: id})
+		return e.PublishMessage(ctx, tenant, Message{Name: "payment-received", CorrelationKey: key, Variables: map[string]any{"amount": amount}, TimeToLive: ttl, MessageID: id})
 	}
 
 	// Without a time to live nothing is buffered, as before.

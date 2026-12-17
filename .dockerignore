@@ -11,3 +11,4 @@ cmd/orvex/web/assets
 cmd/orvex/web/index.html
 
 !examples
+!api

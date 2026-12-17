@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,15 @@ func decode(r io.Reader, dst any) error {
 }
 
 func verifyCLI(args []string) error {
+	f := flag.NewFlagSet("verify", flag.ContinueOnError)
+	html := f.Bool("html", false, "write self-contained HTML to stdout")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	if f.NArg() < 3 {
+		return fmt.Errorf("usage: orvex verify [-html] BEFORE AFTER SUITE.json [DECISIONS.dmn...]")
+	}
+	args = f.Args()
 	var req verify.Request
 	for i, src := range []*verify.Source{&req.Before, &req.After} {
 		data, err := os.ReadFile(args[i])
@@ -54,10 +64,20 @@ func verifyCLI(args []string) error {
 	if err != nil {
 		return err
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(report); err != nil {
-		return err
+	if *html {
+		body, e := renderReport("Verification report", report, nil)
+		if e != nil {
+			return e
+		}
+		if _, e = fmt.Fprint(os.Stdout, body); e != nil {
+			return e
+		}
+	} else {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			return err
+		}
 	}
 	if report.Violations > 0 {
 		return fmt.Errorf("%d cases violate policy", report.Violations)
@@ -76,6 +96,11 @@ func verifyHTTP(c *gin.Context) {
 	report, err := verify.Compare(ctx, req)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+	if c.Query("html") == "1" {
+		html, err := renderReport("Verification report", report, nil)
+		respond(c, gin.H{"Report": report, "HTML": html}, err)
 		return
 	}
 	c.JSON(200, report)

@@ -1,0 +1,125 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type Release struct {
+	Environment                 string
+	Version, Previous, Revision int64
+	Actor, Reason               string
+	Rollback                    bool
+	At                          time.Time
+}
+type ReleaseRequest struct {
+	Process                   string
+	Version, ExpectedRevision int64
+	Reason                    string
+	Rollback                  bool
+}
+type ReleaseStart struct {
+	Process, BusinessKey string
+	Variables            map[string]any
+}
+
+var predecessor = map[string]string{"dev": "", "staging": "dev", "production": "staging"}
+
+func (e *Engine) Releases(ctx context.Context, t, process string) ([]Release, error) {
+	// Include each current head even when one environment has a long history.
+	rows, err := e.db.Query(ctx, `SELECT environment,version,previous,revision,actor,reason,rollback,recorded_at
+ FROM (SELECT *,row_number() OVER(PARTITION BY environment ORDER BY revision DESC) n
+ FROM orvex_releases WHERE tenant=$1 AND process=$2) r WHERE n<=50 ORDER BY revision DESC`, t, process)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Release])
+}
+
+func (e *Engine) Publish(ctx context.Context, t, env string, r ReleaseRequest) (Release, error) {
+	var out Release
+	from, valid := predecessor[env]
+	if !valid || strings.TrimSpace(r.Reason) == "" || len(r.Reason) > 512 || r.Process == "" || r.ExpectedRevision < 0 {
+		return out, fmt.Errorf("expected environment, process, current revision and reason (1–512 bytes)")
+	}
+	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
+		if err := gate(ctx, tx, t, "release"); err != nil {
+			return err
+		}
+		// Lock across all three heads, including first publication with no row yet.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,1))", t+"/"+r.Process); err != nil {
+			return err
+		}
+		head := func(name string) (Release, error) {
+			var h Release
+			err := tx.QueryRow(ctx, "SELECT version,previous,revision FROM orvex_releases WHERE tenant=$1 AND process=$2 AND environment=$3 ORDER BY revision DESC LIMIT 1", t, r.Process, name).Scan(&h.Version, &h.Previous, &h.Revision)
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = nil
+			}
+			return h, err
+		}
+		h, err := head(env)
+		if err != nil {
+			return err
+		}
+		if h.Revision != r.ExpectedRevision {
+			return ErrConflict
+		}
+		if r.Rollback {
+			if h.Previous == 0 || r.Version != h.Previous {
+				return ErrConflict
+			}
+		} else if from != "" {
+			parent, err := head(from)
+			if err != nil {
+				return err
+			}
+			if parent.Version != r.Version {
+				return ErrConflict
+			}
+		}
+		if r.Version <= 0 || r.Version == h.Version {
+			return ErrConflict
+		}
+		var d Definition
+		if err = tx.QueryRow(ctx, "SELECT definition FROM orvex_definitions WHERE tenant=$1 AND process=$2 AND version=$3", t, r.Process, r.Version).Scan(&d); err != nil {
+			return err
+		}
+		if _, err = e.Validate(t, d); err != nil {
+			return err
+		}
+		actor, _ := Caller(ctx)
+		out = Release{Environment: env, Version: r.Version, Previous: h.Version, Actor: actor, Reason: strings.TrimSpace(r.Reason), Rollback: r.Rollback}
+		return tx.QueryRow(ctx, `INSERT INTO orvex_releases(tenant,process,environment,version,previous,actor,reason,rollback)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING revision,recorded_at`, t, r.Process, env, r.Version, h.Version, actor, out.Reason, r.Rollback).Scan(&out.Revision, &out.At)
+	})
+	return out, err
+}
+
+// Resolve once at request time. A concurrent promotion cannot change the
+// selected definition during Start or move an existing instance.
+func (e *Engine) StartReleased(ctx context.Context, t, env string, r ReleaseStart) (Instance, error) {
+	var v int64
+	err := e.db.QueryRow(ctx, "SELECT version FROM orvex_releases WHERE tenant=$1 AND process=$2 AND environment=$3 ORDER BY revision DESC LIMIT 1", t, r.Process, env).Scan(&v)
+	if err != nil {
+		return Instance{}, err
+	}
+	return e.Start(ctx, t, StartRequest{Deployment: Deployment{Process: r.Process, Version: v}, BusinessKey: r.BusinessKey, Variables: r.Variables})
+}
+
+func (e *Engine) Ready(ctx context.Context) error {
+	var ok bool
+	err := e.db.QueryRow(ctx, `SELECT to_regclass('orvex_instances') IS NOT NULL AND to_regclass('orvex_waits') IS NOT NULL AND to_regclass('orvex_releases') IS NOT NULL AND NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'`).Scan(&ok)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("database unavailable for writes")
+	}
+	return nil
+}

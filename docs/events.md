@@ -133,7 +133,8 @@ BPMN gắn được nhiều boundary event vào một `userTask` hoặc `service
 - Verify dùng đồng hồ ảo:
   - Event sớm nhất trước khi task xong sẽ thắng.
   - Nhánh phụ non-interrupting chỉ chạy nếu nổ trước khi task kết thúc hoặc bị cắt.
-  - Với timer lặp và message lặp, Verify chạy nhánh phụ một lần. Nhánh phụ không ghi biến, nên biến và output vẫn trùng với Engine; chỉ Path của Engine có thêm các lần lặp.
+  - Với message non-interrupting, mock `{"Seconds":1,"RepeatAt":[3,12]}` gửi ở giây 1, 3 và 12 kể từ lúc mở subscription. Verify mô phỏng riêng từng lần gửi trên cùng luồng chính và nối các nhánh phụ vào Path. Kết quả không mô tả chính xác thứ tự xen kẽ, trường hợp nhánh trước kéo dài thời gian nhận message hoặc nhiều sự kiện trong cùng một giây. Timer lặp chỉ mô phỏng lần đầu.
+  - Engine giữ subprocess mở khi event subprocess vẫn còn việc đang chờ, kể cả sau khi luồng chính bên trong đã kết thúc. Dùng test tích hợp PostgreSQL để kiểm tra các trường hợp chồng lấn. Trong Go, gọi `Engine.PublishMessage` để gửi message. `Engine.Publish` dành cho phát hành phiên bản.
 - YAML có `timeout` cho một timer. Task có message boundary hoặc nhiều boundary chỉ sửa được ở BPMN.
 
 Chưa hỗ trợ: boundary error, escalation, signal và conditional; receive task; timer `timeDate`.

@@ -3,6 +3,7 @@ package ir
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 )
@@ -117,9 +118,15 @@ type Edge struct {
 // checks references, degrees, boundaries and side paths, not conditions;
 // verify.Compile type-checks those. It does not select a route.
 func (g *Workflow) Topology() (*Plan, error) {
+	if strings.Contains(g.Process, "#") {
+		return nil, fmt.Errorf("reserved # in process id")
+	}
 	nodes := make(map[string]*Step)
 	start := ""
 	for _, n := range g.Nodes {
+		if strings.Contains(n.ID, "#") {
+			return nil, fmt.Errorf("reserved # in id %q", n.ID)
+		}
 		if n.ID == "" || nodes[n.ID] != nil {
 			return nil, fmt.Errorf("empty or duplicate id %q", n.ID)
 		}
@@ -135,6 +142,9 @@ func (g *Workflow) Topology() (*Plan, error) {
 	}
 	scopes := map[string]Scope{}
 	for _, sc := range g.Scopes {
+		if strings.Contains(sc.ID, "#") {
+			return nil, fmt.Errorf("reserved # in id %q", sc.ID)
+		}
 		if sc.ID == "" || sc.ID == g.Process || scopes[sc.ID].ID != "" || nodes[sc.ID] != nil {
 			return nil, fmt.Errorf("empty or duplicate scope %q", sc.ID)
 		}
@@ -167,11 +177,21 @@ func (g *Workflow) Topology() (*Plan, error) {
 		if task.Kind != "userTask" && task.Kind != "serviceTask" {
 			return nil, fmt.Errorf("%s: a task boundary must attach to a job or human step", n.ID)
 		}
+		parent := task.Scope
+		if sc := scopes[parent]; sc.Task {
+			parent = sc.Parent
+		}
+		if n.Scope != parent {
+			return nil, fmt.Errorf("%s: boundary and task must share a scope", n.ID)
+		}
 		if n.Kind == "boundaryTimer" && n.Repeat == 0 && task.Boundary == "" {
 			task.Boundary = n.ID
 			continue
 		}
 		id := task.ID + ":boundary"
+		if nodes[id] != nil || id == g.Process || (scopes[id].ID != "" && !scopes[id].Task) {
+			return nil, fmt.Errorf("%s: conflicting boundary scope", id)
+		}
 		if scopes[id].ID == "" {
 			sc := Scope{ID: id, Parent: task.Scope, Entry: task.ID, Task: true}
 			scopes[id] = sc
@@ -271,7 +291,16 @@ func (g *Workflow) Topology() (*Plan, error) {
 		}
 	}
 	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}, Scopes: append(slices.Clone(g.Scopes), implicit...)}
-	for _, n := range nodes {
+	for _, node := range g.Nodes {
+		n := nodes[node.ID]
+		// Order a non-interrupting handler before the containing exit without
+		// adding a flow that would activate an untaken handler.
+		if sc := scopes[n.Scope]; n.Kind == "endEvent" && sc.Event {
+			if exit := scopes[sc.Parent].Exit; exit != "" {
+				after[n.ID] = append(after[n.ID], exit)
+				incoming[exit]++
+			}
+		}
 		if n.Event() && nodes[n.AttachedTo] == nil {
 			// Scope events are not reached by a flow: they wait for the
 			// steps of their scope instead of a trigger.

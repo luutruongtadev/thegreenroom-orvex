@@ -1,0 +1,92 @@
+.releaseTools {
+  padding-top: 20px;
+  overflow-wrap: anywhere;
+}
+.releaseTools .sources,
+.releaseTools .channels,
+.pairView {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 16px;
+}
+.sources,
+.channels section,
+.pairView,
+.releaseTools details {
+  padding: 16px 20px;
+}
+.releaseTools textarea,
+.releaseTools pre {
+  font: 13px/1.6 monospace;
+  width: 100%;
+  height: 205px;
+  resize: vertical;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: #f7f9fc;
+}
+.releaseTools pre {
+  padding: 12px;
+  height: auto;
+  max-height: 380px;
+}
+.sourceHead {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 10px;
+  min-height: 38px;
+}
+.filePick {
+  margin-left: auto;
+  color: var(--blue);
+  position: relative;
+  cursor: pointer;
+}
+.filePick input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.filePick:focus-within {
+  outline: 2px solid var(--blue);
+}
+.channels section {
+  border-top: 3px solid var(--blue);
+}
+.channels h2 {
+  text-transform: capitalize;
+}
+.channels p {
+  color: var(--muted);
+  margin-bottom: 18px;
+}
+.channels button {
+  margin-top: 10px;
+}
+.releaseTools details {
+  border-top: 1px solid var(--border);
+}
+.releaseTools .reason,
+.reason input {
+  flex: 1;
+}
+.releaseTools .stats > div {
+  padding: 18px;
+}
+@media (max-width: 1160px) {
+  header {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-block: 6px;
+  }
+  header nav {
+    order: 3;
+    width: 100%;
+    overflow: auto;
+  }
+  header nav a {
+    padding: 10px 14px;
+  }
+}

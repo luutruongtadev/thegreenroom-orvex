@@ -37,8 +37,10 @@ type Case struct {
 	Now       int64
 }
 type Mock struct {
-	Seconds int64
-	Output  map[string]any
+	// Additional message deliveries, in seconds from subscription creation.
+	RepeatAt []int64 `json:",omitempty"`
+	Seconds  int64
+	Output   map[string]any
 }
 type Policy struct{ When, Require string }
 type Trace struct {
@@ -120,11 +122,18 @@ func Compile(src Source, types map[string]string) (Program, error) {
 	if err := m.scopes(); err != nil {
 		return Program{}, err
 	}
+	seenBoundary := map[[2]string]bool{}
 	for _, s := range p.Steps {
 		if s.Event() && m.nodes[s.AttachedTo] == nil {
 			m.events[s.AttachedTo] = append(m.events[s.AttachedTo], s)
 			if ir.Trigger(m.scopeMap, p.Process, s) {
 				m.trigger[s.Scope] = s
+			} else if s.Kind == "boundaryMessage" {
+				key := [2]string{s.AttachedTo, s.Message}
+				if seenBoundary[key] {
+					return Program{}, fmt.Errorf("%s: duplicate boundary message %q", s.AttachedTo, s.Message)
+				}
+				seenBoundary[key] = true
 			}
 		}
 	}
@@ -180,7 +189,60 @@ func Compile(src Source, types map[string]string) (Program, error) {
 	return m, nil
 }
 
+// Non-interrupting branches are disjoint and read-only. Simulate each
+// additional delivery against the same main path at its own arrival time.
+// This also suppresses messages arriving after cancellation or completion.
 func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
+	t, err := m.runOnce(ctx, vars, now, mocks)
+	if err != nil {
+		return t, err
+	}
+	for _, event := range m.plan.Steps {
+		if event.Kind != "boundaryMessage" || !event.NonInterrupting || len(mocks[event.Message].RepeatAt) == 0 {
+			continue
+		}
+		side := map[string]bool{event.ID: true}
+		decisions := map[string]bool{}
+		for _, s := range m.plan.Steps {
+			if !side[s.ID] {
+				continue
+			}
+			for _, r := range m.routes[s.ID] {
+				side[r.Target] = true
+				decisions[r.ID] = true
+			}
+		}
+		repeat := maps.Clone(mocks)
+		mock := mocks[event.Message]
+		for _, sec := range mock.RepeatAt {
+			if err := ctx.Err(); err != nil {
+				return t, err
+			}
+			mock.Seconds = sec
+			repeat[event.Message] = mock
+			next, err := m.runOnce(ctx, vars, now, repeat)
+			if err != nil {
+				return t, err
+			}
+			if !slices.Contains(next.Path, event.ID) {
+				continue
+			}
+			for _, id := range next.Path {
+				if side[id] {
+					t.Path = append(t.Path, id)
+				}
+			}
+			for _, id := range next.Decisions {
+				if decisions[id] {
+					t.Decisions = append(t.Decisions, id)
+				}
+			}
+			t.Now = max(t.Now, next.Now)
+		}
+	}
+	return t, nil
+}
+func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
 	t := Trace{Now: now, Outputs: map[string]map[string]any{}, Inputs: map[string]map[string]any{}}
 	vars = maps.Clone(vars)
 	delete(vars, "now")
@@ -295,6 +357,11 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			t.Outputs[s.ID] = m.projected(s, vars, output)
 		}
 		at += duration
+		if sc := m.scopeMap[s.Scope]; s.Kind == "endEvent" && sc.Event {
+			if exit := m.scopeMap[sc.Parent].Exit; exit != "" {
+				clocks[exit] = max(clocks[exit], at)
+			}
+		}
 		t.Now = max(at, t.Now)
 		if s.Kind == "eventBasedGateway" {
 			winner, err := m.race(s, mocks)
@@ -417,6 +484,9 @@ func (m Program) cut(s *ir.Step, finish int64, local map[string]any, c clock) (b
 	}
 	if cutBy == "" {
 		return false, math.MaxInt64
+	}
+	if event := m.nodes[cutBy]; m.trigger[event.Scope] != event {
+		delete(c.ready, m.scopeMap[event.AttachedTo].Exit)
 	}
 	if !c.fired[cutBy] {
 		c.fired[cutBy] = true
@@ -546,6 +616,13 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 	}
 	mocks := map[string]Mock{}
 	for k, v := range suite.Mocks {
+		last := v.Seconds
+		for _, sec := range v.RepeatAt {
+			if sec < last {
+				return report, fmt.Errorf("mock %q: RepeatAt must be ordered after Seconds", k)
+			}
+			last = sec
+		}
 		if v.Seconds < 0 {
 			return report, fmt.Errorf("invalid mock %q (check output and seconds)", k)
 		}
@@ -568,7 +645,15 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 		}
 		policies = append(policies, test)
 	}
-	if (len(before.plan.Steps) + len(after.plan.Steps) + len(policies)) > 1000000/len(suite.Cases) {
+	passes := 1
+	for _, p := range []Program{before, after} {
+		for _, s := range p.plan.Steps {
+			if s.Kind == "boundaryMessage" && s.NonInterrupting {
+				passes += len(mocks[s.Message].RepeatAt)
+			}
+		}
+	}
+	if (len(before.plan.Steps) + len(after.plan.Steps) + len(policies)) > 1000000/len(suite.Cases)/passes {
 		return report, fmt.Errorf("suite too large: split into smaller batches")
 	}
 	report.Findings = append(before.analyze(ctx, "before"), after.analyze(ctx, "after")...)
@@ -687,6 +772,22 @@ func (m Program) EventScope(step string) string {
 func (m Program) Within(step, scope string) bool {
 	s := m.nodes[step]
 	return s != nil && ir.Within(m.scopeMap, m.plan.Process, s.Scope, scope)
+}
+
+// DecisionLabels describes the selected sequence flow without re-evaluating
+// a condition against variables from a later checkpoint.
+func (m Program) DecisionLabels() map[string]string {
+	labels := map[string]string{}
+	for id, routes := range m.routes {
+		for _, r := range routes {
+			reason := "default"
+			if r.Condition != nil {
+				reason = r.Condition.Language + " " + r.Condition.Source
+			}
+			labels[r.ID] = id + " → " + r.Target + " · " + reason
+		}
+	}
+	return labels
 }
 
 // Trigger reports whether an event step starts an event subprocess.

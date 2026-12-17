@@ -86,7 +86,7 @@ func TestScopeEvents(t *testing.T) {
 
 	// Cancelled: the process-level event subprocess ends everything.
 	c := start("C")
-	pub, err := e.Publish(ctx, tenant, Message{Name: "cancel-order", CorrelationKey: "C"})
+	pub, err := e.PublishMessage(ctx, tenant, Message{Name: "cancel-order", CorrelationKey: "C"})
 	check(err)
 	if pub.Instance.ID != c.ID {
 		t.Fatal(pub)
@@ -95,12 +95,12 @@ func TestScopeEvents(t *testing.T) {
 
 	// Withdrawn: the event subprocess inside Review completes Review.
 	d := start("D")
-	_, err = e.Publish(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "D"})
+	_, err = e.PublishMessage(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "D"})
 	check(err)
 	done(d.ID, "Start", "ReviewStart", "Approve", "Withdrawn", "WithdrawEnd", "ReviewEnd", "Merge", "Done")
 
 	// Once an instance has left Review, its messages find no subscription.
-	if _, err := e.Publish(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "A"}); err == nil {
+	if _, err := e.PublishMessage(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "A"}); err == nil {
 		t.Fatal("withdraw reached a finished instance")
 	}
 }
@@ -137,7 +137,7 @@ func TestNonInterruptingMessageSubprocess(t *testing.T) {
 	// Every message starts another side path while the work goes on, as
 	// in Camunda: the first keeps the step names, later ones get a token.
 	for range 2 {
-		_, err := e.Publish(ctx, tenant, Message{Name: "ping", CorrelationKey: "k"})
+		_, err := e.PublishMessage(ctx, tenant, Message{Name: "ping", CorrelationKey: "k"})
 		check(err)
 	}
 	i, err = e.Get(ctx, tenant, i.ID)
@@ -161,17 +161,27 @@ func TestNonInterruptingMessageSubprocess(t *testing.T) {
 	_, err = e.Complete(ctx, tenant, i.ID, Command{Step: "Work", Revision: work.Revision})
 	check(err)
 	// The process stays active, and so does its event subprocess.
-	_, err = e.Publish(ctx, tenant, Message{Name: "ping", CorrelationKey: "k"})
+	_, err = e.PublishMessage(ctx, tenant, Message{Name: "ping", CorrelationKey: "k"})
 	check(err)
 	i, err = e.Get(ctx, tenant, i.ID)
 	check(err)
-	for _, w := range i.Waits {
+	fresh, err := Open(ctx, db)
+	check(err)
+	defer fresh.Close()
+	pending := slices.Clone(i.Waits)
+	slices.Reverse(pending)
+	for _, w := range pending {
 		if base(w.Step) != "Note" {
 			continue
 		}
-		if i, err = e.Complete(ctx, tenant, i.ID, Command{Step: w.Step, Revision: w.Revision}); err != nil {
+		if i, err = fresh.Complete(ctx, tenant, i.ID, Command{Step: w.Step, Revision: w.Revision}); err != nil {
 			t.Fatal(w.Step, err)
 		}
+	}
+	f, err := fresh.Fixture(ctx, tenant, i.ID)
+	check(err)
+	if len(f.Suite.Mocks["ping"].RepeatAt) != 2 {
+		t.Fatal(f)
 	}
 	if i.Status != "completed" || len(i.Waits) != 0 || !slices.Equal(i.Path, []string{"S", "Work", "Ping", "Note", "Ping", "Note", "E", "Ping", "Note", "PE", "PE", "PE"}) {
 		t.Fatal(i.Status, i.Path, i.Waits)
@@ -342,7 +352,7 @@ func TestTaskBoundaries(t *testing.T) {
 		t.Fatal(got)
 	}
 	// The message interrupts the task; the reminders already started go on.
-	_, err = e.Publish(ctx, tenant, Message{Name: "cancel", CorrelationKey: "A"})
+	_, err = e.PublishMessage(ctx, tenant, Message{Name: "cancel", CorrelationKey: "A"})
 	check(err)
 	if got := steps(); !slices.Equal(got, []string{"Nudge", "Nudge#1"}) {
 		t.Fatal(got)
@@ -371,7 +381,7 @@ func TestTaskBoundaries(t *testing.T) {
 	if b.Status != "completed" || len(b.Waits) != 0 {
 		t.Fatal(b.Status, b.Waits)
 	}
-	if _, err := e.Publish(ctx, tenant, Message{Name: "cancel", CorrelationKey: "B"}); err == nil {
+	if _, err := e.PublishMessage(ctx, tenant, Message{Name: "cancel", CorrelationKey: "B"}); err == nil {
 		t.Fatal("cancel reached a completed task")
 	}
 }
@@ -404,7 +414,7 @@ func TestEventSubprocessKeepsBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Publish(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "W"}); err != nil {
+	if _, err := e.PublishMessage(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "W"}); err != nil {
 		t.Fatal(err)
 	}
 	// The subprocess timer still runs and cuts the confirmation.

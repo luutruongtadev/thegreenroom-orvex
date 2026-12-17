@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -26,6 +27,9 @@ import (
 
 //go:embed schema.sql
 var schema string
+
+//go:embed backfill.sql
+var backfill string
 
 var ErrConflict = errors.New("stale revision, duplicate business key or invalid transition")
 
@@ -65,8 +69,9 @@ type Instance struct {
 	Race              string     `json:",omitempty"`
 	// Fired counts the firings of each non-interrupting scope event, and
 	// Spawned numbers the side paths of repeated firings.
-	Fired   map[string]int `json:",omitempty"`
-	Spawned int            `json:",omitempty"`
+	Deferred []string       `json:",omitempty"`
+	Fired    map[string]int `json:",omitempty"`
+	Spawned  int            `json:",omitempty"`
 	// focused is the wait the current transition acts on. kept names a
 	// wait a non-interrupting timer left running.
 	focused               Wait
@@ -101,34 +106,37 @@ func Open(ctx context.Context, url string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(ctx, db); err != nil {
+	if err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		// Check again under the migration lock. Repeating ALTER ... IF NOT EXISTS
+		// still takes AccessExclusive locks and can deadlock with live Inbox reads.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(172916, 1)"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS orvex_schema_versions (digest text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT clock_timestamp())"); err != nil {
+			return err
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(schema)))
+		var installed bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM orvex_schema_versions WHERE digest=$1)", digest).Scan(&installed); err != nil {
+			return err
+		}
+		if !installed {
+			if _, err := tx.Exec(ctx, schema); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO orvex_schema_versions(digest) VALUES($1)", digest); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, backfill)
+		return err
+	}); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &Engine{db: db}, nil
 }
 func (e *Engine) Close() { e.db.Close() }
-
-// migrate applies schema.sql when the database records a different digest.
-// The DDL includes ALTER TABLE, which takes exclusive table locks even when
-// nothing changes, so a replica starting next to a running one skips it.
-func migrate(ctx context.Context, db *pgxpool.Pool) error {
-	sum := sha256.Sum256([]byte(schema))
-	digest := hex.EncodeToString(sum[:])
-	var current string
-	err := db.QueryRow(ctx, "SELECT digest FROM orvex_schema").Scan(&current)
-	if err == nil && current == digest {
-		return nil
-	}
-	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, schema); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS orvex_schema (one boolean PRIMARY KEY DEFAULT true CHECK (one), digest text NOT NULL);
-INSERT INTO orvex_schema(digest) VALUES('`+digest+`') ON CONFLICT (one) DO UPDATE SET digest=excluded.digest`)
-		return err
-	})
-}
 
 func (d Definition) program() (verify.Program, error) {
 	types := map[string]string{"now": "int"}
@@ -371,6 +379,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			i.Failure = ""
 		case "cancel":
 			i.Waits = nil
+			i.Deferred = nil
 			i.Arrivals = nil
 			i.Branches = nil
 			i.Form = nil
@@ -437,7 +446,14 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		if err := i.syncWaits(ctx, tx, tenant); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO orvex_history(tenant,id,revision,snapshot) VALUES($1,$2,$3,$4)", tenant, i.ID, i.Revision, i)
+		var captured any
+		if os.Getenv("ORVEX_CAPTURE_OUTPUT") == "1" && (action == "complete" || action == "correlate") {
+			captured = c.Output
+			if c.Output == nil {
+				captured = map[string]any{}
+			}
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO orvex_history(tenant,id,revision,snapshot,debug_output) VALUES($1,$2,$3,$4,$5)", tenant, i.ID, i.Revision, i, captured)
 		if err != nil {
 			return err
 		}
@@ -449,6 +465,11 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		return Instance{}, err
 	}
 	e.signal()
+	// The outer delivery loop owns its batch. Avoid recursively draining
+	// the buffer when a non-interrupting subscription re-arms.
+	if c.Buffered != 0 {
+		return i, nil
+	}
 	for _, w := range i.Waits {
 		if w.Status == "message" && w.Revision == i.Revision {
 			return e.deliver(ctx, tenant, i), nil

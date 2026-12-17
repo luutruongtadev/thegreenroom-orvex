@@ -235,13 +235,13 @@ var ErrDuplicateMessage = errors.New("message ID already buffered")
 // buffers; use Publish with TimeToLive for that.
 func (e *Engine) Correlate(ctx context.Context, tenant string, m Message) (Instance, error) {
 	m.TimeToLive = 0
-	p, err := e.Publish(ctx, tenant, m)
+	p, err := e.PublishMessage(ctx, tenant, m)
 	return p.Instance, err
 }
 
-// Publish correlates the message, or buffers it when nothing waits and it
+// PublishMessage correlates the message, or buffers it when nothing waits and it
 // has a time to live.
-func (e *Engine) Publish(ctx context.Context, tenant string, m Message) (Publication, error) {
+func (e *Engine) PublishMessage(ctx context.Context, tenant string, m Message) (Publication, error) {
 	if m.Name == "" || m.CorrelationKey == "" {
 		return Publication{}, fmt.Errorf("name and correlationKey required")
 	}
