@@ -1,3 +1,4 @@
+import Debugger from "./Debugger";
 import Lineage from "./Lineage";
 import { AssignmentBar } from "./Assignment";
 import {
@@ -71,6 +72,7 @@ function Feedback({ error }: { error?: string }) {
     </p>
   );
 }
+const ReleaseTools = lazy(() => import("./ReleaseTools"));
 const Modeler = lazy(() => import("./Modeler"));
 type Tenant = { Offline?: boolean; ID: string; Name: string; Locked: boolean };
 function App() {
@@ -85,6 +87,8 @@ function App() {
     tenants.find((t) => t.ID === params.get("tenant"))?.ID ||
     (!hostFrame && tenants[0]?.ID) ||
     "";
+  const verify = location.pathname === "/verify";
+  const deploy = location.pathname === "/deployments";
   const modeler = location.pathname === "/modeler" || tenants[0]?.Offline;
   const inbox = !modeler && location.pathname !== "/";
   const session = useMemo(
@@ -153,12 +157,30 @@ function App() {
             Orvex
           </b>
           <nav>
-            {["Operations", "Inbox", "Modeler", "Tenants"].map((label, k) => (
+            {[
+              "Operations",
+              "Inbox",
+              "Modeler",
+              "Verify",
+              "Deployments",
+              "Tenants",
+            ].map((label, k) => (
               <a
                 key={label}
-                className={k === (modeler ? 2 : Number(inbox)) ? "current" : ""}
+                className={
+                  k === (verify ? 3 : deploy ? 4 : modeler ? 2 : Number(inbox))
+                    ? "current"
+                    : ""
+                }
                 href={
-                  ["/", "/inbox", "/modeler", "/admin"][k] +
+                  [
+                    "/",
+                    "/inbox",
+                    "/modeler",
+                    "/verify",
+                    "/deployments",
+                    "/admin",
+                  ][k] +
                   "?tenant=" +
                   encodeURIComponent(tenant)
                 }
@@ -227,7 +249,11 @@ function App() {
         {error && <Feedback error={error} />}
         {tenant && (
           <Session.Provider key={tenant} value={{ ...session, tick }}>
-            {modeler ? (
+            {verify || (deploy && !tenants[0]?.Offline) ? (
+              <Suspense fallback={<p>Loading…</p>}>
+                <ReleaseTools verify={verify} />
+              </Suspense>
+            ) : modeler ? (
               <Suspense fallback={<p>Loading Modeler…</p>}>
                 <Modeler offline={!!tenants[0]?.Offline} />
               </Suspense>
@@ -640,6 +666,7 @@ function Instance({
 }) {
   const { tenant, api, refresh } = useContext(Session);
   const path = "/instances/" + encodeURIComponent(id);
+  const [checkpoint, view] = useState<Snapshot>();
   const [submitted, submit] = useState(false);
   const { data, error } = useData<Detail>(
     path + "/diagram" + (task ? "?step=" + encodeURIComponent(task) : ""),
@@ -653,6 +680,17 @@ function Instance({
   const [output, setOutput] = useState("{}");
   const { data: me } = useData<Me>("/me");
   if (!data) return <Feedback error={error} />;
+  const historic =
+    tab === "Debugger" && checkpoint?.Process === data.Instance.Process
+      ? checkpoint
+      : undefined;
+  const displayTokens = historic
+    ? (historic.Waits || []).map((w) => ({
+        ID: w.Step,
+        NodeID: w.Step,
+        Status: w.Status,
+      }))
+    : data.Tokens;
   const i = data.Instance;
   const supervised = inbox
     ? []
@@ -670,6 +708,7 @@ function Instance({
         "Details",
         "Path",
         "Timeline",
+        "Debugger",
         "Jobs",
         "Incidents",
       ];
@@ -763,9 +802,15 @@ function Instance({
         ))}
       <section className="inspect">
         <aside>
-          <h3>Flow nodes</h3>
+          <h3>
+            {historic
+              ? historic.Action === "sandbox"
+                ? "Sandbox"
+                : "Revision " + historic.Revision
+              : "Flow nodes"}
+          </h3>
           {data.Nodes.map((n) => {
-            const tokens = data.Tokens.filter((t) => t.NodeID === n.ID);
+            const tokens = displayTokens.filter((t) => t.NodeID === n.ID);
             return (
               <button
                 key={n.ID}
@@ -778,7 +823,7 @@ function Instance({
                       ? "red"
                       : tokens.length
                         ? "blue"
-                        : i.Path.includes(n.ID)
+                        : (historic?.Path || i.Path).includes(n.ID)
                           ? "green"
                           : ""
                   }
@@ -793,8 +838,8 @@ function Instance({
         <Suspense fallback={<p className="note">Loading diagram…</p>}>
           <Diagram
             graph={data}
-            counts={aggregate(data.Tokens)}
-            path={i.Path}
+            counts={aggregate(displayTokens)}
+            path={historic?.Path || i.Path}
             selected={step}
             onSelect={choose}
           />
@@ -806,12 +851,18 @@ function Instance({
             <button
               key={k}
               className={tab === k ? "current" : ""}
-              onClick={() => setTab(k)}
+              onClick={() => {
+                view(undefined);
+                setTab(k);
+              }}
             >
               {k}
             </button>
           ))}
         </div>
+        {tab === "Debugger" && !inbox && (
+          <Debugger key={path} path={path} select={view} />
+        )}
         {tab === "Lineage" && !inbox && <Lineage path={path} />}
         {tab === "Variables" && (
           <>

@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/luutruongtadev/thegreenroom-orvex/engine"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/migration"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
 )
@@ -34,6 +35,14 @@ type testExpression struct {
 func modelerAPI(group *gin.RouterGroup, e *engine.Engine) {
 	g := group.Group("/modeler", role("designer"))
 	g.POST("/verify", verifyHTTP)
+	g.POST("/analyze", post(func(ctx context.Context, t, _ string, in analysisRequest) (analysisResponse, error) {
+		r, err := migration.Analyze(in.Source, in.Types)
+		if err != nil {
+			return analysisResponse{}, err
+		}
+		html, err := renderReport("Migration review", nil, r)
+		return analysisResponse{r, html}, err
+	}))
 	g.POST("/preview", post(func(ctx context.Context, t, _ string, d engine.Definition) (any, error) {
 		return d.Check()
 	}))

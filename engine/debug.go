@@ -1,0 +1,187 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
+)
+
+type ForkRequest struct {
+	Revision          int64
+	Step              string
+	Variables, Output map[string]any
+	Timeout           bool
+}
+
+// Fork advances one historical wait on a private copy. No lease, clock tick,
+// external worker, publication or persistent command is involved.
+func (e *Engine) Fork(ctx context.Context, t, id string, r ForkRequest) (Instance, error) {
+	i, err := read(e.db.QueryRow(ctx, "SELECT snapshot FROM orvex_history WHERE tenant=$1 AND id=$2 AND revision=$3", t, id, r.Revision))
+	if err != nil {
+		return Instance{}, err
+	}
+	d, err := e.Definition(ctx, t, i.Version)
+	if err != nil {
+		return Instance{}, err
+	}
+	now := i.At
+	i.Action = "sandbox"
+	if r.Revision == 1 && r.Step == "" {
+		if r.Timeout {
+			return Instance{}, ErrConflict
+		}
+		if r.Variables == nil {
+			r.Variables = i.Variables
+		}
+		i = Instance{Deployment: i.Deployment, Action: "sandbox", At: now}
+		r.Output = r.Variables
+	} else {
+		if r.Step == "" {
+			return Instance{}, ErrConflict
+		}
+		if err = i.focus(r.Step, r.Revision); err != nil {
+			return Instance{}, err
+		}
+		if r.Variables != nil {
+			p, err := d.program()
+			if err != nil {
+				return Instance{}, err
+			}
+			i.Variables, err = verify.Values(r.Variables, p.Types)
+			if err != nil {
+				return Instance{}, err
+			}
+		}
+		if r.Timeout {
+			if i.Deadline == nil {
+				return Instance{}, ErrConflict
+			}
+			now = *i.Deadline
+			i.Action = "timeout"
+		} else if i.Status == "timer" && i.Due != nil {
+			now = *i.Due
+		}
+	}
+	if err = i.advance(ctx, d, r.Output, now); err != nil {
+		return Instance{}, err
+	}
+	i.At = now
+	i.Revision++
+	i.ID = ""
+	i.Actor = ""
+	i.Action = "sandbox"
+	return i, nil
+}
+
+type Fixture struct {
+	Suite    verify.Suite
+	Missing  []string
+	Warnings []string
+}
+
+// Fixture exports only the data needed to author a Verify suite.
+func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
+	var f Fixture
+	h, err := e.History(ctx, t, id)
+	if err != nil {
+		return f, err
+	}
+	if len(h) == 0 {
+		return f, pgx.ErrNoRows
+	}
+	first := h[0]
+	d, err := e.Definition(ctx, t, first.Version)
+	if err != nil {
+		return f, err
+	}
+	f.Suite = verify.Suite{Types: d.Types, Cases: []verify.Case{{ID: "replay-" + id, Variables: first.Variables, Now: first.At.Unix()}}, Mocks: map[string]verify.Mock{}, FailOnMappingChange: true}
+	rows, err := e.db.Query(ctx, "SELECT revision,debug_output FROM orvex_history WHERE tenant=$1 AND id=$2 AND debug_output IS NOT NULL AND revision<=$3", t, id, h[len(h)-1].Revision)
+	if err != nil {
+		return f, err
+	}
+	defer rows.Close()
+	outputs := map[int64]map[string]any{}
+	for rows.Next() {
+		var rev int64
+		var raw []byte
+		if err := rows.Scan(&rev, &raw); err != nil {
+			return f, err
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var v map[string]any
+		if err := decoder.Decode(&v); err != nil {
+			return f, err
+		}
+		outputs[rev] = v
+	}
+	if err := rows.Err(); err != nil {
+		return f, err
+	}
+	seen := map[string]bool{}
+	for n, s := range h {
+		for _, w := range s.Waits {
+			if seen[w.Step] || w.Status == "timer" {
+				continue
+			}
+			seen[w.Step] = true
+			key := w.Worker
+			if key == "" {
+				key = w.Step
+			}
+			if _, exists := f.Suite.Mocks[key]; exists {
+				f.Warnings = append(f.Warnings, "Shared mock key: "+key)
+				continue
+			}
+			mock := verify.Mock{Output: map[string]any{}}
+			found := false
+			for _, next := range h[n+1:] {
+				if next.Handled != w.Step {
+					continue
+				}
+				if next.Action == "timeout" && w.Deadline != nil {
+					mock.Seconds = int64(w.Deadline.Sub(s.At)/time.Second) + 1
+					found = true
+					break
+				}
+				if next.Action == "complete" || next.Action == "correlate" {
+					if out, ok := outputs[next.Revision]; ok {
+						mock.Output = out
+						found = true
+					}
+					mock.Seconds = int64(next.At.Sub(s.At) / time.Second)
+					break
+				}
+			}
+			if !found {
+				f.Missing = append(f.Missing, fmt.Sprintf("%s (%s)", w.Step, key))
+			}
+			f.Suite.Mocks[key] = mock
+		}
+	}
+	if h[len(h)-1].Status != "completed" {
+		f.Warnings = append(f.Warnings, "Incomplete run. Supply mocks for downstream steps.")
+	}
+	return f, nil
+}
+
+func (e *Engine) DecisionLabels(ctx context.Context, t, id string) (map[string]string, error) {
+	i, err := e.Get(ctx, t, id)
+	if err != nil {
+		return nil, err
+	}
+	d, err := e.Definition(ctx, t, i.Version)
+	if err != nil {
+		return nil, err
+	}
+	p, err := d.program()
+	if err != nil {
+		return nil, err
+	}
+	return p.DecisionLabels(), nil
+}

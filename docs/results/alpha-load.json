@@ -1,0 +1,74 @@
+{
+  "run": "571246d635ec4dca9bb788a67bd300d6",
+  "version": {
+    "Process": "LoadApproval",
+    "Version": 4
+  },
+  "scheduled": 5,
+  "rate": 2,
+  "concurrency": 2,
+  "dropped": 0,
+  "outcomes": {
+    "verified": 5
+  },
+  "verified_per_second": 2.44,
+  "percentiles_ms": {
+    "lag_ms": {
+      "p50": 0.508,
+      "p95": 5.243,
+      "p99": 5.243
+    },
+    "start_ms": {
+      "p50": 13.259,
+      "p95": 27.034,
+      "p99": 27.034
+    },
+    "end_to_end_ms": {
+      "p50": 38.558,
+      "p95": 66.649,
+      "p99": 66.649
+    }
+  },
+  "rows": [
+    {
+      "key": "571246d635ec4dca9bb788a67bd300d6-0",
+      "lag_ms": 1.362,
+      "start_ms": 17.62,
+      "id": "92afc672dc20ecc38ae89d2b65c377a7",
+      "end_to_end_ms": 36.292,
+      "status": "verified"
+    },
+    {
+      "key": "571246d635ec4dca9bb788a67bd300d6-1",
+      "lag_ms": 0.444,
+      "start_ms": 7.742,
+      "id": "ef1a91261083eeb03137f4d190155e39",
+      "end_to_end_ms": 26.081,
+      "status": "verified"
+    },
+    {
+      "key": "571246d635ec4dca9bb788a67bd300d6-2",
+      "lag_ms": 5.243,
+      "start_ms": 27.034,
+      "id": "c2fc8e7817e4ebbcd08c1e8c8276a980",
+      "end_to_end_ms": 66.649,
+      "status": "verified"
+    },
+    {
+      "key": "571246d635ec4dca9bb788a67bd300d6-3",
+      "lag_ms": 0.442,
+      "start_ms": 13.259,
+      "id": "5c5f9057f49bbe287bb4781c213d11f0",
+      "end_to_end_ms": 38.558,
+      "status": "verified"
+    },
+    {
+      "key": "571246d635ec4dca9bb788a67bd300d6-4",
+      "lag_ms": 0.508,
+      "start_ms": 12.813,
+      "id": "5db1b97c6530ac5a25b1fa7b9149926b",
+      "end_to_end_ms": 44.836,
+      "status": "verified"
+    }
+  ]
+}

@@ -24,17 +24,32 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "mcp":
+			return serveMCP(os.Stdin, os.Stdout)
+		case "init":
+			return initCLI(args[1:])
+		case "run":
+			return runCLI(args[1:])
+		case "migrate":
+			return migrateCLI(args[1:])
+		}
+	}
 	if len(args) == 1 && args[0] == "engine" {
 		return serveEngine()
 	}
-	if len(args) >= 4 && args[0] == "verify" {
+	if len(args) > 0 && args[0] == "analyze" {
+		return analyzeCLI(args[1:])
+	}
+	if len(args) > 0 && args[0] == "verify" {
 		return verifyCLI(args[1:])
 	}
 	if len(args) == 1 && (args[0] == "studio" || args[0] == "modeler") {
 		return studio()
 	}
 	if len(args) == 0 || (args[0] != "validate" && args[0] != "simulate") {
-		return fmt.Errorf("usage: orvex engine | orvex verify BEFORE AFTER SUITE.json [DECISIONS.dmn...] | orvex modeler | orvex <validate|simulate> [-types name=type,...] FILE.{bpmn,yaml,json} [DECISIONS.dmn...]")
+		return fmt.Errorf("usage: orvex mcp | orvex init DIR | orvex run PROCESS SUITE | orvex migrate FILE.bpmn DIR | orvex engine | orvex analyze [-html] FILE.bpmn | orvex verify [-html] BEFORE AFTER SUITE.json | orvex modeler | orvex <validate|simulate> [-types name=type,...] FILE.{bpmn,yaml,json}")
 	}
 	return check(args[0], args[1:])
 }

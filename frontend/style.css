@@ -697,3 +697,16 @@ summary {
   padding: 4px 10px;
   font-size: 13px;
 }
+
+.debugger { padding: 1rem; display:grid; gap:.8rem; min-width:0 }
+.debugger fieldset { padding:1rem; border:1px solid #c6d2df; min-width:0 }
+.debugger legend { color:#365475; padding:0 .5rem }
+.debugger .debugInputs { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap:1rem; margin-bottom:1rem }
+.debugger textarea,.debugger pre { display:block; background:#f5f8fc; width:100%; font:14px/1.5 monospace; padding:.75rem; max-height:22rem; overflow:auto }
+.debugger textarea { min-height:9rem; margin-top:.5rem }
+.debugger .sandbox { border-left:4px solid #008363; padding:1rem; background:#ebfaf5 }
+.debugger .row { flex-wrap:wrap }
+.debugger select { max-width:100% }
+.debugger { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
+.debugger > *, .debugger label { min-width:0 }
+.debugger pre { white-space:pre-wrap; overflow-wrap:anywhere }

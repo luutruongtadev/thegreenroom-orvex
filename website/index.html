@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Orvex — Open-source workflow engine</title>
+    <meta
+      name="description"
+      content="Run BPMN workflows on Go and PostgreSQL. Verify process changes with real test cases and debug a historical run in a sandbox."
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <nav class="wrap">
+        <a class="brand" href="#top"
+          ><svg
+            width="34"
+            height="36"
+            viewBox="0 0 34 36"
+            fill="none"
+            stroke-width="5.5"
+          >
+            <path stroke="#2261ed" d="M16 3 3 10v15l13 7" />
+            <path stroke="#0baf94" d="m18 3 13 7v15l-13 7" /></svg
+          >Orvex</a
+        >
+        <div class="links">
+          <a href="#demo">Try Verify</a><a href="#toolkit">Product</a
+          ><a href="#bench">Benchmarks</a
+          ><a data-repo="/blob/main/docs/alpha.md">Docs</a>
+        </div>
+        <a class="git" data-repo=""
+          ><svg viewBox="0 0 24 24" width="21" fill="currentColor">
+            <path
+              d="M12 .6a12 12 0 0 0-3.8 23.38c.6.1.82-.26.82-.58v-2.2c-3.34.72-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.74.08-.74 1.2.08 1.84 1.23 1.84 1.23 1.07 1.84 2.81 1.31 3.5 1 .1-.78.42-1.3.76-1.6-2.66-.3-5.46-1.33-5.46-5.93 0-1.3.46-2.38 1.23-3.22-.12-.3-.54-1.53.12-3.18 0 0 1-.32 3.3 1.23a11.4 11.4 0 0 1 6 0c2.3-1.55 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.77.84 1.23 1.92 1.23 3.22 0 4.61-2.8 5.62-5.47 5.92.43.38.81 1.11.81 2.25v3.25c0 .32.22.69.83.57A12 12 0 0 0 12 .6"
+            /></svg
+          >GitHub</a
+        >
+      </nav>
+    </header>
+    <main id="top">
+      <div class="sky">
+        <section class="intro wrap">
+          <span class="badge">v0.1.0 &nbsp; PUBLIC ALPHA</span>
+          <h1>Catch workflow bugs<br /><em>before you deploy.</em></h1>
+          <p>
+            Orvex is an open-source workflow engine built with Go and
+            PostgreSQL. Model a process in BPMN, test changes against your
+            rules, and replay failed runs.
+          </p>
+          <div class="actions">
+            <a class="primary" href="#install">Run locally</a
+            ><a class="secondary" href="#demo"
+              ><svg
+                width="17"
+                height="18"
+                viewBox="0 0 17 18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path d="M3 2v14l11-7Z" /></svg
+              >Try the demo</a
+            >
+          </div>
+        </section>
+        <section
+          id="demo"
+          class="wrap window"
+          aria-label="Interactive Verify report"
+        >
+          <div class="bar">
+            <span class="mark">⬡</span> Orvex
+            <span class="slash">/</span> Verify <span class="slash">/</span>
+            <span>Order approval</span
+            ><span class="sample">Interactive sample</span>
+          </div>
+          <div class="visor">
+            <div class="canvas">
+              <div class="tools">
+                <strong>Execution path</strong>
+                <div class="switch">
+                  <button id="before" aria-pressed="false">Before</button
+                  ><button id="after" aria-pressed="true">After</button>
+                </div>
+              </div>
+              <svg
+                viewBox="0 0 660 230"
+                role="img"
+                aria-label="Order workflow with a manager approval branch"
+                id="flow"
+              >
+                <defs>
+                  <marker
+                    id="arrow"
+                    markerWidth="7"
+                    markerHeight="7"
+                    refX="6"
+                    refY="3"
+                    orient="auto"
+                  >
+                    <path d="M0 0 6 3 0 6Z" fill="#235cf0" />
+                  </marker>
+                </defs>
+                <g
+                  stroke-width="2.6"
+                  fill="none"
+                  stroke="#235cf0"
+                  marker-end="url(#arrow)"
+                >
+                  <path d="M57 106H114" />
+                  <path d="M412 106H473" />
+                  <path d="M562 106H608" />
+                  <path class="manager" d="M166 106H221" />
+                  <path class="manager" d="M311 106H360" />
+                  <path
+                    class="bypass"
+                    d="M140 132V181Q140 192 151 192H375Q386 192 386 181V132"
+                  />
+                </g>
+                <g fill="#edf3ff" stroke="#235cf0" stroke-width="2.7">
+                  <circle cx="38" cy="106" r="19" />
+                  <path
+                    d="m140 80 26 26-26 26-26-26Z M386 80l26 26-26 26-26-26Z"
+                  />
+                  <path d="m132 98 16 16m0-16-16 16m246-16 16 16m0-16-16 16" />
+                  <rect
+                    class="manager"
+                    x="222"
+                    y="74"
+                    width="89"
+                    height="64"
+                    rx="9"
+                  />
+                  <rect x="474" y="74" width="88" height="64" rx="9" />
+                  <circle cx="628" cy="106" r="19" stroke-width="5" />
+                </g>
+                <g
+                  fill="#172849"
+                  font-family="Arial,sans-serif"
+                  font-size="16"
+                  text-anchor="middle"
+                  font-weight="600"
+                >
+                  <text x="38" y="151">Start</text>
+                  <text id="threshold" x="140" y="54">Over 50M?</text>
+                  <text x="266" y="116">Manager</text>
+                  <text x="518" y="116">Pay</text>
+                  <text x="628" y="151">End</text>
+                  <text x="266" y="221" fill="#466180" font-size="15">
+                    Skip approval
+                  </text>
+                </g>
+                <g stroke="#365184" stroke-width="1.5" fill="none">
+                  <circle cx="237" cy="85" r="4" />
+                  <path d="M230 97v-3q7-8 14 0v3" />
+                  <circle cx="489" cy="88" r="5" />
+                  <path
+                    d="M489 80v4m0 8v4m-8-8h4m8 0h4m-14-6 3 3m6 6 3 3m0-12-3 3m-6 6-3 3"
+                  />
+                </g>
+                <circle
+                  id="token"
+                  cx="262"
+                  cy="192"
+                  r="8"
+                  fill="#195bff"
+                  stroke="white"
+                  stroke-width="3"
+                />
+              </svg>
+              <div class="legend"><i></i>Executed <i></i>Skipped</div>
+            </div>
+            <div class="test">
+              <div class="label">ORDER AMOUNT · VND</div>
+              <div id="amounts"></div>
+              <p class="rule">
+                Policy requires manager approval above <b>20M VND</b>.
+              </p>
+              <div class="result" role="status">
+                <b id="verdict">Loading sample…</b>
+                <p id="explain"></p>
+              </div>
+            </div>
+          </div>
+          <div class="summary">
+            <span><b>6</b> test cases</span><span><b>4</b> changed</span
+            ><span><b>2</b> violations</span
+            ><a href="verify.json" download>Download JSON</a>
+          </div>
+        </section>
+        <p class="caption wrap">
+          Recorded Orvex Verify results. Switch versions to explore what happens
+          when the approval threshold rises from 10M to 50M VND.
+        </p>
+      </div>
+      <section id="toolkit" class="wrap block">
+        <div class="label">WORKFLOW TOOLS</div>
+        <h2>From the first diagram to a failed run.</h2>
+        <div class="tour">
+          <div id="features">
+            <button aria-pressed="true" data-img="modeler">
+              <b>Modeler</b
+              ><span
+                >Draw BPMN or edit YAML and JSON. Preview the inputs each worker
+                receives.</span
+              >
+            </button>
+            <button aria-pressed="false" data-img="verify">
+              <b>Verify</b
+              ><span
+                >Compare paths and mappings. Export HTML reports and fail CI
+                when a case violates a policy.</span
+              >
+            </button>
+            <button aria-pressed="false" data-img="debugger">
+              <b>Operations &amp; Debugger</b
+              ><span
+                >Inspect a recorded revision. Try a different output in a
+                sandbox without calling a worker.</span
+              >
+            </button>
+          </div>
+          <a id="screen" href="modeler.png"
+            ><img
+              loading="lazy"
+              src="modeler.png"
+              alt="Orvex Modeler screenshot"
+          /></a>
+        </div>
+      </section>
+      <div class="dark">
+        <section id="install" class="wrap block duo">
+          <div>
+            <div class="label">QUICKSTART</div>
+            <h2>Run the playground.</h2>
+            <p>
+              Use Docker Compose v2, Git, curl, OpenSSL and a POSIX shell. The
+              first build downloads dependencies. Open
+              <code>127.0.0.1:8788</code> when ready.
+            </p>
+            <a data-repo="/blob/main/docs/alpha.md">Read the setup guide</a>
+          </div>
+          <div>
+            <div class="term">
+              <div>
+                <span>Terminal</span><button id="copy">Copy commands</button>
+              </div>
+              <pre id="commands">
+git clone --depth 1 --branch v0.1.0 https://github.com/luutruongtadev/thegreenroom-orvex.git
+cd thegreenroom-orvex
+./scripts/playground.sh</pre>
+            </div>
+            <p class="fine">
+              Local demo only. Authentication is off and worker outputs are
+              recorded. Use synthetic data.
+            </p>
+          </div>
+        </section>
+      </div>
+      <section id="bench" class="wrap block">
+        <div class="label">BENCHMARKS</div>
+        <h2>What we measured.</h2>
+        <p>
+          Small local smoke tests on Linux amd64. These measurements describe
+          different workloads. They do not establish production capacity.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Workload</th>
+              <th>Sample</th>
+              <th>Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Compile YAML in Go</td>
+              <td>10 iterations</td>
+              <td>130 µs per operation</td>
+            </tr>
+            <tr>
+              <td>HTTP preview</td>
+              <td>20 sequential requests</td>
+              <td>1.71 ms p95</td>
+            </tr>
+            <tr>
+              <td>Start and complete a human task</td>
+              <td>5 runs, PostgreSQL</td>
+              <td>31.07 ms median</td>
+            </tr>
+          </tbody>
+        </table>
+        <a data-repo="/blob/main/docs/benchmark.md"
+          >Methodology and reproduction commands</a
+        >
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <b>Orvex</b><span>Apache 2.0</span
+        ><a data-repo="/blob/main/docs/alpha.md">Documentation</a
+        ><a data-repo="/issues">Report an issue</a
+        ><a data-repo="/blob/main/docs/roadmap.md">Roadmap</a>
+      </div>
+    </footer>
+    <script src="demo.js"></script>
+  </body>
+</html>

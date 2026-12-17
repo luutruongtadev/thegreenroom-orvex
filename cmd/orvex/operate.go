@@ -13,7 +13,7 @@ import (
 var frontend embed.FS
 
 func assets(router *gin.Engine) {
-	for _, path := range []string{"/", "/inbox", "/embed", "/modeler"} {
+	for _, path := range []string{"/", "/inbox", "/embed", "/modeler", "/verify", "/deployments"} {
 		router.GET(path, func(c *gin.Context) {
 			index, err := frontend.ReadFile("web/index.html")
 			if err != nil {

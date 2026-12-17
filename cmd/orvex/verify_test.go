@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -41,5 +42,14 @@ func TestVerifyHTTP(t *testing.T) {
 		if (len(c.After.Missing) > 0) != (c.ID == "25M" || c.ID == "50M") || c.After.Now != 2 {
 			t.Fatal(c)
 		}
+	}
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/verify?html=1", bytes.NewReader(body)))
+	var export struct {
+		Report verify.Report
+		HTML   string
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &export) != nil || export.Report.Violations != r.Violations || !strings.Contains(export.HTML, "25M") {
+		t.Fatal("inconsistent HTML export", w.Code)
 	}
 }

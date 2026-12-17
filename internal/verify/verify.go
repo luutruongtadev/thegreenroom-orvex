@@ -676,3 +676,19 @@ func (m Program) Within(step, scope string) bool {
 	s := m.nodes[step]
 	return s != nil && ir.Within(m.scopeMap, m.plan.Process, s.Scope, scope)
 }
+
+// DecisionLabels describes the selected sequence flow without re-evaluating
+// a condition against variables from a later checkpoint.
+func (m Program) DecisionLabels() map[string]string {
+	labels := map[string]string{}
+	for id, routes := range m.routes {
+		for _, r := range routes {
+			reason := "default"
+			if r.Condition != nil {
+				reason = r.Condition.Language + " " + r.Condition.Source
+			}
+			labels[r.ID] = id + " → " + r.Target + " · " + reason
+		}
+	}
+	return labels
+}

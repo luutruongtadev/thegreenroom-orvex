@@ -144,7 +144,7 @@ func TestUpgradeLegacyLease(t *testing.T) {
 	check(err)
 	// Binaries before the schema digest never recorded one, so the next
 	// start migrates. A second start with the same digest skips the DDL.
-	_, err = e.db.Exec(ctx, "DELETE FROM orvex_schema")
+	_, err = e.db.Exec(ctx, "DELETE FROM orvex_schema_versions")
 	check(err)
 	for range 2 {
 		upgraded, err := Open(ctx, db)

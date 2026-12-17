@@ -101,7 +101,7 @@ func TestEventGateway(t *testing.T) {
 	}
 
 	// A buffered message wins as soon as the race starts.
-	_, err = e.Publish(ctx, tenant, Message{Name: "payment-received", CorrelationKey: "O-3", Variables: map[string]any{"amount": int64(3)}, TimeToLive: 60})
+	_, err = e.PublishMessage(ctx, tenant, Message{Name: "payment-received", CorrelationKey: "O-3", Variables: map[string]any{"amount": int64(3)}, TimeToLive: 60})
 	check(err)
 	i = start("O-3")
 	if i.Status != "completed" || i.Variables["paid"] != int64(3) {

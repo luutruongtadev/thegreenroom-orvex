@@ -1,6 +1,22 @@
 # Orvex
 
-**Phase 5.18** · [Worker gRPC](docs/workers.md) · [Message, bộ đệm, event gateway và boundary timer](docs/events.md) · [Claim và chuyển người duyệt](docs/tasks.md) · [Smart Expression Editor](docs/expression.md) · [Mapping, parallel gateway và form](docs/mapping.md) · [Workflow mẫu](examples/review.yaml) · [Kịch bản Verify](examples/review-suite.json)
+**v0.1.0 Public Alpha** · [Website & demo](https://orvex-alpha.t-l-u-5104.chatgpt.site) · [English quickstart](docs/public-alpha.md) · [Release notes](RELEASE_NOTES.md) · [Benchmark data](docs/results/alpha-load.json)
+
+**Phase 5.28** · [Debugger và sandbox](docs/alpha.md#debugger) · [CLI và Camunda Migration Toolkit](docs/alpha.md#cli-cho-developer) · [MCP](docs/alpha.md#mcp-cho-claude-code-và-codex) · [Monitoring và recovery](docs/alpha.md#monitoring-và-recovery)
+
+Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.
+
+```sh
+./scripts/playground.sh
+```
+
+Mở [demo Operations](http://127.0.0.1:8788/?tenant=demo). Playground dùng dữ liệu mẫu, bỏ xác thực và lưu output để debug. [Hướng dẫn và giới hạn](docs/alpha.md).
+
+**Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
+
+[Verify Dashboard](docs/screenshots/verify.png) · [Migration Analyzer](docs/screenshots/migration.png) · [Deployment Management](docs/screenshots/release.png)
+
+**Phase 5.14** · [Worker gRPC](docs/workers.md) · [Message, bộ đệm, event gateway và boundary timer](docs/events.md) · [Claim và chuyển người duyệt](docs/tasks.md) · [Smart Expression Editor](docs/expression.md) · [Mapping, parallel gateway và form](docs/mapping.md) · [Workflow mẫu](examples/review.yaml) · [Kịch bản Verify](examples/review-suite.json)
 
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. [Orvex Modeler 5.6](docs/modeler.md) hợp nhất Studio và Designer tại [localhost:8788/modeler](http://localhost:8788/modeler).
 

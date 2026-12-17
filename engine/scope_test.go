@@ -86,7 +86,7 @@ func TestScopeEvents(t *testing.T) {
 
 	// Cancelled: the process-level event subprocess ends everything.
 	c := start("C")
-	pub, err := e.Publish(ctx, tenant, Message{Name: "cancel-order", CorrelationKey: "C"})
+	pub, err := e.PublishMessage(ctx, tenant, Message{Name: "cancel-order", CorrelationKey: "C"})
 	check(err)
 	if pub.Instance.ID != c.ID {
 		t.Fatal(pub)
@@ -95,12 +95,12 @@ func TestScopeEvents(t *testing.T) {
 
 	// Withdrawn: the event subprocess inside Review completes Review.
 	d := start("D")
-	_, err = e.Publish(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "D"})
+	_, err = e.PublishMessage(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "D"})
 	check(err)
 	done(d.ID, "Start", "ReviewStart", "Approve", "Withdrawn", "WithdrawEnd", "ReviewEnd", "Merge", "Done")
 
 	// Once an instance has left Review, its messages find no subscription.
-	if _, err := e.Publish(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "A"}); err == nil {
+	if _, err := e.PublishMessage(ctx, tenant, Message{Name: "withdraw", CorrelationKey: "A"}); err == nil {
 		t.Fatal("withdraw reached a finished instance")
 	}
 }
@@ -135,9 +135,9 @@ func TestNonInterruptingMessageSubprocess(t *testing.T) {
 	check(err)
 	work := i.Waits[0]
 	// The first message starts the side path; the subscription is spent.
-	_, err = e.Publish(ctx, tenant, Message{Name: "ping", CorrelationKey: "k"})
+	_, err = e.PublishMessage(ctx, tenant, Message{Name: "ping", CorrelationKey: "k"})
 	check(err)
-	if _, err := e.Publish(ctx, tenant, Message{Name: "ping", CorrelationKey: "k"}); err == nil {
+	if _, err := e.PublishMessage(ctx, tenant, Message{Name: "ping", CorrelationKey: "k"}); err == nil {
 		t.Fatal("a non-interrupting event fired twice")
 	}
 	i, err = e.Get(ctx, tenant, i.ID)

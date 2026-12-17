@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14 và 5.18](workers.md) cho worker chạy ngoài tiến trình qua gRPC, với API key và client Node.js. [Phase 5.15–5.17](events.md) thêm lưu đệm message, event-based gateway và timer non-interrupting. [Phase 5.19–5.22](decisions.md) thêm decision table, DMN, embedded subprocess và event của subprocess.
+**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC. [Phase 5.15–5.17](releases.md) thêm Verify, Migration Analyzer và quản lý phát hành. [Phase 5.18](../sdk/README.md) cung cấp client ứng dụng. [Phase 5.19](benchmark.md) có công cụ đo thử và kiểm tra trước pilot. [Giai đoạn 5.20–5.28](alpha.md) bổ sung kiểm tra độ bền, Debugger, công cụ cho developer và kết nối AI. Đã loại 5.22 khỏi phạm vi.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -43,14 +43,27 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.12 · Message | Message catch event, khóa correlation, payload có kiểu, POST /messages | Ghép đúng instance, không tiêu thụ hai lần, Verify dùng mock theo tên message |
 | 5.13 · Boundary timer | Timer interrupting trên job và human, deadline bền, Tick sau restart | Thu hồi lease job, từ chối kết quả muộn, Replay khớp lịch sử |
 | 5.14 · Worker gRPC | Service gRPC ActivateJobs, Heartbeat, CompleteJob, FailJob, HTTP long-polling, client Go và worker mẫu | Job retry giữ idempotency key, lease mất thì hủy handler, token sai tenant bị từ chối |
-| 5.15 · Lưu đệm message | TimeToLive, MessageID, giao khi wait xuất hiện, Tick dự phòng | Message đến trước start vẫn được ghép đúng một lần, payload sai kiểu không chặn wait |
-| 5.16 · Event-based gateway | Chờ message hoặc timer, sự kiện đầu tiên thắng | Wait thua bị xóa cùng transaction, Verify và Engine chọn cùng nhánh |
-| 5.17 · Timer non-interrupting | Nhắc việc không hủy task, nhánh phụ tự kết thúc | Lease và revision của task giữ nguyên, timer chỉ nổ một lần, nhánh phụ không ghi biến |
-| 5.18 · Worker cho pilot | API key theo tenant, lease tùy chỉnh, client Node.js | Key thu hồi bị từ chối ngay, key không vượt quyền máy, heartbeat gia hạn đúng lease |
-| 5.19 · Decision table | Bước `decision` và `businessRuleTask`, quy tắc đúng đầu tiên, kết quả có kiểu | Mỗi rule gán đủ kết quả, Verify và Engine chọn cùng rule, rule chưa thử hiện trong Untested |
-| 5.20 · Embedded subprocess | Làm phẳng `subProcess` khi nạp BPMN, hỗ trợ lồng, Modeler mở dạng drill-down | Một start và một end, luồng vào và ra nối đúng vào bên trong |
-| 5.21 · DMN | `zeebe:calledDecision`, file `.dmn` đi cùng deployment, hit policy UNIQUE và FIRST | Bảng gắn với version, literal đúng kiểu biến, rule chồng nhau bị báo với UNIQUE |
-| 5.22 · Event của scope | Boundary timer và message trên subprocess, event subprocess cấp process và lồng, interrupting và non-interrupting | Interrupting hủy đúng phần trong scope, subscription hết khi scope kết thúc, Verify và Engine cắt cùng bước |
+| BPMN · Lưu đệm message | TimeToLive, MessageID, giao khi wait xuất hiện, Tick dự phòng | Message đến trước start vẫn được ghép đúng một lần, payload sai kiểu không chặn wait |
+| BPMN · Event-based gateway | Chờ message hoặc timer, sự kiện đầu tiên thắng | Wait thua bị xóa cùng transaction, Verify và Engine chọn cùng nhánh |
+| BPMN · Timer non-interrupting | Nhắc việc không hủy task, nhánh phụ tự kết thúc | Lease và revision của task giữ nguyên, timer chỉ nổ một lần, nhánh phụ không ghi biến |
+| BPMN · Worker cho pilot | API key theo tenant, lease tùy chỉnh, client Node.js | Key thu hồi bị từ chối ngay, key không vượt quyền máy, heartbeat gia hạn đúng lease |
+| BPMN · Decision table | Bước `decision` và `businessRuleTask`, quy tắc đúng đầu tiên, kết quả có kiểu | Mỗi rule gán đủ kết quả, Verify và Engine chọn cùng rule, rule chưa thử hiện trong Untested |
+| BPMN · Embedded subprocess | Làm phẳng `subProcess` khi nạp BPMN, hỗ trợ lồng, Modeler mở dạng drill-down | Một start và một end, luồng vào và ra nối đúng vào bên trong |
+| BPMN · DMN | `zeebe:calledDecision`, file `.dmn` đi cùng deployment, hit policy UNIQUE và FIRST | Bảng gắn với version, literal đúng kiểu biến, rule chồng nhau bị báo với UNIQUE |
+| BPMN · Event của scope | Boundary timer và message trên subprocess, event subprocess cấp process và lồng, interrupting và non-interrupting | Interrupting hủy đúng phần trong scope, subscription hết khi scope kết thúc, Verify và Engine cắt cùng bước |
+| 5.15 · Verify Dashboard | So sánh, lọc ca, xuất HTML và JSON | CLI báo lỗi khi vi phạm và vẫn giữ báo cáo |
+| 5.16 · Camunda Migration Analyzer | Phân tích BPMN Camunda 7 và Zeebe | Phân biệt lỗi compile và hành vi cần thử |
+| 5.17 · Deployment Management | Phát hành theo kênh, lịch sử và rollback | Revision chống ghi đè, instance cũ giữ phiên bản |
+| 5.18 · Developer SDK | Client HTTP Java, TypeScript và Python dạng source | Ví dụ tích hợp và smoke test Python |
+| 5.19 · Benchmark và Production Readiness | Compiler benchmark, HTTP smoke, health và readiness | Đã thử cục bộ, tải sâu và đối soát production chờ duyệt |
+| 5.20 · Recovery | Dừng đột ngột, mất kết nối, duyệt đồng thời, nâng cấp schema | Kiểm tra ACK sau khởi động lại, chống ghi trùng và deadlock khi mở Inbox |
+| 5.21 · Debugger | Xem revision, token, điều kiện và dữ liệu, fork một bước, xuất suite | Không ghi vào instance gốc, không gọi worker |
+| 5.23 · Load testing | Đo start và complete, kiểm tra lịch sử | Đã thử nhẹ, tải sâu chờ duyệt |
+| 5.24 · Monitoring | Prometheus theo tenant và cảnh báo mẫu | Chỉ operator, không xuất business key |
+| 5.25 · Developer CLI | init và run offline | Tạo dự án mẫu và chạy suite cục bộ |
+| 5.26 · Playground | Một lệnh Compose tạo demo tách biệt | Chờ readiness, mở cổng loopback |
+| 5.27 · Migration Toolkit | BPMN sang native JSON, review và mock suite | Compile lại và đối chiếu bằng Verify, cần kiểm chứng trên Camunda |
+| 5.28 · MCP | Công cụ offline và kết nối đọc theo tenant | Không có thao tác ghi engine, bật riêng xuất fixture |
 | 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine
@@ -84,4 +97,4 @@ Từ giai đoạn 3, ưu tiên parallel gateway trong runtime, ghép message v�
 3. Worker Zeebe. Cần kiểm tra quyền dùng giao thức, hợp đồng protobuf, authentication, activation, retry, timeout và từng phiên bản client. Đổi endpoint là mục tiêu nghiên cứu.
 4. Chuyển instance đang chạy. Dự án riêng, cần mapping trạng thái, thời điểm cắt chuyển, đối soát và rollback. Pilot đầu ưu tiên để instance cũ chạy xong ở engine cũ.
 
-Phạm vi ban đầu loại trừ tự xây Raft, marketplace, đầy đủ mọi BPMN element và SDK đa ngôn ngữ. Chỉ mở rộng sau khi có workload và người chịu trách nhiệm vận hành.
+Phạm vi ban đầu loại trừ tự xây Raft, marketplace, đầy đủ mọi BPMN element và phát hành SDK lên các package registry. Chỉ mở rộng sau khi có workload và người chịu trách nhiệm vận hành.
