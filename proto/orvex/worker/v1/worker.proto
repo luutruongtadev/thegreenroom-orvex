@@ -1,0 +1,97 @@
+// Orvex worker API for service tasks run outside the engine process.
+// Regenerate the Go code with scripts/protoc.sh.
+syntax = "proto3";
+
+package orvex.worker.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/luutruongtadev/thegreenroom-orvex/api/workerpb;workerpb";
+
+// Worker leases service-task jobs. Every call needs the worker role in the
+// tenant. Send the token as "authorization: Bearer <token>" metadata.
+service Worker {
+  // ActivateJobs claims up to max_jobs jobs for one worker type. With no
+  // job available it long-polls for up to wait_seconds, then returns an
+  // empty list. Each job carries its own 30-second lease.
+  rpc ActivateJobs(ActivateJobsRequest) returns (ActivateJobsResponse);
+  // Heartbeat extends a lease by 30 seconds. Send it every 10 seconds.
+  // ABORTED means the lease is lost: stop the work and do not complete it.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  // CompleteJob commits the output and moves the instance on.
+  rpc CompleteJob(CompleteJobRequest) returns (JobResult);
+  // FailJob records a failure. The engine retries with backoff, then opens
+  // an incident once the retries are spent.
+  rpc FailJob(FailJobRequest) returns (JobResult);
+}
+
+message ActivateJobsRequest {
+  string tenant = 1;
+  // The worker type set on the service task, such as "pay".
+  string worker = 2;
+  // 1 to 32. Zero means 1.
+  int32 max_jobs = 3;
+  // 0 to 60. Zero returns at once.
+  int32 wait_seconds = 4;
+}
+
+message ActivateJobsResponse {
+  repeated Job jobs = 1;
+}
+
+message Job {
+  string instance_id = 1;
+  string step = 2;
+  int64 revision = 3;
+  // Secret for this attempt. Never log it.
+  string lease = 4;
+  google.protobuf.Timestamp expires = 5;
+  string worker = 6;
+  string process = 7;
+  int64 version = 8;
+  string business_key = 9;
+  // The mapped task inputs. Integers arrive as numbers.
+  google.protobuf.Struct variables = 10;
+  // Failures recorded so far for this step, and the total attempts allowed.
+  int32 failures = 11;
+  int32 max_attempts = 12;
+  // tenant/instance/step. Stable across retries: deduplicate side effects with it.
+  string idempotency_key = 13;
+}
+
+// JobKey names one leased attempt.
+message JobKey {
+  string tenant = 1;
+  string instance_id = 2;
+  string step = 3;
+  int64 revision = 4;
+  string lease = 5;
+}
+
+message HeartbeatRequest {
+  JobKey job = 1;
+}
+
+message HeartbeatResponse {
+  google.protobuf.Timestamp expires = 1;
+}
+
+message CompleteJobRequest {
+  JobKey job = 1;
+  // Must match the results declared on the service task.
+  google.protobuf.Struct output = 2;
+}
+
+message FailJobRequest {
+  JobKey job = 1;
+  // Shown to operators. Leave out secrets and personal data.
+  string reason = 2;
+}
+
+message JobResult {
+  string instance_id = 1;
+  int64 revision = 2;
+  // The instance status after the transition, such as "retry" or "completed".
+  string status = 3;
+}

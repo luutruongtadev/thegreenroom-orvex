@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	_ "embed"
+	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/luutruongtadev/thegreenroom-orvex/engine"
@@ -32,6 +34,20 @@ func tracing() (func(), error) {
 func operations(g *gin.RouterGroup, e *engine.Engine) {
 	g.POST("/jobs/claim", role("worker"), post(func(ctx context.Context, t, _ string, r struct{ Worker string }) (engine.Claim, error) {
 		return e.Claim(ctx, t, r.Worker)
+	}))
+	// Long-poll variant for workers without gRPC. The HTTP write timeout is
+	// 20 seconds, so the wait stops at 15.
+	g.POST("/jobs/activate", role("worker"), post(func(ctx context.Context, t, _ string, r struct {
+		Worker               string
+		MaxJobs, WaitSeconds int
+	}) ([]engine.Claim, error) {
+		if r.MaxJobs == 0 {
+			r.MaxJobs = 1
+		}
+		if r.WaitSeconds < 0 || r.WaitSeconds > 15 {
+			return nil, fmt.Errorf("waitSeconds must be between 0 and 15")
+		}
+		return e.Activate(ctx, t, r.Worker, r.MaxJobs, time.Duration(r.WaitSeconds)*time.Second)
 	}))
 	g.POST("/instances/:id/heartbeat", role("worker"), post(e.Heartbeat))
 	g.POST("/instances/:id/fail", role("worker"), post(func(ctx context.Context, t, id string, c engine.Command) (engine.Instance, error) {

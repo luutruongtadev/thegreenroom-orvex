@@ -49,7 +49,7 @@ The graph uses supported BPMN shape bounds and flow waypoints from the pinned de
 
 Use the [engine demo](engine.md) to create work. All paths below are relative to /api/v1/tenants/{tenant}.
 
-1. POST jobs/claim with {"worker":"pay"}. A successful claim returns ID, Step, Revision, Lease and Expires. No available job returns 404. Workers compete with SKIP LOCKED. Never log lease tokens.
+1. POST jobs/claim with {"worker":"pay"}. A successful claim returns ID, Step, Revision, Lease and Expires. No available job returns 404. Workers compete with SKIP LOCKED. Never log lease tokens. POST jobs/activate claims a batch and long-polls; gRPC offers the same calls. See [out-of-process workers](workers.md).
 2. POST instances/{id}/heartbeat every 10 seconds with step, revision and lease. Each renewal extends the deadline by 30 seconds from database time. WorkOne does this automatically. Stop work on a lost lease.
 3. POST instances/{id}/complete with step, revision, lease and optional output. For failure POST instances/{id}/fail with step, revision, lease and a sanitized reason. Stale claims return 409. Use tenant, instance ID and step ID as the external idempotency key for these acyclic workflows. The revision changes during retries.
 4. Tick processes expired leases and retries. The retries field sets total attempts, default 3, minimum 1. Each failure waits 1, 2, 4 seconds and so on up to 256 seconds. Exhaustion opens an incident. POST instances/{id}/resolve with the incident step and revision resets the budget. Timer evaluation errors remain logged for manual investigation.

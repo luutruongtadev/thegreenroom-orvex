@@ -10,6 +10,7 @@ WORKDIR /app
 COPY go.mod go.sum ./
 RUN --mount=type=secret,id=ca,target=/run/secrets/ca if [ -f /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi; go mod download
 COPY cmd cmd
+COPY api api
 COPY internal internal
 COPY engine engine
 COPY --from=frontend /app/cmd/orvex/web cmd/orvex/web

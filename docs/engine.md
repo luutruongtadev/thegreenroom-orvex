@@ -51,7 +51,7 @@ worked, err := e.WorkOne(ctx, "demo", "pay", func(ctx context.Context, job engin
 })
 ```
 
-The host supplies payments and should validate inputs before charging. A crash after a charge and before commit can repeat the handler. Deduplicate external effects using the key. The idempotency key must remain stable across job retries and incident resolution. This phase uses embedded Go workers. gRPC is deferred until remote workers are needed. Read the [parallel execution and mapping contract](mapping.md) before upgrading.
+The host supplies payments and should validate inputs before charging. A crash after a charge and before commit can repeat the handler. Deduplicate external effects using the key. The idempotency key must remain stable across job retries and incident resolution. Workers in other processes and languages use [gRPC or HTTP long-polling](workers.md). Read the [parallel execution and mapping contract](mapping.md) before upgrading.
 
 ## Test
 

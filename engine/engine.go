@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,9 @@ var ErrConflict = errors.New("stale revision, duplicate business key or invalid 
 type Engine struct {
 	db       *pgxpool.Pool
 	policies map[string]Policy
+	// ready is closed after each committed transition to wake long polls.
+	mu    sync.Mutex
+	ready chan struct{}
 }
 type Definition struct {
 	Format, Source string
@@ -389,5 +393,6 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		span.SetStatus(codes.Error, "transition rejected")
 		return Instance{}, err
 	}
+	e.signal()
 	return i, nil
 }

@@ -62,6 +62,11 @@ func serveEngine() error {
 	if addr == "" {
 		addr = "127.0.0.1:8788"
 	}
+	stopWorkers, err := serveWorkers(ctx, e, auth)
+	if err != nil {
+		return err
+	}
+	defer stopWorkers()
 	server := http.Server{Addr: addr, Handler: engineRouter(e, auth), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	return server.ListenAndServe()
 }
