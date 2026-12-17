@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -28,19 +31,84 @@ func decode(r io.Reader, dst any) error {
 	return nil
 }
 
+type verifyError struct {
+	code int
+	error
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var v verifyError
+	if errors.As(err, &v) {
+		return v.code
+	}
+	return 1
+}
+
+// Accept flags before or after positional paths. A bare -generate keeps
+// the original stdout contract. --generate FILE only emits suggestions.
+func verifyArgs(args []string) []string {
+	var flags, paths []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			paths = append(paths, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			paths = append(paths, arg)
+			continue
+		}
+		if arg == "--generate" && (len(paths) >= 3 || len(args)-i >= 5) && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			arg = "-suggest"
+		}
+		if strings.HasPrefix(arg, "--generate=") {
+			arg = "-suggest=" + strings.TrimPrefix(arg, "--generate=")
+		}
+		flags = append(flags, arg)
+		switch strings.TrimLeft(arg, "-") {
+		case "suggest", "min-flow", "min-branch", "min-node", "before-dmn", "after-dmn", "junit":
+			if i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+		}
+	}
+	return append(append(flags, "--"), paths...)
+}
 func verifyCLI(args []string) (result error) {
+	defer func() {
+		if result != nil {
+			if _, ok := result.(verifyError); !ok {
+				result = verifyError{2, result}
+			}
+		}
+	}()
+
 	f := flag.NewFlagSet("verify", flag.ContinueOnError)
 	generate := f.Bool("generate", false, "write a suite expanded with integer boundary cases to stdout")
 	html := f.Bool("html", false, "write self-contained HTML to stdout")
 	junit := f.String("junit", "", "JUnit XML output file")
+	suggest := f.String("suggest", "", "write reviewed proposals to a new file")
+	summary := f.Bool("summary", false, "print text coverage and assertions")
+	branch := f.Float64("min-branch", 0, "required branch coverage percent")
+	node := f.Float64("min-node", 0, "required node coverage percent")
+	flow := f.Float64("min-flow", 0, "required flow coverage percent")
 	var before, after []string
 	f.Func("before-dmn", "baseline DMN (repeatable)", func(path string) error { before = append(before, path); return nil })
 	f.Func("after-dmn", "candidate DMN (repeatable)", func(path string) error { after = append(after, path); return nil })
-	if err := f.Parse(args); err != nil {
+	if err := f.Parse(verifyArgs(args)); err != nil {
 		return err
 	}
-	if f.NArg() < 3 || (*generate && (*html || *junit != "")) {
-		return fmt.Errorf("usage: orvex verify [-html | -generate] [-junit FILE] [-before-dmn FILE] [-after-dmn FILE] BEFORE AFTER SUITE.json [DECISIONS.dmn...]")
+	for _, n := range []float64{*branch, *node, *flow} {
+		if n < 0 || n > 100 || math.IsNaN(n) {
+			return fmt.Errorf("coverage limits must be 0..100")
+		}
+	}
+	if f.NArg() < 3 || (*generate || *suggest != "") && (*html || *summary || *junit != "" || *branch+*node+*flow > 0) || *generate && *suggest != "" || *summary && *html {
+		return fmt.Errorf("usage: orvex verify [-html | -summary | -generate | --generate FILE] [--min-branch N] [--min-node N] [--min-flow N] [-junit FILE] [-before-dmn FILE] [-after-dmn FILE] BEFORE AFTER SUITE.json [DECISIONS.dmn...]")
 	}
 	var report *verify.Report
 	if *junit != "" {
@@ -77,6 +145,22 @@ func verifyCLI(args []string) (result error) {
 	if err := decode(file, &req.Suite); err != nil {
 		return err
 	}
+	if *suggest != "" {
+		proposals, err := verify.Suggest(context.Background(), req)
+		if err != nil {
+			return err
+		}
+		data, err := json.MarshalIndent(proposals, "", "  ")
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(*suggest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(append(data, '\n'))
+		return errors.Join(err, out.Close())
+	}
 	if *generate {
 		suite, err := verify.Generate(context.Background(), req)
 		if err != nil {
@@ -91,7 +175,17 @@ func verifyCLI(args []string) (result error) {
 		return err
 	}
 	report = &r
-	if *html {
+	if *summary {
+		fmt.Println(r.Summary)
+		for _, c := range r.Cases {
+			for _, a := range c.Asserts {
+				fmt.Printf("%s %s %s = %s\n", c.ID, a.Version, a.Expr, a.Actual)
+			}
+			for _, v := range c.After.Missing {
+				fmt.Printf("%s: %s\n", c.ID, v)
+			}
+		}
+	} else if *html {
 		body, e := renderReport("Verification report", r, nil)
 		if e != nil {
 			return e
@@ -107,7 +201,16 @@ func verifyCLI(args []string) (result error) {
 		}
 	}
 	if report.Violations > 0 {
-		return fmt.Errorf("%d cases violate policy", report.Violations)
+		return verifyError{1, fmt.Errorf("%d cases violate policy or assertions", report.Violations)}
+	}
+	for _, gate := range []struct {
+		name string
+		m    verify.Measure
+		min  float64
+	}{{"branch", r.Metrics.Branch, *branch}, {"node", r.Metrics.Node, *node}, {"flow", r.Metrics.Flow, *flow}} {
+		if gate.m.Total > 0 && gate.m.Percent < gate.min {
+			return verifyError{3, fmt.Errorf("%s coverage %.1f%% below %g%%", gate.name, gate.m.Percent, gate.min)}
+		}
 	}
 	return nil
 }
@@ -120,6 +223,11 @@ func verifyHTTP(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
+	if c.Query("suggest") == "1" {
+		v, err := verify.Suggest(ctx, req)
+		respond(c, v, err)
+		return
+	}
 	if c.Query("generate") == "1" {
 		suite, err := verify.Generate(ctx, req)
 		if err != nil {

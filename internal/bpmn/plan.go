@@ -42,7 +42,7 @@ func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 		current.AttachedTo = attr(t, "", "attachedToRef")
 		current.NonInterrupting = attr(t, "", "cancelActivity") == "false"
 	}
-	if key == "exclusiveGateway" {
+	if key == "exclusiveGateway" || key == "inclusiveGateway" {
 		current.Default = attr(t, "", "default")
 	}
 	for _, a := range t.Attr {
@@ -336,8 +336,8 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					current = nil
 					continue
 				case "sequenceFlow":
-					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "eventBasedGateway", "businessRuleTask":
+					g.Edges = append(g.Edges, ir.Edge{ID: id, Name: attr(t, "", "name"), Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
+				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "inclusiveGateway", "eventBasedGateway", "businessRuleTask":
 					current, err = newStep(t, id)
 					if err != nil {
 						return nil, err

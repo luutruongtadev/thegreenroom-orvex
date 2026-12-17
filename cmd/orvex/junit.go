@@ -33,6 +33,10 @@ func writeJUnit(path string, r *verify.Report, cause error) error {
 			s.Cases = append(s.Cases, testResult{Name: c.ID, Class: "Orvex", Failure: strings.Join(c.After.Missing, "; ")})
 		}
 		s.Failures = r.Violations
+		if exitCode(cause) == 3 {
+			s.Cases = append(s.Cases, testResult{Name: "coverage", Class: "Orvex", Failure: cause.Error()})
+			s.Failures++
+		}
 	}
 	s.Tests = len(s.Cases)
 	b, err := xml.MarshalIndent(s, "", "  ")

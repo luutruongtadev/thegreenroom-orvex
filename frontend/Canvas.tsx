@@ -32,6 +32,7 @@ type Props = {
   evaluate: Evaluate;
   onFocus?: (step?: string) => void;
   active?: string;
+  coverage?: Record<string, string[]>;
 };
 // Variables are resolved where the token waits: before a task, or at the
 // gateway that owns an outgoing condition.
@@ -96,6 +97,7 @@ export function Editor({
   evaluate,
   onFocus,
   active,
+  coverage,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [model, setModel] = useState<Modeler>();
@@ -170,12 +172,48 @@ export function Editor({
       if (host.current) canvas.removeMarker(active, "running");
     };
   }, [active, model]);
+  useEffect(() => {
+    if (!coverage || !model) return;
+    const registry = model.get<{ get: (key: string) => unknown }>(
+      "elementRegistry",
+    );
+    const canvas = model.get<Canvas>("canvas");
+    const markers = Object.entries(coverage)
+      .filter(([id]) => registry.get(id))
+      .map(
+        ([id, cases]) =>
+          [id, cases.length ? "verify-hit" : "verify-miss"] as const,
+      );
+    markers.forEach(([id, kind]) => canvas.addMarker(id, kind));
+    return () => {
+      if (host.current)
+        markers.forEach(([id, kind]) => {
+          if (registry.get(id)) canvas.removeMarker(id, kind);
+        });
+    };
+  }, [model, coverage]);
+  const hits = selected && coverage?.[selected.id];
   const canvas = model?.get<Canvas>("canvas");
   const commands = model?.get<CommandStack>("commandStack");
   return (
     <div className="editorGrid">
       <div className="drawing">
         <div className="drawingHost" ref={host} />
+        {coverage && (
+          <div className="verify-key" aria-live="polite">
+            {selected && Array.isArray(hits) ? (
+              <>
+                <b>{selected.id}</b> ·{" "}
+                {hits.length ? hits.join(", ") : "No case reached this element"}
+              </>
+            ) : (
+              <>
+                <b>Covered</b> · <strong>Uncovered</strong> · Select a node or
+                flow to see cases
+              </>
+            )}
+          </div>
+        )}
         <div className="zoom">
           <button title="Undo" onClick={() => commands?.undo()}>
             <Undo />

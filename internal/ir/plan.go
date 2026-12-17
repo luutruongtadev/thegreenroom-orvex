@@ -73,6 +73,7 @@ type Scope struct {
 
 // Rule is one row of a decision table.
 type Rule struct {
+	ID   string                 `json:",omitempty"`
 	When *expression.Expression `json:",omitempty"`
 	Then map[string]any
 }
@@ -111,6 +112,7 @@ func Within(scopes map[string]Scope, process string, inner, scope string) bool {
 }
 
 type Edge struct {
+	Name               string `json:",omitempty"`
 	ID, Source, Target string
 	Condition          *expression.Expression
 }
@@ -280,6 +282,8 @@ func (g *Workflow) topology(allowCycles bool) (*Plan, error) {
 			valid = valid && n.Seconds > 0
 		case "boundaryMessage":
 			valid = valid && n.Message != ""
+		case "inclusiveGateway":
+			valid = allowCycles && in > 0 && out > 0
 		case "exclusiveGateway":
 			valid = in > 0 && out > 0
 		case "parallelGateway":

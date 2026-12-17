@@ -1,0 +1,23 @@
+{
+  "variables": {
+    "amount": {"type": "int", "default": 10000000},
+    "customer": {"type": "object", "default": {"id":"C001","tier":"STANDARD"}},
+    "paid": {"type": "bool", "default": false}
+  },
+  "mocks": {"pay":{"seconds":2,"output":{"paid":true}}},
+  "cases": [
+    {
+      "id": "default-order",
+      "assert": ["isNodeSkipped('Manager')", "global.paid", "totalDuration() == duration('PT2S')", "endedAt('Done')"]
+    },
+    {
+      "id": "manual-review",
+      "start": "Manager",
+      "stop": "Pay",
+      "variables": {"amount":60000000,"customer":{"tier":"VIP"}},
+      "mocks": {"Manager":{"seconds":120}},
+      "assertBefore": ["isNodeExecuted('Manager')"],
+      "assert": ["isNodeNotReached('Review')", "global.customer.id == 'C001'", "input('Manager').customer.tier == 'VIP'", "tokenLiveTime('Manager') <= duration('PT48H')", "isWaitingAt('Pay')", "!isCompleted()"]
+    }
+  ]
+}

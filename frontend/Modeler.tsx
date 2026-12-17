@@ -26,11 +26,27 @@ const formats: Record<Format, string> = {
 type Tab = Format | "Visual";
 type Deployment = { Process: string; Version: number };
 type Report = {
+  coverage: Record<
+    string,
+    {
+      covered: number;
+      total: number;
+      percent: number;
+      coveredBy: Record<string, string[]>;
+    }
+  >;
+  summary: string;
   Changed: number;
   MappingChanges: number;
   Violations: number;
   Cases: {
     ID: string;
+    Asserts?: {
+      expr: string;
+      pass: boolean;
+      actual: string;
+      version: string;
+    }[];
     MappingChanged: boolean;
     Before: { Path: string[] };
     After: {
@@ -39,6 +55,7 @@ type Report = {
       Variables: Record<string, unknown>;
       Path: string[];
       Missing: string[] | null;
+      Warnings?: string[];
     };
   }[];
   Findings: unknown[];
@@ -133,6 +150,17 @@ export default function Modeler({ offline }: { offline: boolean }) {
     };
   }, [revision, panel, draft, tab, key, types, decisions]);
   const [result, report] = useState<Report>();
+  const [color, showCoverage] = useState(false);
+  const coverage = useMemo(
+    () =>
+      result && color
+        ? {
+            ...result.coverage.node.coveredBy,
+            ...result.coverage.flow.coveredBy,
+          }
+        : undefined,
+    [result, color],
+  );
   const [expression, setExpression] = useState("amount > 10000000"),
     [language, setLanguage] = useState<Language>("cel");
   const [focus, setFocus] = useState<string>();
@@ -322,6 +350,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
     };
     const result = await api<Report>("/modeler/verify", request);
     report(result);
+    showCoverage(!simulate);
     setPanel("Results");
     setPath(result.Cases[0].After.Path);
     at(0);
@@ -602,7 +631,8 @@ export default function Modeler({ offline }: { offline: boolean }) {
             attach={(v) => (canvas.current = v)}
             onChange={change}
             onError={fail}
-            active={path[index]}
+            active={coverage ? undefined : path[index]}
+            coverage={coverage}
             scope={scopeAt}
             evaluate={evaluate}
             onFocus={setFocus}
@@ -778,8 +808,32 @@ export default function Modeler({ offline }: { offline: boolean }) {
             (result ? (
               <div>
                 <div className="row">
+                  <button
+                    aria-pressed={color}
+                    className={color ? "picked" : ""}
+                    onClick={() => showCoverage(!color)}
+                  >
+                    Canvas coverage
+                  </button>
+                  {["node", "flow", "branch", "event", "rule", "changed"].map(
+                    (key) => {
+                      const v = result.coverage[key];
+                      return v.total ? (
+                        <span key={key}>
+                          {key} · {v.covered}/{v.total} ({v.percent}%)
+                        </span>
+                      ) : null;
+                    },
+                  )}
+                </div>
+                <details>
+                  <summary>Coverage details</summary>
+                  <pre>{result.summary}</pre>
+                </details>
+                <div className="row">
                   {result.Cases.map((c) => (
                     <button
+                      className={c.After.Path === path ? "picked" : ""}
                       key={c.ID}
                       onClick={() => {
                         setPath(c.After.Path);
@@ -806,6 +860,28 @@ export default function Modeler({ offline }: { offline: boolean }) {
                     </button>
                   ))}
                 </div>
+                {result.Cases.filter((c) => c.After.Path === path).map((c) => (
+                  <div key={c.ID}>
+                    {c.After.Warnings?.map((w) => (
+                      <p key={w}>{w}</p>
+                    ))}
+                    {c.After.Missing?.map((w, i) => (
+                      <p className="bad" key={i}>
+                        {w}
+                      </p>
+                    ))}
+                    {c.Asserts?.map((a, i) => (
+                      <div className="row verify-assert" key={i}>
+                        <b className={a.pass ? "" : "bad"}>
+                          {a.pass ? "PASS" : "FAIL"}
+                        </b>
+                        <small>{a.version}</small>
+                        <code>{a.expr}</code>
+                        <span>{a.actual}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
                 <details>
                   <summary>Task mapping and final variables</summary>
                   <pre>

@@ -192,7 +192,7 @@ func (m Program) coverage(cases []Result, after bool) Coverage {
 	}
 	for _, s := range m.plan.Steps {
 		add(&cov.Nodes, nodes[s.ID])
-		if (s.Kind == "exclusiveGateway" || s.Kind == "eventBasedGateway") && len(m.routes[s.ID]) > 1 {
+		if isChoice(s.Kind) && len(m.routes[s.ID]) > 1 {
 			for _, r := range m.routes[s.ID] {
 				add(&cov.Routes, choices[r.ID])
 			}

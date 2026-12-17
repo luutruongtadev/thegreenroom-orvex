@@ -11,6 +11,7 @@ type Source = { Format: string; Source: string };
 type Trace = { Path: string[]; Missing: string[] | null };
 type Result = {
   ID: string;
+  Asserts?: { version: string; expr: string; pass: boolean; actual: string }[];
   Before: Trace;
   After: Trace;
   Changed: boolean;
@@ -19,6 +20,7 @@ type Result = {
 type Comparison = {
   HTML: string;
   Report: {
+    summary?: string;
     Coverage: Record<
       string,
       Record<string, { Covered: number; Total: number; Percent: number }>
@@ -108,19 +110,23 @@ function ComparisonView({ value }: { value: Comparison }) {
       <section>
         <Exports report={r} html={value.HTML} />
         <h2>Coverage</h2>
-        {Object.entries(r.Coverage).map(([side, metrics]) => (
-          <div key={side} className="row">
-            <b>{side}</b>
-            {Object.entries(metrics).map(([key, m]) => (
-              <span key={key}>
-                {key} ·{" "}
-                {m.Total
-                  ? m.Covered + "/" + m.Total + " (" + m.Percent + "%)"
-                  : "n/a"}
-              </span>
-            ))}
-          </div>
-        ))}
+        {r.summary ? (
+          <pre>{r.summary}</pre>
+        ) : (
+          Object.entries(r.Coverage).map(([side, metrics]) => (
+            <div key={side} className="row">
+              <b>{side}</b>
+              {Object.entries(metrics).map(([key, m]) => (
+                <span key={key}>
+                  {key} ·{" "}
+                  {m.Total
+                    ? m.Covered + "/" + m.Total + " (" + m.Percent + "%)"
+                    : "n/a"}
+                </span>
+              ))}
+            </div>
+          ))
+        )}
         {!!r.Differences?.length && (
           <details>
             <summary>{r.Differences.length} model differences</summary>
@@ -169,11 +175,21 @@ function ComparisonView({ value }: { value: Comparison }) {
               </span>
               {c.MappingChanged ? " · Mapping changed" : ""}
             </summary>
+            {c.Asserts?.map((a, i) => (
+              <div className="row" key={i}>
+                <strong className={a.pass ? "" : "bad"}>
+                  {a.pass ? "PASS" : "FAIL"}
+                </strong>
+                <small>{a.version}</small>
+                <code>{a.expr}</code>
+                <span>{a.actual}</span>
+              </div>
+            ))}
             <div className="pairView">
               {(["Before", "After"] as const).map((side) => (
                 <div key={side}>
                   <strong>{side}</strong>
-                  <p>{c[side].Path.join(" → ")}</p>
+                  <p>{c[side].Path?.join(" → ") ?? "Skipped"}</p>
                   <pre>{json(c[side])}</pre>
                 </div>
               ))}
@@ -403,22 +419,13 @@ function Verify({ offline }: { offline: boolean }) {
     wait(true);
     try {
       const seed = JSON.parse(inputs[2].Source, checkPrecision);
-      const expanded = await api<{ Cases: unknown[] }>(
-        "/modeler/verify?generate=1",
-        {
-          Before: inputs[0],
-          After: inputs[1],
-          Suite: seed,
-        },
+      const proposal = await api<{ cases: unknown[]; unreachable: unknown[] }>(
+        "/modeler/verify?suggest=1",
+        { Before: inputs[0], After: inputs[1], Suite: seed },
       );
-      const source = JSON.stringify(expanded, checkPrecision, 2);
-      const count =
-        expanded.Cases.length - (seed.Cases ?? seed.cases ?? []).length;
-      update(2, { Format: ".json", Source: source });
+      download("suggestions.json", JSON.stringify(proposal, checkPrecision, 2));
       notify(
-        count
-          ? `Added ${count} boundary cases. Review the suite before comparing.`
-          : "All detected boundary cases are already in the suite.",
+        `Downloaded ${proposal.cases.length} suggestions · ${proposal.unreachable.length} unresolved. Review before adding to your suite.`,
       );
     } catch (e) {
       fail(String(e));
@@ -555,7 +562,7 @@ function Verify({ offline }: { offline: boolean }) {
         ) : (
           <div className="row">
             <button disabled={busy} onClick={generate}>
-              Generate boundary cases
+              Suggest cases
             </button>
             <button
               disabled={busy}
@@ -565,7 +572,7 @@ function Verify({ offline }: { offline: boolean }) {
             </button>
             <span className="note" role="status">
               {generation ||
-                "Combine integer boundaries and suite domains using the first case as a template."}
+                "Download proposed cases for edits and untested branches. Your suite stays unchanged."}
             </span>
           </div>
         )}

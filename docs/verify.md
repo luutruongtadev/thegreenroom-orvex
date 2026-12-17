@@ -10,14 +10,62 @@ go build -o orvex ./cmd/orvex
 
 The first command after the build is a passing control. The second comparison deliberately fails. Increasing the review threshold from 10M to 50M changes the paths of 15M, 20M, 25M and 50M. The policy requires Manager for amounts strictly above 20M. Only 25M and 50M violate it.
 
-## Generate boundary cases
+## Verify v2
+
+Run the [v2 suite](../examples/verify/v2.json) from the repository root. The example changes the Manager threshold from 50M to 10M. Both assertions and the full policy checks still apply when the two versions are identical.
+
+```sh
+d=examples/verify
+./orvex verify "$d/after.yaml" "$d/before.yaml" "$d/v2.json" --summary
+./orvex verify "$d/after.yaml" "$d/before.yaml" "$d/v2.json" --generate suggestions.json
+./orvex verify "$d/after.yaml" "$d/before.yaml" "$d/v2.json" --min-branch 80 --min-node 95 --min-flow 90 > result.json
+```
+
+The last command intentionally exits 3. The two cases visit every node but only one of the two branches. Beginning at Manager never traverses the incoming high-value flow. Review `suggestions.json`, copy the desired cases into a **new** suite and re-run. The generator refuses to overwrite a file. The **Suggest cases** button in the Verify dashboard downloads the same separate proposal. The HTTP equivalent is `POST /api/v1/verify?suggest=1` with the ordinary comparison request.
+
+### Case inputs and segments
+
+- Suite `variables` maps names to `{"type":"int","default":10000000}` declarations. Existing `types` still works. Shared declarations must agree. A missing variable is diagnosed when the workflow reads it, so outputs do not need dummy defaults.
+- Each case starts with a fresh set of defaults. Override them in case `variables`. Objects merge recursively, arrays replace and null deletes a key. A case mock replaces the corresponding suite mock as a unit. Use task IDs for individual overrides or worker/message names for shared mocks.
+- Omit `start` for full execution. A node ID starts immediately before that node at case `now` (Unix seconds, default zero). For parallel sections use `"start":["Risk","Loyalty"]`. Supplying just one branch makes the join assume the others already completed. Read `Warnings` and supply their outputs if needed. Starting inside a subprocess arms ancestor events from the case clock.
+- A string or list in `stop` pauses at the first matching node before execution. The incoming flow counts, the paused node does not. An unreachable stop fails the case. Use `"startOnly":"after"` for a segment only present in the candidate. This skips the baseline and disables comparison for that case. Do not combine it with `assertBefore`.
+- The shorter case still evaluates suite policies. A global policy requiring a step outside the segment may therefore fail. Use a separate focused suite if the policy only applies to full runs.
+
+### Assertions
+
+Use arrays of CEL strings in `assert` for AFTER and `assertBefore` for BEFORE. Each expression must evaluate to true. IDs must be literal strings. Invalid IDs or syntax are validation errors, even in short-circuited expressions. Missing observations and failed predicates are reported with the expression and actual result.
+
+| Question | CEL examples |
+|---|---|
+| Visited, skipped, outside segment | `isNodeExecuted('Manager')`, `isNodeSkipped('Manager')`, `isNodeNotReached('Review')` |
+| Frequency and routing | `nodeExecCount('Manager') == 1`, `isFlowTaken('Review.routes[0]')` |
+| Order | `pathContains(['Review','Pay','Done'])` allows intervening steps. `executedBefore('Manager','Pay')` checks completion and excludes independent parallel branches. |
+| State | `endedAt('Done')`, `isCompleted()`, `isWaitingAt('Pay')` |
+| Variables and mapping | `global.customer.id == 'C001'`, `varAt('Pay','paid')`, `input('Manager').amount > 0`, `output('Pay').paid` |
+| Decision | `decisionResult('tier').tier == 'gold'`, `decisionRule('tier') == 'gold'`. Use the decision ID or calling task ID. |
+| Virtual time | `tokenLiveTime('Manager') <= duration('PT48H')`, `elapsed('Manager','Pay') < duration('P1D')`, `totalDuration() == duration('PT2S')` |
+| Events | `timerFired('Late')`, `messageCorrelated('Cancel')` |
+
+For repeated visits, mapped data and snapshots refer to the latest completed write. Token duration refers to the first visit. A skipped node belongs to an unchosen path. Nodes outside a segment are not reached. Time constants accept fixed ISO weeks, days, hours, minutes and seconds.
+
+### Coverage and suggestions
+
+The original `Cases` traces and `Coverage` summaries remain available. The lowercase `cases` field lists segment boundaries, effective values, origins, warnings and assertion outcomes. `generated` counts cases marked generated in the input. Lowercase `coverage` describes AFTER, with BEFORE under `coverage.before`. Each metric includes counts, one-decimal percentages, `uncovered` metadata and `coveredBy` case IDs. A zero denominator is exempt from CLI thresholds.
+
+- Node counts activities, events, gateways and subprocess containers, including scoped children. Native models include their implicit start and flow. Flow counts actual traversals. Branch counts alternatives at splitting exclusive, inclusive and event gateways, including defaults. Inclusive gateways are supported in acyclic Verify previews only. Runtime deployment still rejects them.
+- Event counts boundary events and event subprocess triggers. Rule counts decision rows. DMN keys use the decision ID and rule ID. Native rows use their indexed trace ID.
+- `coverage.changed` and `changedCoverage` count edits by element ID. Deleted elements use BEFORE hits. A changed flow requires actual traversal of that flow in AFTER. A hit shows exercised code, not proof of business correctness.
+- **Modeler** → **Verify** → **Results** shows the selected case's assertions. Green solid elements were covered. Orange dashed elements were not. Select a node or flow to see case IDs. Toggle **Canvas coverage** to return to path inspection.
+- `--generate FILE` prioritizes untouched edits, adjacent alternatives, thresholds and remaining uncovered branches. It probes defaults, integer boundaries, existing inputs and explicit domains. It suggests short segments and end-to-end checks for edits. Read `reason` and `unreachable` before copying cases. A failed search means no witness within the supported inputs and budget. It does not establish mathematical unreachability. Review suggested assertions independently, especially for a change that may itself be a regression.
+
+## Legacy boundary expansion
 
 ```sh
 ./orvex verify -generate examples/verify/before.yaml examples/verify/after.yaml examples/verify/suite.json > expanded.json
 ./orvex verify examples/verify/before.yaml examples/verify/after.yaml expanded.json
 ```
 
-Use a separate output file so shell redirection preserves the input suite. In the Verify dashboard, select **Generate boundary cases**, review the suite, then select **Compare versions** or **Download suite**. The Verify HTTP endpoint accepts the same comparison body with `?generate=1` and returns a suite.
+Use a separate output file so shell redirection preserves the input suite. The single-dash `-generate` form writes an expanded copy to stdout. The Verify HTTP endpoint accepts the same comparison body with `?generate=1` and returns a suite.
 
 The generator reads direct comparisons of a declared integer variable against an integer literal in both versions' route conditions, decision rules and suite policies. It recognizes CEL and supported FEEL, including comparisons inside logical conditions. For each threshold it proposes the preceding integer, the threshold and the next integer within signed 64-bit range. Use the CLI for integers beyond JavaScript's safe range.
 
@@ -27,7 +75,7 @@ Review each generated case before accepting it. Add required inputs and mock out
 
 ## CI
 
-Capture stdout as JSON and retain stderr for diagnostics. Exit 0 means all supplied cases passed the candidate policies. Exit 1 indicates a violation or input/execution error. Violations produce a complete report. Input errors stop the run. Path changes and static findings alone are advisory. To test a single version, supply it twice.
+Capture stdout as JSON and retain stderr for diagnostics. Exit 0 means all supplied cases passed the candidate policies. Exit 1 means a policy, expectation, stop, assertion or enabled change gate failed. Exit 2 means invalid input or execution error. Exit 3 means coverage fell below a configured threshold. Violations take precedence over low coverage. Violations produce a complete report. Input errors stop the run. Path changes and static findings alone are advisory. To test a single version, supply it twice.
 
 ### GitHub Actions
 

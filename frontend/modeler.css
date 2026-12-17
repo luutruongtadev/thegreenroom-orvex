@@ -328,3 +328,38 @@
   padding: 0 4px;
   line-height: 1;
 }
+
+.drawingHost .verify-hit .djs-visual > :first-child {
+  stroke: #087851 !important;
+  stroke-width: 3px !important;
+}
+.drawingHost .verify-miss .djs-visual > :first-child {
+  stroke: #bd470c !important;
+  stroke-width: 3px !important;
+  stroke-dasharray: 7 4 !important;
+}
+.verify-key {
+  position: absolute;
+  left: 16px;
+  bottom: 12px;
+  max-width: 75%;
+  max-height: 88px;
+  overflow: auto;
+  padding: 8px 12px;
+  background: white;
+  border: 1px solid var(--border);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.verify-key b,
+.verify-assert b:not(.bad) {
+  color: #087851;
+}
+.verify-key strong {
+  color: #bd470c;
+}
+.verify-assert {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}

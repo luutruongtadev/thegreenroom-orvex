@@ -170,7 +170,7 @@ func (d Decision) Table(types map[string]string) ([]ir.Rule, error) {
 				parts = append(parts, "("+test+")")
 			}
 		}
-		rule := ir.Rule{Then: map[string]any{}}
+		rule := ir.Rule{ID: r.ID, Then: map[string]any{}}
 		if len(parts) > 0 {
 			rule.When = &expression.Expression{Language: "cel", Source: strings.Join(parts, " && ")}
 		}

@@ -25,6 +25,8 @@ type Request struct {
 	Suite         Suite
 }
 type Suite struct {
+	Variables map[string]Declaration `json:",omitempty"`
+
 	FailOnMappingChange bool
 	FailOnChange        bool
 	Domains             map[string][]any
@@ -34,6 +36,15 @@ type Suite struct {
 	Policies            []Policy
 }
 type Case struct {
+	Start        Nodes           `json:"start,omitempty"`
+	Stop         Nodes           `json:"stop,omitempty"`
+	StartOnly    string          `json:"startOnly,omitempty"`
+	Mocks        map[string]Mock `json:"mocks,omitempty"`
+	Assert       []string        `json:"assert,omitempty"`
+	AssertBefore []string        `json:"assertBefore,omitempty"`
+	Generated    bool            `json:"generated,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+
 	Expect    *Expected `json:",omitempty"`
 	ID        string
 	Variables map[string]any
@@ -63,6 +74,12 @@ type TaskVisit struct {
 	Input, Output map[string]any
 }
 type Trace struct {
+	Flows     []string
+	Waiting   []string
+	Warnings  []string
+	States    map[string]string
+	Snapshots map[string]map[string]any `json:"-"`
+
 	Executions []Execution
 	Incident   string      `json:",omitempty"`
 	TaskVisits []TaskVisit `json:",omitempty"`
@@ -75,11 +92,23 @@ type Trace struct {
 	Missing    []string
 }
 type Result struct {
+	Start, Stop   Nodes
+	VariablesUsed map[string]any
+	Origins       map[string]string
+	Asserts       []Assertion
+	BeforeSkipped bool
+
 	ID                      string
 	Before, After           Trace
 	Changed, MappingChanged bool
 }
 type Report struct {
+	CaseDetails     []CaseDetail `json:"cases"`
+	Metrics         Metrics      `json:"coverage"`
+	ChangedCoverage Measure      `json:"changedCoverage"`
+	Generated       int          `json:"generated"`
+	Summary         string       `json:"summary"`
+
 	Coverage                            map[string]Coverage
 	Differences                         []Difference
 	Changed, Violations, MappingChanges int
@@ -93,6 +122,8 @@ type route struct {
 	test expression.Condition
 }
 type Program struct {
+	scenario Case
+
 	captureVisits bool
 	checkpoints   map[string][]Policy
 	Types         map[string]string
@@ -197,7 +228,7 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 			m.rules[s.ID] = append(m.rules[s.ID], r)
 		}
 		rs := m.routes[s.ID]
-		choice := s.Kind == "exclusiveGateway" && len(rs) > 1
+		choice := (s.Kind == "exclusiveGateway" || s.Kind == "inclusiveGateway") && len(rs) > 1
 		fallback := -1
 		for i, r := range rs {
 			if !choice && r.test != nil {
@@ -213,6 +244,9 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 			}
 		}
 		if choice {
+			if fallback < 0 && s.Kind == "inclusiveGateway" {
+				continue
+			}
 			if fallback < 0 {
 				return Program{}, fmt.Errorf("%s: explicit default required", s.ID)
 			}
@@ -280,11 +314,17 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 					t.Executions = append(t.Executions, e)
 				}
 			}
+			for _, id := range next.Flows {
+				if decisions[id] {
+					t.Flows = append(t.Flows, id)
+				}
+			}
 			for _, id := range next.Decisions {
 				if decisions[id] {
 					t.Decisions = append(t.Decisions, id)
 				}
 			}
+			maps.Copy(t.Snapshots, next.Snapshots)
 			t.Now = max(t.Now, next.Now)
 		}
 	}
@@ -298,14 +338,19 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 	vars = maps.Clone(vars)
 	delete(vars, "now")
 	branches := Branches{}
-	ready := map[string]int{m.plan.Steps[0].ID: 1}
-	clocks := map[string]int64{m.plan.Steps[0].ID: now}
+	ready := map[string]int{}
+	clocks := map[string]int64{}
+	t.Path = []string{}
+	t.Snapshots = map[string]map[string]any{}
 	// Steps after a non-interrupting event see the variables from when the
 	// event fired. Compile keeps them from writing variables.
 	side := map[string]map[string]any{}
 	// Scope events fire at a deadline set when their scope is entered.
 	c := clock{deadline: map[string]int64{}, fired: map[string]bool{}, ready: ready, clocks: clocks, side: side}
 	m.arm(m.plan.Process, now, mocks, c.deadline)
+	if err := m.place(&t, c, branches, vars, now, mocks); err != nil {
+		return t, err
+	}
 	var indices map[string]int
 	if m.plan.Cyclic {
 		indices = make(map[string]int, len(m.plan.Steps))
@@ -318,6 +363,11 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 		s := m.plan.Steps[index]
 		if ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
 			continue
+		}
+		if m.matches(m.scenario.Stop, s.ID) {
+			t.Waiting = append(t.Waiting, s.ID)
+			t.Now = max(t.Now, clocks[s.ID])
+			break
 		}
 		if m.plan.Cyclic {
 			if err := ctx.Err(); err != nil {
@@ -373,7 +423,7 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			switch s.Kind {
 			case "serviceTask":
 				key = s.Worker
-				if _, ok := mocks[key]; !ok || key == "" {
+				if _, ok := mocks[key]; !ok && !m.hasMock(s.ID) && !m.nodeDefault(s.ID, mocks) || key == "" {
 					return t, fmt.Errorf("%s: missing mock for %q", s.ID, s.Worker)
 				}
 			case "message":
@@ -384,6 +434,12 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 				}
 			}
 			mock := mocks[key]
+			if s.Kind == "serviceTask" && m.nodeDefault(s.ID, mocks) {
+				mock = mocks[s.ID]
+			}
+			if override, ok := m.scenario.Mocks[s.ID]; ok {
+				mock = override
+			}
 			if s.Kind != "message" && len(mock.Visits) > 0 {
 				n := visits[key]
 				visits[key]++
@@ -466,6 +522,16 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 		if m.captureVisits && (s.Kind == "userTask" || s.Kind == "serviceTask" || s.Kind == "businessRuleTask" || s.Kind == "message") {
 			t.TaskVisits = append(t.TaskVisits, TaskVisit{Step: s.ID, Input: t.Inputs[s.ID], Output: projected})
 		}
+		if !exec.Interrupted && (len(m.scenario.Assert) > 0 || len(m.scenario.AssertBefore) > 0) {
+			snap := vars
+			if path := m.paths[s.ID]; len(path) > 0 {
+				snap = branches[path[len(path)-1]]
+			}
+			if onSide {
+				snap = local
+			}
+			t.Snapshots[s.ID] = snap
+		}
 		at += duration
 		if sc := m.scopeMap[s.Scope]; s.Kind == "endEvent" && sc.Event {
 			if exit := m.scopeMap[sc.Parent].Exit; exit != "" {
@@ -481,6 +547,31 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			t.Decisions = append(t.Decisions, m.Route(s.ID, winner))
 			targets = []string{winner}
 		}
+		if s.Kind == "inclusiveGateway" && len(m.routes[s.ID]) > 1 {
+			targets = nil
+			data := maps.Clone(local)
+			data["now"] = at
+			for _, r := range m.routes[s.ID] {
+				if r.test == nil && len(targets) > 0 {
+					continue
+				}
+				if r.test != nil {
+					ok, err := r.test.Evaluate(ctx, data)
+					if err != nil {
+						return t, fmt.Errorf("%s: %w", s.ID, err)
+					}
+					if !ok {
+						continue
+					}
+				}
+				targets = append(targets, r.Target)
+				t.Decisions = append(t.Decisions, r.ID)
+				t.Flows = append(t.Flows, r.ID)
+			}
+			if len(targets) == 0 {
+				return t, fmt.Errorf("%s: no match", s.ID)
+			}
+		}
 		if s.Kind == "exclusiveGateway" {
 			local = maps.Clone(local)
 			local["now"] = at
@@ -492,6 +583,17 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 				t.Decisions = append(t.Decisions, decision)
 			}
 			targets = []string{next}
+		}
+		if s.Kind != "inclusiveGateway" || len(m.routes[s.ID]) <= 1 {
+			for _, target := range targets {
+				flow := m.Route(s.ID, target)
+				if len(m.routes[s.ID]) > 1 && (s.Kind == "exclusiveGateway" || s.Kind == "eventBasedGateway") {
+					flow = t.Decisions[len(t.Decisions)-1]
+				}
+				if flow != "" {
+					t.Flows = append(t.Flows, flow)
+				}
+			}
 		}
 		if m.plan.Cyclic {
 			if len(targets) == 0 {
@@ -709,7 +811,7 @@ func (m Program) untested(cases []Result, after bool) []string {
 		if s.Kind == "businessRuleTask" {
 			rs = m.rules[s.ID]
 		}
-		if (s.Kind == "exclusiveGateway" || s.Kind == "eventBasedGateway" || s.Kind == "businessRuleTask") && len(rs) > 1 {
+		if (isChoice(s.Kind) || s.Kind == "businessRuleTask") && len(rs) > 1 {
 			for _, r := range rs {
 				if !covered[r.ID] {
 					missing = append(missing, r.ID)
@@ -726,6 +828,11 @@ type preparation struct {
 }
 
 func prepare(req Request) (preparation, error) {
+	var err error
+	req.Suite, err = declarations(req.Suite)
+	if err != nil {
+		return preparation{}, err
+	}
 	suite := req.Suite
 	types := map[string]string{"now": "int"}
 	for k, v := range suite.Types {
@@ -735,25 +842,8 @@ func prepare(req Request) (preparation, error) {
 		types[k] = v
 	}
 	for k, v := range suite.Mocks {
-		for _, f := range v.Failures {
-			if f.Seconds < 0 || (f.Kind != "timeout" && f.Kind != "error") {
-				return preparation{}, fmt.Errorf("invalid failure for %q", k)
-			}
-		}
-		last := v.Seconds
-		for _, sec := range v.RepeatAt {
-			if sec < last {
-				return preparation{}, fmt.Errorf("mock %q: RepeatAt must be ordered after Seconds", k)
-			}
-			last = sec
-		}
-		if v.Seconds < 0 {
-			return preparation{}, fmt.Errorf("invalid mock %q (check output and seconds)", k)
-		}
-		for _, visit := range v.Visits {
-			if visit.Seconds < 0 {
-				return preparation{}, fmt.Errorf("mock %q: visit seconds must be non-negative", k)
-			}
+		if err := validateMock(k, v); err != nil {
+			return preparation{}, err
 		}
 	}
 	before, err := compile(req.Before, types, true)
@@ -796,12 +886,22 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 	}
 	before, after, policies := prepared.before, prepared.after, prepared.policies
 	mocks, types := suite.Mocks, after.Types
+	suite, _ = declarations(suite)
 	passes := 1
 	for _, p := range []Program{before, after} {
 		for _, s := range p.plan.Steps {
 			if s.Kind == "boundaryMessage" && s.NonInterrupting {
 				passes += len(mocks[s.Message].RepeatAt)
 			}
+		}
+	}
+	for _, c := range suite.Cases {
+		extra := 1
+		for _, m := range c.Mocks {
+			extra += len(m.RepeatAt)
+		}
+		if extra > 1 {
+			passes = max(passes, extra)
 		}
 	}
 	cost := len(policies)
@@ -825,16 +925,31 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 			return report, fmt.Errorf("missing or duplicate case id %q", c.ID)
 		}
 		seen[c.ID] = true
-		vars, err := Values(c.Variables, types)
+		if c.Generated {
+			report.Generated++
+		}
+		if c.StartOnly != "" && c.StartOnly != "after" {
+			return report, fmt.Errorf("%s: invalid startOnly", c.ID)
+		}
+		before.scenario, after.scenario = c, c
+		mocks = maps.Clone(suite.Mocks)
+		if mocks == nil {
+			mocks = map[string]Mock{}
+		}
+		for k, v := range c.Mocks {
+			if err := validateMock(k, v); err != nil {
+				return report, err
+			}
+			mocks[k] = v
+		}
+		raw, origins := defaults(suite, c)
+		vars, err := Values(raw, types)
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", c.ID, err)
 		}
 		vars["now"] = c.Now
-		result := Result{ID: c.ID}
-		initial, err := Values(c.Variables, before.Types)
-		if err != nil {
-			return report, err
-		}
+		result := Result{ID: c.ID, Start: c.Start, Stop: c.Stop, VariablesUsed: maps.Clone(vars), Origins: origins, BeforeSkipped: c.StartOnly == "after"}
+		delete(result.VariablesUsed, "now")
 		var active []Policy
 		before.checkpoints = map[string][]Policy{}
 		after.checkpoints = before.checkpoints
@@ -851,21 +966,53 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 				}
 			}
 		}
-		result.Before, err = before.run(ctx, initial, c.Now, mocks)
-		if err != nil {
-			return report, fmt.Errorf("%s before: %w", c.ID, err)
+		if !result.BeforeSkipped {
+			initial, err := Values(raw, before.Types)
+			if err != nil {
+				return report, err
+			}
+			result.Before, err = before.scenarioRun(ctx, initial, mocks)
+			if err != nil {
+				return report, fmt.Errorf("%s before: %w", c.ID, err)
+			}
+		} else if len(c.AssertBefore) > 0 {
+			return report, fmt.Errorf("%s: assertBefore conflicts with startOnly", c.ID)
 		}
-		result.After, err = after.run(ctx, vars, c.Now, mocks)
+		result.After, err = after.scenarioRun(ctx, vars, mocks)
 		if err != nil {
 			return report, fmt.Errorf("%s after: %w", c.ID, err)
 		}
+		for _, id := range result.After.Path {
+			for k := range result.After.Outputs[id] {
+				result.VariablesUsed[k] = result.After.Variables[k]
+				result.Origins[k] = "mock:" + id
+				if after.nodes[id].Kind == "businessRuleTask" {
+					result.Origins[k] = "decision:" + id
+				}
+			}
+		}
+		if err := evaluateAssertions(ctx, &result, before, after, c); err != nil {
+			return report, fmt.Errorf("%s: %w", c.ID, err)
+		}
+		if len(c.Stop) > 0 && !result.BeforeSkipped && len(result.Before.Waiting) == 0 {
+			result.Before.Missing = append(result.Before.Missing, "stop not reached")
+			result.After.Missing = append(result.After.Missing, "before: stop not reached")
+		}
+		if len(c.Stop) > 0 && len(result.After.Waiting) == 0 {
+			result.After.Missing = append(result.After.Missing, "stop not reached")
+		}
 		for _, policy := range active {
-			result.Before.checkPolicy(policy, c.Now, before)
+			if !result.BeforeSkipped {
+				result.Before.checkPolicy(policy, c.Now, before)
+			}
 			result.After.checkPolicy(policy, c.Now, after)
 		}
 		result.After.checkExpected(c.Expect, c.Now)
 		result.MappingChanged = !reflect.DeepEqual(result.Before.Outputs, result.After.Outputs) || !reflect.DeepEqual(result.Before.Inputs, result.After.Inputs) || !reflect.DeepEqual(result.Before.Variables, result.After.Variables) ||
 			!reflect.DeepEqual(result.Before.TaskVisits, result.After.TaskVisits)
+		if result.BeforeSkipped {
+			result.MappingChanged = false
+		}
 		if result.MappingChanged {
 			report.MappingChanges++
 			if suite.FailOnMappingChange {
@@ -875,6 +1022,9 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 		result.Changed = !slices.Equal(result.Before.Path, result.After.Path) || result.MappingChanged ||
 			result.Before.Now != result.After.Now || !slices.Equal(result.Before.Decisions, result.After.Decisions) ||
 			!slices.Equal(result.Before.Executions, result.After.Executions) || result.Before.Incident != result.After.Incident
+		if result.BeforeSkipped {
+			result.Changed = false
+		}
 		if suite.FailOnChange && (result.Changed || len(report.Differences) > 0) {
 			result.After.Missing = append(result.After.Missing, "workflow changed")
 		}
@@ -886,6 +1036,7 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 		}
 		report.Cases = append(report.Cases, result)
 	}
+	report.measure(before, after)
 	report.Coverage = map[string]Coverage{"before": before.coverage(report.Cases, false), "after": after.coverage(report.Cases, true)}
 	report.Untested = map[string][]string{"before": before.untested(report.Cases, false), "after": after.untested(report.Cases, true)}
 	return report, nil
@@ -978,4 +1129,28 @@ func (m Program) TaskScope(step string) string {
 		return sc
 	}
 	return ""
+}
+
+func validateMock(k string, v Mock) error {
+	for _, f := range v.Failures {
+		if f.Seconds < 0 || (f.Kind != "timeout" && f.Kind != "error") {
+			return fmt.Errorf("invalid failure for %q", k)
+		}
+	}
+	last := v.Seconds
+	for _, sec := range v.RepeatAt {
+		if sec < last {
+			return fmt.Errorf("mock %q: RepeatAt must be ordered after Seconds", k)
+		}
+		last = sec
+	}
+	if v.Seconds < 0 {
+		return fmt.Errorf("invalid mock %q (check output and seconds)", k)
+	}
+	for _, visit := range v.Visits {
+		if visit.Seconds < 0 {
+			return fmt.Errorf("mock %q: visit seconds must be non-negative", k)
+		}
+	}
+	return nil
 }
