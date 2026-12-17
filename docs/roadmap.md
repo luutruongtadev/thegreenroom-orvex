@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Giai đoạn 4](operations.md) đã bổ sung lease, heartbeat, retry, incident, outbox, replay, Console, OpenTelemetry và quy trình backup/restore cho môi trường phát triển. Tiếp theo là giai đoạn 5 cho nền tảng nhúng.
+**Hiện tại** · [Giai đoạn 5](platform.md) đã có SDK JavaScript, designer tuyến tính, inbox, kiểm tra JWT qua OIDC, phân quyền theo tenant, phiên bản và quy tắc phê duyệt. Cần kiểm chứng với nhà cung cấp danh tính thực và đội ERP bên ngoài trước khi chọn phạm vi giai đoạn 6.
 
 ## Ba sản phẩm dùng chung một lõi
 

@@ -8,14 +8,14 @@ button{background:#086a60;color:white;cursor:pointer}article,pre{padding:1rem;ma
 article{border-left:4px solid #158475}pre{font-size:14px}small{color:#49616a}
 </style>
 <header>ORVEX / ENGINE</header><h1>Operations</h1>
-<form><label>Tenant <input required id="tenant" value="demo" pattern="[a-zA-Z0-9_-]+"></label>
+<input id="jwt" type="password" autocomplete="off" placeholder="API access token"><form><label>Tenant <input required id="tenant" value="demo" pattern="[a-zA-Z0-9_-]+"></label>
 <select aria-label="Queue" id="queue"><option>incident</option><option>retry</option><option>job</option><option>human</option><option>timer</option><option>completed</option><option>cancelled</option></select>
 <button>Refresh</button></form>
 <p id="message" role="status"></p><section></section><pre hidden></pre>
 <script>
 const $=s=>document.querySelector(s), msg=$('#message'),detail=$('pre'),list=$('section')
 async function request(path,body){
- const r=await fetch(path,body?{method:'POST',body:JSON.stringify(body)}:{})
+ const jwt=$('#jwt').value; const r=await fetch(path,{method:body?'POST':'GET',body:JSON.stringify(body),headers:jwt?{Authorization:'Bearer '+jwt}:{}})
  const data=await r.json()
  if(!r.ok)throw Error(data.error)
  return data

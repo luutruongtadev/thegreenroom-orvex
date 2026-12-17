@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Orvex · Embedded workspace</title>
+<style>
+body{font:15px system-ui;margin:6vh auto;max-width:1060px;background:#f4f7f8;color:#162d39;padding:16px}
+header{font:bold 14px monospace;color:#08685e;letter-spacing:2px}
+main{display:grid;grid-template-columns:1.25fr 1fr;gap:20px;margin:24px 0}
+button,input{font:inherit;padding:10px;border-radius:8px;border:1px solid #ccd8db;margin:4px 0;background:white}
+button{cursor:pointer}button:disabled{opacity:.5} @media(max-width:750px){main{grid-template-columns:1fr}}
+</style>
+<header>ORVEX / EMBEDDED</header><h1>Approval workspace</h1>
+<input id="tenant" aria-label="Tenant" value="demo"><input type="password" id="jwt" placeholder="API access token" autocomplete="off">
+<button id="connect">Connect</button>
+<main><div id="designer"></div><div id="inbox"></div></main>
+<button id="start" disabled>Start latest deployment</button> <output></output>
+<script type="module">
+import {client,designer,inbox} from '/embed.js'
+const get=s=>document.querySelector(s)
+function connect(){
+ const tenant=get('#tenant').value, jwt=get('#jwt').value
+ const opts={tenant,token:()=>jwt}
+ const api=client(opts)
+ get('main').inert=false
+ const start=get('#start')
+ start.disabled=true
+ get('output').textContent=''
+ const refresh=inbox(get('#inbox'),opts)
+ designer(get('#designer'),{...opts,onDeploy:dep=>{
+   start.disabled=false
+   start.textContent='Start '+dep.Process+' v'+dep.Version
+   start.onclick=async()=>{
+     try{
+       const i=await api.start(dep,'order-'+Date.now())
+       get('output').textContent=i.BusinessKey+' · '+i.Status
+       await refresh()
+     }catch(err){get('output').textContent=err.message}
+   }
+ }})
+}
+get('#connect').onclick=connect
+for(const id of ['#tenant','#jwt'])get(id).oninput=()=>{
+ get('main').inert=true
+ get('#start').disabled=true
+ get('output').textContent='Connect to apply changes.'
+}
+connect()
+</script></html>

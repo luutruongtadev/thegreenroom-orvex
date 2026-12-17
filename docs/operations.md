@@ -1,11 +1,12 @@
 # Phase 4 operations
 
-For trusted local development only. No login or operator identity verification. Protect database credentials, logs, history and backups. Stop previous engines and drain old workers before upgrading. Job completion now requires a claim. Existing snapshots remain readable but lack replay timestamps and historical outbox events.
+For trusted local development only. The following example enables unrestricted development mode. See [authenticated deployment](platform.md) for OIDC. Protect database credentials, logs, history and backups. Stop previous engines and drain old workers before upgrading. Job completion now requires a claim. Existing snapshots remain readable but lack replay timestamps and historical outbox events.
 
 ## Local stack
 
 ```sh
 export ORVEX_DB_PASSWORD=$(openssl rand -hex 24)
+export ORVEX_DEV=1
 docker compose up -d --build
 ```
 

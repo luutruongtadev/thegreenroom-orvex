@@ -30,21 +30,21 @@ func tracing() (func(), error) {
 }
 
 func operations(g *gin.RouterGroup, e *engine.Engine) {
-	g.POST("/jobs/claim", post(func(ctx context.Context, t, _ string, r struct{ Worker string }) (engine.Claim, error) {
+	g.POST("/jobs/claim", role("worker"), post(func(ctx context.Context, t, _ string, r struct{ Worker string }) (engine.Claim, error) {
 		return e.Claim(ctx, t, r.Worker)
 	}))
-	g.POST("/instances/:id/heartbeat", post(e.Heartbeat))
-	g.POST("/instances/:id/fail", post(e.Fail))
-	g.POST("/instances/:id/resolve", post(e.Resolve))
-	g.GET("/instances/:id/replay", func(c *gin.Context) {
+	g.POST("/instances/:id/heartbeat", role("worker"), post(e.Heartbeat))
+	g.POST("/instances/:id/fail", role("worker"), post(e.Fail))
+	g.POST("/instances/:id/resolve", role("operator"), post(e.Resolve))
+	g.GET("/instances/:id/replay", role("operator"), func(c *gin.Context) {
 		n, err := e.Replay(c.Request.Context(), c.Param("tenant"), c.Param("id"))
 		respond(c, gin.H{"verified": n}, err)
 	})
-	g.GET("/events", func(c *gin.Context) {
+	g.GET("/events", role("publisher"), func(c *gin.Context) {
 		events, err := e.Events(c.Request.Context(), c.Param("tenant"))
 		respond(c, events, err)
 	})
-	g.POST("/events/:event/ack", func(c *gin.Context) {
+	g.POST("/events/:event/ack", role("publisher"), func(c *gin.Context) {
 		id, err := strconv.ParseInt(c.Param("event"), 10, 64)
 		if err != nil {
 			respond(c, nil, err)

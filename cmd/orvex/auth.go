@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/gin-gonic/gin"
+	"github.com/luutruongtadev/thegreenroom-orvex/engine"
+)
+
+type identity struct {
+	Subject string   `json:"sub"`
+	Tenant  string   `json:"tenant"`
+	Roles   []string `json:"roles"`
+}
+
+type authenticate func(context.Context, string) (identity, error)
+
+func authentication(ctx context.Context) (authenticate, error) {
+	issuer, audience := os.Getenv("ORVEX_ISSUER"), os.Getenv("ORVEX_AUDIENCE")
+	if issuer == "" && audience == "" && os.Getenv("ORVEX_DEV") == "1" {
+		return nil, nil
+	}
+	if !strings.HasPrefix(issuer, "https://") || audience == "" {
+		return nil, fmt.Errorf("set HTTPS ORVEX_ISSUER and ORVEX_AUDIENCE, or explicitly enable ORVEX_DEV=1 for local testing")
+	}
+	discovery, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	provider, err := oidc.NewProvider(discovery, issuer)
+	if err != nil {
+		return nil, err
+	}
+	return verifier(provider.Verifier(&oidc.Config{ClientID: audience})), nil
+}
+
+func verifier(v *oidc.IDTokenVerifier) authenticate {
+	return func(ctx context.Context, raw string) (identity, error) {
+		var user identity
+		token, err := v.Verify(ctx, raw)
+		if err != nil {
+			return user, err
+		}
+		err = token.Claims(&user)
+		return user, err
+	}
+}
+
+func access(auth authenticate) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if auth == nil {
+			c.Set("roles", []string{"admin"})
+			return
+		}
+		raw, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		if !ok {
+			c.AbortWithStatusJSON(401, gin.H{"error": "bearer token required"})
+			return
+		}
+		u, err := auth(c.Request.Context(), raw)
+		if err != nil || u.Subject == "" {
+			c.AbortWithStatusJSON(401, gin.H{"error": "invalid token"})
+			return
+		}
+		if u.Tenant != c.Param("tenant") {
+			deny(c)
+			return
+		}
+		c.Set("roles", u.Roles)
+		c.Request = c.Request.WithContext(engine.WithActor(c.Request.Context(), u.Subject))
+	}
+}
+func deny(c *gin.Context) { c.AbortWithStatusJSON(403, gin.H{"error": "forbidden"}) }
+func allowed(c *gin.Context, role string) bool {
+	v, ok := c.Get("roles")
+	if !ok {
+		return false
+	}
+	roles := v.([]string)
+	return slices.Contains(roles, "admin") || slices.Contains(roles, role)
+}
+func role(name string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !allowed(c, name) {
+			deny(c)
+		}
+	}
+}

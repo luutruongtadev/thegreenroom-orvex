@@ -2,6 +2,10 @@
 
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. Studio chỉnh sửa BPMN trên máy cá nhân.
 
+## Embedded Platform
+
+[SDK, designer, inbox và cấu hình OIDC](docs/platform.md) · Engine yêu cầu ORVEX_ISSUER và ORVEX_AUDIENCE. Chỉ bật ORVEX_DEV=1 để thử cục bộ với toàn quyền.
+
 ## Orvex Engine
 
 [Operations Console, Docker Compose và khôi phục dữ liệu](docs/operations.md)

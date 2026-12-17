@@ -27,7 +27,10 @@ var schema string
 
 var ErrConflict = errors.New("stale revision, duplicate business key or invalid transition")
 
-type Engine struct{ db *pgxpool.Pool }
+type Engine struct {
+	db       *pgxpool.Pool
+	policies map[string]Policy
+}
 type Definition struct {
 	Format, Source string
 	Types          map[string]string
@@ -42,6 +45,7 @@ type StartRequest struct {
 	Variables   map[string]any
 }
 type Instance struct {
+	Actor                 string
 	Action, Failure       string
 	At                    time.Time
 	Failures, MaxAttempts int
@@ -70,7 +74,7 @@ func Open(ctx context.Context, url string) (*Engine, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Engine{db}, nil
+	return &Engine{db: db}, nil
 }
 func (e *Engine) Close() { e.db.Close() }
 
@@ -101,6 +105,9 @@ func (d Definition) program() (verify.Program, error) {
 func (e *Engine) Deploy(ctx context.Context, tenant string, d Definition) (Deployment, error) {
 	p, err := d.program()
 	if err != nil {
+		return Deployment{}, err
+	}
+	if err := e.policies[tenant].check(p); err != nil {
 		return Deployment{}, err
 	}
 	dep := Deployment{Process: p.Plan().Process}
@@ -173,6 +180,9 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			if i.Revision != c.Revision || i.Status == "completed" || i.Status == "cancelled" {
 				return ErrConflict
 			}
+			if action == "complete" && i.Status == "human" && c.Lease != "" {
+				return ErrConflict
+			}
 			if action == "complete" && i.Status != "human" && i.Status != "job" {
 				return ErrConflict
 			}
@@ -181,6 +191,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 			return err
 		}
+		i.Actor, _ = ctx.Value(actorKey{}).(string)
 		i.Action = action
 		i.At = now
 		if action == "expire" || action == "fail" || (action == "complete" && i.Status == "job") {
@@ -236,6 +247,15 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			}
 			if action == "wake" && (i.Due == nil || now.Before(*i.Due)) {
 				return ErrConflict
+			}
+			if policy, ok := e.policies[tenant]; ok && action == "start" {
+				p, err := d.program()
+				if err != nil {
+					return err
+				}
+				if err = policy.check(p); err != nil {
+					return err
+				}
 			}
 			if err := i.advance(ctx, d, c.Output, now); err != nil {
 				return err

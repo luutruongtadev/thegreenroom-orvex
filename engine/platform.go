@@ -1,0 +1,71 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
+)
+
+// Policy is supplied by the host, never by a workflow author.
+type Policy struct {
+	Approval string
+	Workers  []string
+}
+
+// OpenWithPolicies copies the host configuration before accepting requests.
+func OpenWithPolicies(ctx context.Context, url string, policies map[string]Policy) (*Engine, error) {
+	e, err := Open(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	e.policies = map[string]Policy{}
+	for t, p := range policies {
+		p.Workers = slices.Clone(p.Workers)
+		e.policies[t] = p
+	}
+	return e, nil
+}
+
+// Propagate reachability without approval in topological order. Treat every
+// branch as feasible so an untested guard cannot conceal a bypass.
+func (p Policy) check(program verify.Program) error {
+	nodes := program.Plan().Steps
+	unapproved := map[string]bool{nodes[0].ID: true}
+	for _, n := range nodes {
+		if n.Kind == "serviceTask" && p.Workers != nil && !slices.Contains(p.Workers, n.Worker) {
+			return fmt.Errorf("%s: worker %q forbidden by host policy", n.ID, n.Worker)
+		}
+		if p.Approval == "" || !unapproved[n.ID] || (n.Kind == "userTask" && n.ID == p.Approval) {
+			continue
+		}
+		if n.Kind == "serviceTask" || n.Kind == "endEvent" {
+			return fmt.Errorf("%s: every path must first visit human step %q", n.ID, p.Approval)
+		}
+		for _, id := range n.Next {
+			unapproved[id] = true
+		}
+	}
+	return nil
+}
+
+func (e *Engine) Versions(ctx context.Context, tenant, process string) ([]Deployment, error) {
+	rows, err := e.db.Query(ctx, "SELECT process,version FROM orvex_definitions WHERE tenant=$1 AND process=$2 ORDER BY version DESC", tenant, process)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Deployment])
+}
+func (e *Engine) Definition(ctx context.Context, tenant string, version int64) (Definition, error) {
+	var d Definition
+	err := e.db.QueryRow(ctx, "SELECT definition FROM orvex_definitions WHERE tenant=$1 AND version=$2", tenant, version).Scan(&d)
+	return d, err
+}
+
+type actorKey struct{}
+
+func WithActor(ctx context.Context, subject string) context.Context {
+	return context.WithValue(ctx, actorKey{}, subject)
+}

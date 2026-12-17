@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -21,7 +24,17 @@ func serveEngine() error {
 	defer stop()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	e, err := engine.Open(ctx, os.Getenv("DATABASE_URL"))
+	auth, err := authentication(ctx)
+	if err != nil {
+		return err
+	}
+	var policies map[string]engine.Policy
+	if raw := os.Getenv("ORVEX_POLICIES"); raw != "" {
+		if err := decode(strings.NewReader(raw), &policies); err != nil {
+			return err
+		}
+	}
+	e, err := engine.OpenWithPolicies(ctx, os.Getenv("DATABASE_URL"), policies)
 	if err != nil {
 		return err
 	}
@@ -44,7 +57,7 @@ func serveEngine() error {
 	if addr == "" {
 		addr = "127.0.0.1:8788"
 	}
-	server := http.Server{Addr: addr, Handler: engineRouter(e), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	server := http.Server{Addr: addr, Handler: engineRouter(e, auth), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	return server.ListenAndServe()
 }
 
@@ -75,29 +88,70 @@ func post[T, R any](fn func(context.Context, string, string, T) (R, error)) gin.
 	}
 }
 
-func engineRouter(e *engine.Engine) *gin.Engine {
+//go:embed embed.js
+var sdk []byte
+
+//go:embed embed.html
+var demo []byte
+
+func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
-	g := router.Group("/api/v1/tenants/:tenant")
-	g.POST("/definitions", post(func(ctx context.Context, t, _ string, d engine.Definition) (engine.Deployment, error) {
+	g := router.Group("/api/v1/tenants/:tenant", access(auth))
+	router.GET("/embed.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", sdk) })
+	router.GET("/embed", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", demo) })
+	g.GET("/definitions", role("designer"), func(c *gin.Context) {
+		v, err := e.Versions(c.Request.Context(), c.Param("tenant"), c.Query("process"))
+		respond(c, v, err)
+	})
+	g.GET("/definitions/:version", role("designer"), func(c *gin.Context) {
+		version, err := strconv.ParseInt(c.Param("version"), 10, 64)
+		if err != nil {
+			respond(c, nil, err)
+			return
+		}
+		v, err := e.Definition(c.Request.Context(), c.Param("tenant"), version)
+		respond(c, v, err)
+	})
+	g.POST("/definitions", role("designer"), post(func(ctx context.Context, t, _ string, d engine.Definition) (engine.Deployment, error) {
 		return e.Deploy(ctx, t, d)
 	}))
-	g.POST("/instances", post(func(ctx context.Context, t, _ string, r engine.StartRequest) (engine.Instance, error) {
+	g.POST("/instances", role("starter"), post(func(ctx context.Context, t, _ string, r engine.StartRequest) (engine.Instance, error) {
 		return e.Start(ctx, t, r)
 	}))
-	g.POST("/instances/:id/complete", post(e.Complete))
-	g.POST("/instances/:id/cancel", post(func(ctx context.Context, t, id string, c struct{ Revision int64 }) (engine.Instance, error) {
+	g.POST("/instances/:id/complete", func(c *gin.Context) {
+		var input engine.Command
+		if err := decode(http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20), &input); err != nil {
+			respond(c, nil, err)
+			return
+		}
+		required := "approver"
+		if input.Lease != "" {
+			required = "worker"
+		}
+		if !allowed(c, required) {
+			deny(c)
+			return
+		}
+		v, err := e.Complete(c.Request.Context(), c.Param("tenant"), c.Param("id"), input)
+		respond(c, v, err)
+	})
+	g.POST("/instances/:id/cancel", role("operator"), post(func(ctx context.Context, t, id string, c struct{ Revision int64 }) (engine.Instance, error) {
 		return e.Cancel(ctx, t, id, c.Revision)
 	}))
-	g.GET("/instances/:id", func(c *gin.Context) {
+	g.GET("/instances/:id", role("operator"), func(c *gin.Context) {
 		v, err := e.Get(c.Request.Context(), c.Param("tenant"), c.Param("id"))
 		respond(c, v, err)
 	})
-	g.GET("/instances/:id/history", func(c *gin.Context) {
+	g.GET("/instances/:id/history", role("operator"), func(c *gin.Context) {
 		v, err := e.History(c.Request.Context(), c.Param("tenant"), c.Param("id"))
 		respond(c, v, err)
 	})
 	g.GET("/tasks", func(c *gin.Context) {
+		if !allowed(c, "operator") && !(allowed(c, "approver") && c.DefaultQuery("status", "human") == "human") {
+			deny(c)
+			return
+		}
 		v, err := e.Pending(c.Request.Context(), c.Param("tenant"), c.DefaultQuery("status", "human"), c.Query("worker"))
 		respond(c, v, err)
 	})
