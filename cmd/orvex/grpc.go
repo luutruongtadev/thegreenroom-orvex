@@ -232,6 +232,51 @@ func (w *workerServer) FailJob(ctx context.Context, r *workerpb.FailJobRequest) 
 	return result(i, err)
 }
 
+func (w *workerServer) ReportActivity(ctx context.Context, r *workerpb.ReportActivityRequest) (*workerpb.ReportActivityResponse, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	acts := make([]engine.Activity, len(r.Activities))
+	for n, a := range r.Activities {
+		if acts[n], err = activity(a); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
+	accepted, err := w.e.ReportActivity(ctx, r.Job.Tenant, r.Job.InstanceId, c, acts)
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	return &workerpb.ReportActivityResponse{Accepted: int32(accepted)}, nil
+}
+
+func activity(a *workerpb.Activity) (engine.Activity, error) {
+	out := engine.Activity{ID: a.Id, Parent: a.Parent, Kind: a.Kind, Name: a.Name, Status: a.Status,
+		InputTokens: a.InputTokens, OutputTokens: a.OutputTokens, CostMicros: a.CostMicros, Error: a.Error}
+	if a.Started != nil {
+		out.Started = a.Started.AsTime()
+	}
+	if a.Finished != nil {
+		f := a.Finished.AsTime()
+		out.Finished = &f
+	}
+	var err error
+	if out.Attributes, err = fromStruct(a.Attributes); err != nil {
+		return out, fmt.Errorf("%s attributes: %w", a.Id, err)
+	}
+	if a.Input != nil {
+		out.Input = a.Input.AsInterface()
+	}
+	if a.Output != nil {
+		out.Output = a.Output.AsInterface()
+	}
+	return out, nil
+}
+
 func result(i engine.Instance, err error) (*workerpb.JobResult, error) {
 	if err != nil {
 		return nil, grpcError(err)

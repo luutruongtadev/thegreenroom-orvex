@@ -1,4 +1,5 @@
 import Debugger from "./Debugger";
+import AgentActivity, { useActivities } from "./AgentActivity";
 import Lineage from "./Lineage";
 import { AssignmentBar } from "./Assignment";
 import {
@@ -679,6 +680,13 @@ function Instance({
   const [fields, setFields] = useState<Record<string, string>>({});
   const [output, setOutput] = useState("{}");
   const { data: me } = useData<Me>("/me");
+  // Agent activity loads before the instance and keeps polling while the
+  // instance can still change.
+  const ended = ["completed", "cancelled"].includes(
+    data?.Instance.Status || "",
+  );
+  const agent = useActivities(path, !!data && !ended, !inbox);
+  const agentSteps = new Set(agent.activities.map((a) => a.Step));
   if (!data) return <Feedback error={error} />;
   const historic =
     tab === "Debugger" && checkpoint?.Process === data.Instance.Process
@@ -696,9 +704,10 @@ function Instance({
     ? []
     : (i.Waits || []).filter((w) => w.Status === "human");
   const selected = data.Nodes.find((n) => n.ID === step);
+  // A step where an agent ran opens its activity; others open details.
   const choose = (s: string) => {
     pick(s);
-    setTab("Details");
+    setTab(!inbox && agentSteps.has(s) ? "Agent" : "Details");
   };
   const tabs = inbox
     ? ["Variables", "Details", "Path"]
@@ -707,6 +716,7 @@ function Instance({
         "Lineage",
         "Details",
         "Path",
+        ...(agentSteps.size ? ["Agent"] : []),
         "Timeline",
         "Debugger",
         "Jobs",
@@ -864,6 +874,14 @@ function Instance({
           <Debugger key={path} path={path} select={view} />
         )}
         {tab === "Lineage" && !inbox && <Lineage path={path} />}
+        {tab === "Agent" && !inbox && (
+          <AgentActivity
+            activities={agent.activities}
+            error={agent.error}
+            step={step}
+            onStep={pick}
+          />
+        )}
         {tab === "Variables" && (
           <>
             <div className="scroll">

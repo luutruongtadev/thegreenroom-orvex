@@ -149,7 +149,17 @@ func handle(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler, 
 			}
 		}
 	}()
-	out, err := h(work, j)
+	// Activities reported with Start are flushed in the background and
+	// once more before the job is completed or failed.
+	r := &reporter{c: c, key: key, logf: o.Logf}
+	halt, flushed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(flushed)
+		runReporter(work, r, 500*time.Millisecond, halt)
+	}()
+	out, err := h(context.WithValue(work, reporterKey{}, r), j)
+	close(halt)
+	<-flushed
 	lost := work.Err() != nil
 	cancel()
 	<-done

@@ -125,3 +125,19 @@ CREATE TABLE IF NOT EXISTS orvex_verify_reviews (
  approved boolean NOT NULL, reason text NOT NULL,
  PRIMARY KEY (tenant,id), FOREIGN KEY (tenant,id) REFERENCES orvex_verify_runs(tenant,id)
 );
+
+-- What an agent worker did inside one job attempt: model calls, tools, files,
+-- memory and subagents. Workers upsert by activity id while they hold the
+-- lease. seq moves on every write so viewers can poll for changes.
+CREATE SEQUENCE IF NOT EXISTS orvex_activity_seq;
+CREATE TABLE IF NOT EXISTS orvex_activities (
+ tenant text NOT NULL, id text NOT NULL, step text NOT NULL, revision bigint NOT NULL,
+ activity text NOT NULL, parent text NOT NULL DEFAULT '',
+ kind text NOT NULL, name text NOT NULL, status text NOT NULL,
+ started timestamptz NOT NULL, finished timestamptz,
+ input_tokens bigint NOT NULL DEFAULT 0, output_tokens bigint NOT NULL DEFAULT 0, cost_micros bigint NOT NULL DEFAULT 0,
+ attributes jsonb NOT NULL DEFAULT '{}', error text NOT NULL DEFAULT '', content jsonb,
+ seq bigint NOT NULL DEFAULT nextval('orvex_activity_seq'),
+ PRIMARY KEY (tenant,id,step,revision,activity), FOREIGN KEY (tenant,id) REFERENCES orvex_instances
+);
+CREATE INDEX IF NOT EXISTS orvex_activity_changes ON orvex_activities(tenant,id,seq);

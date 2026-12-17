@@ -103,3 +103,24 @@ export function aggregate(tokens: Token[]) {
   }
   return [...counts.values()];
 }
+
+// One agent activity inside a job attempt, from /instances/:id/activities.
+export type Activity = {
+  ID: string;
+  Parent?: string;
+  Kind: string;
+  Name: string;
+  Status: "running" | "ok" | "error";
+  Started: string;
+  Finished?: string;
+  InputTokens?: number;
+  OutputTokens?: number;
+  CostMicros?: number;
+  Attributes?: Record<string, unknown>;
+  Error?: string;
+  Input?: unknown;
+  Output?: unknown;
+  Step: string;
+  Revision: number;
+  Seq: number;
+};

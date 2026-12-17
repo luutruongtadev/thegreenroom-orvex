@@ -74,6 +74,8 @@ err := worker.Run(ctx, workerpb.NewWorkerClient(conn),
 - Khi `ctx` của `Run` bị hủy, client ngừng nhận job mới và chờ các job đang chạy xong và báo kết quả.
 - Lỗi mạng và `UNAVAILABLE` được thử lại với backoff tới 30 giây. Lỗi token hoặc quyền thì `Run` trả lỗi ngay.
 
+Worker agent báo cáo model, tool, file, memory và subagent bằng `worker.Start`. Xem [Hoạt động của agent](agents.md).
+
 ### Client Node.js
 
 [examples/worker-node](../examples/worker-node/worker.mjs) nạp trực tiếp file proto bằng `@grpc/proto-loader`, có heartbeat, complete, fail và backoff. Chạy `npm ci && npm start` trong thư mục đó. Đặt `ORVEX_ADDR`, `ORVEX_TENANT`, `ORVEX_TLS=1` và `ORVEX_TOKEN` (API key) cho server thật.

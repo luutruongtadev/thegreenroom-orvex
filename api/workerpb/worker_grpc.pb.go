@@ -22,10 +22,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Worker_ActivateJobs_FullMethodName = "/orvex.worker.v1.Worker/ActivateJobs"
-	Worker_Heartbeat_FullMethodName    = "/orvex.worker.v1.Worker/Heartbeat"
-	Worker_CompleteJob_FullMethodName  = "/orvex.worker.v1.Worker/CompleteJob"
-	Worker_FailJob_FullMethodName      = "/orvex.worker.v1.Worker/FailJob"
+	Worker_ActivateJobs_FullMethodName   = "/orvex.worker.v1.Worker/ActivateJobs"
+	Worker_Heartbeat_FullMethodName      = "/orvex.worker.v1.Worker/Heartbeat"
+	Worker_CompleteJob_FullMethodName    = "/orvex.worker.v1.Worker/CompleteJob"
+	Worker_FailJob_FullMethodName        = "/orvex.worker.v1.Worker/FailJob"
+	Worker_ReportActivity_FullMethodName = "/orvex.worker.v1.Worker/ReportActivity"
 )
 
 // WorkerClient is the client API for Worker service.
@@ -48,6 +49,11 @@ type WorkerClient interface {
 	// FailJob records a failure. The engine retries with backoff, then opens
 	// an incident once the retries are spent.
 	FailJob(ctx context.Context, in *FailJobRequest, opts ...grpc.CallOption) (*JobResult, error)
+	// ReportActivity records what an agent did during the job: model calls,
+	// tool calls, file and memory access, subagents. Report an activity when
+	// it starts and again under the same id when it ends. It does not renew
+	// the lease; ABORTED means the lease is lost.
+	ReportActivity(ctx context.Context, in *ReportActivityRequest, opts ...grpc.CallOption) (*ReportActivityResponse, error)
 }
 
 type workerClient struct {
@@ -98,6 +104,16 @@ func (c *workerClient) FailJob(ctx context.Context, in *FailJobRequest, opts ...
 	return out, nil
 }
 
+func (c *workerClient) ReportActivity(ctx context.Context, in *ReportActivityRequest, opts ...grpc.CallOption) (*ReportActivityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReportActivityResponse)
+	err := c.cc.Invoke(ctx, Worker_ReportActivity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkerServer is the server API for Worker service.
 // All implementations must embed UnimplementedWorkerServer
 // for forward compatibility.
@@ -118,6 +134,11 @@ type WorkerServer interface {
 	// FailJob records a failure. The engine retries with backoff, then opens
 	// an incident once the retries are spent.
 	FailJob(context.Context, *FailJobRequest) (*JobResult, error)
+	// ReportActivity records what an agent did during the job: model calls,
+	// tool calls, file and memory access, subagents. Report an activity when
+	// it starts and again under the same id when it ends. It does not renew
+	// the lease; ABORTED means the lease is lost.
+	ReportActivity(context.Context, *ReportActivityRequest) (*ReportActivityResponse, error)
 	mustEmbedUnimplementedWorkerServer()
 }
 
@@ -139,6 +160,9 @@ func (UnimplementedWorkerServer) CompleteJob(context.Context, *CompleteJobReques
 }
 func (UnimplementedWorkerServer) FailJob(context.Context, *FailJobRequest) (*JobResult, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FailJob not implemented")
+}
+func (UnimplementedWorkerServer) ReportActivity(context.Context, *ReportActivityRequest) (*ReportActivityResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReportActivity not implemented")
 }
 func (UnimplementedWorkerServer) mustEmbedUnimplementedWorkerServer() {}
 func (UnimplementedWorkerServer) testEmbeddedByValue()                {}
@@ -233,6 +257,24 @@ func _Worker_FailJob_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Worker_ReportActivity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReportActivityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServer).ReportActivity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Worker_ReportActivity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServer).ReportActivity(ctx, req.(*ReportActivityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Worker_ServiceDesc is the grpc.ServiceDesc for Worker service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -255,6 +297,10 @@ var Worker_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FailJob",
 			Handler:    _Worker_FailJob_Handler,
+		},
+		{
+			MethodName: "ReportActivity",
+			Handler:    _Worker_ReportActivity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

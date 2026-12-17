@@ -25,6 +25,11 @@ service Worker {
   // FailJob records a failure. The engine retries with backoff, then opens
   // an incident once the retries are spent.
   rpc FailJob(FailJobRequest) returns (JobResult);
+  // ReportActivity records what an agent did during the job: model calls,
+  // tool calls, file and memory access, subagents. Report an activity when
+  // it starts and again under the same id when it ends. It does not renew
+  // the lease; ABORTED means the lease is lost.
+  rpc ReportActivity(ReportActivityRequest) returns (ReportActivityResponse);
 }
 
 message ActivateJobsRequest {
@@ -98,4 +103,43 @@ message JobResult {
   int64 revision = 2;
   // The instance status after the transition, such as "retry" or "completed".
   string status = 3;
+}
+
+// Activity is one step of an agent inside a job attempt.
+message Activity {
+  // Chosen by the worker, unique within the job attempt.
+  string id = 1;
+  // Id of an activity already reported in this attempt, or empty for the
+  // top level. Calls made by a subagent name the subagent as parent.
+  string parent = 2;
+  // model, tool, file, memory, subagent or note.
+  string kind = 3;
+  // Such as the tool name, the file path or the model.
+  string name = 4;
+  // running, ok or error. Finished activities cannot change.
+  string status = 5;
+  google.protobuf.Timestamp started = 6;
+  // Required unless running.
+  google.protobuf.Timestamp finished = 7;
+  int64 input_tokens = 8;
+  int64 output_tokens = 9;
+  // Cost in millionths of the account currency.
+  int64 cost_micros = 10;
+  // Small metadata, up to 16 KiB, merged across reports.
+  google.protobuf.Struct attributes = 11;
+  // Kept only when the engine runs with ORVEX_CAPTURE_AGENT_CONTENT=1.
+  google.protobuf.Value input = 12;
+  google.protobuf.Value output = 13;
+  // Shown to operators. Leave out secrets and personal data.
+  string error = 14;
+}
+
+message ReportActivityRequest {
+  JobKey job = 1;
+  // 1 to 100 activities, applied in order.
+  repeated Activity activities = 2;
+}
+
+message ReportActivityResponse {
+  int32 accepted = 1;
 }

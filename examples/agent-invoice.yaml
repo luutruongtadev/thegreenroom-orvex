@@ -1,0 +1,25 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: AgentInvoice}
+spec:
+  variables:
+    invoice: string
+    amount: int
+  start: Extract
+  steps:
+    Extract:
+      type: job
+      name: Agent reads invoice
+      worker: invoice-agent
+      inputs: {invoice: invoice}
+      results: {amount: int}
+      outputs: {amount: amount}
+      next: Check
+    Check:
+      type: choice
+      routes:
+        - {when: "amount > 20000000", next: Approve}
+        - {next: Booked}
+    Approve: {type: human, name: Chief accountant approves, candidateGroups: [accounting], next: Done}
+    Booked: {type: end}
+    Done: {type: end}

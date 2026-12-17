@@ -54,6 +54,18 @@ func operations(g *gin.RouterGroup, e *engine.Engine) {
 		v, err := e.Fail(ctx, t, id, c)
 		return engine.Instance{ID: v.ID, Revision: v.Revision, Status: v.Status, Step: v.Step}, err
 	}))
+	g.POST("/instances/:id/activities", role("worker"), post(func(ctx context.Context, t, id string, r struct {
+		engine.Command
+		Activities []engine.Activity
+	}) (struct{ Accepted int }, error) {
+		n, err := e.ReportActivity(ctx, t, id, r.Command, r.Activities)
+		return struct{ Accepted int }{n}, err
+	}))
+	g.GET("/instances/:id/activities", role("operator"), func(c *gin.Context) {
+		after, _ := strconv.ParseInt(c.Query("after"), 10, 64)
+		v, err := e.Activities(c.Request.Context(), c.Param("tenant"), c.Param("id"), after)
+		respond(c, v, err)
+	})
 	g.POST("/instances/:id/resolve", role("operator"), post(e.Resolve))
 	g.GET("/instances/:id/replay", role("operator"), func(c *gin.Context) {
 		n, err := e.Replay(c.Request.Context(), c.Param("tenant"), c.Param("id"))

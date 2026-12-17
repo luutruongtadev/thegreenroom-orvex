@@ -710,3 +710,216 @@ summary {
 .debugger { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere }
 .debugger > *, .debugger label { min-width:0 }
 .debugger pre { white-space:pre-wrap; overflow-wrap:anywhere }
+
+/* Agent activity */
+.agent-bar {
+  gap: 8px;
+  align-items: center;
+}
+.agent-bar button.current,
+.segmented button.current {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+.segmented {
+  display: inline-flex;
+}
+.segmented button {
+  border-radius: 0;
+}
+.agent-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  margin: 10px 0;
+  color: var(--muted);
+}
+.agent-summary strong {
+  color: #162339;
+}
+.agent .live {
+  color: var(--teal);
+  font-weight: 600;
+  animation: agent-pulse 1.2s ease-in-out infinite;
+}
+@keyframes agent-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+.agent .failed {
+  color: var(--red);
+  font-weight: 600;
+}
+.agent-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+.agent-rows {
+  border: 1px solid var(--border);
+  background: #fff;
+  overflow: auto;
+  max-height: 520px;
+}
+.agent-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(90px, 0.6fr) 72px 70px;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 10px;
+  border-bottom: 1px solid #eef1f6;
+  cursor: pointer;
+}
+.agent-rows.waterfall .agent-row {
+  grid-template-columns: minmax(220px, 0.9fr) minmax(200px, 1.4fr);
+}
+.agent-row:hover {
+  background: #f4f7fc;
+}
+.agent-row.picked {
+  background: #e6efff;
+}
+.agent-row.error .agent-status {
+  color: var(--red);
+}
+.agent-row.running .agent-status {
+  color: var(--teal);
+}
+.agent-name {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-status {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.twisty {
+  width: 16px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.agent b.kind,
+.agent-summary .kind {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #eef1f6;
+  color: #34455f;
+}
+.kind.kind-model {
+  background: #e8e1ff;
+  color: #4b2fa8;
+}
+.kind.kind-tool {
+  background: #dfeaff;
+  color: #0043ce;
+}
+.kind.kind-file {
+  background: #fdf0d5;
+  color: #8a5300;
+}
+.kind.kind-memory {
+  background: #d9f5ec;
+  color: #00664f;
+}
+.kind.kind-subagent {
+  background: #ffe0ea;
+  color: #a2194a;
+}
+.agent-track {
+  display: block;
+  position: relative;
+  height: 14px;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(25% - 1px),
+    #eef1f6 calc(25% - 1px) 25%
+  );
+}
+.agent-track .agent-fill {
+  position: absolute;
+  top: 2px;
+  height: 10px;
+  border-radius: 2px;
+  background: #8aa4d6;
+}
+.agent-track .agent-fill.kind-model {
+  background: #8a6fe0;
+}
+.agent-track .agent-fill.kind-tool {
+  background: #4589ff;
+}
+.agent-track .agent-fill.kind-file {
+  background: #e3a33b;
+}
+.agent-track .agent-fill.kind-memory {
+  background: #2fb393;
+}
+.agent-track .agent-fill.kind-subagent {
+  background: #e05686;
+}
+.agent-row.error .agent-track .agent-fill {
+  background: var(--red);
+}
+.agent-row.running .agent-track .agent-fill {
+  animation: agent-pulse 1.2s ease-in-out infinite;
+}
+.agent-detail {
+  border: 1px solid var(--border);
+  background: #fff;
+  padding: 12px 14px;
+  max-height: 520px;
+  overflow: auto;
+}
+.agent-detail h3 {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0 0 8px;
+  word-break: break-all;
+}
+.agent-detail dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.agent-detail .pair {
+  display: contents;
+}
+.agent-detail dd {
+  margin: 0;
+  word-break: break-word;
+}
+.agent-detail pre {
+  background: #f4f6fa;
+  padding: 8px;
+  overflow: auto;
+  max-height: 200px;
+}
+@media (max-width: 900px) {
+  .agent-body {
+    grid-template-columns: 1fr;
+  }
+}
