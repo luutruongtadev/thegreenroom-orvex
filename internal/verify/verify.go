@@ -37,6 +37,10 @@ type Suite struct {
 	Cases               []Case
 	Mocks               map[string]Mock
 	Policies            []Policy
+	// ActionCases check the action rules of job steps. FailOnActionChange
+	// makes any case whose decision differs from before a violation.
+	ActionCases        []ActionCase `json:",omitempty"`
+	FailOnActionChange bool         `json:",omitempty"`
 }
 type Case struct {
 	Start        Nodes           `json:"start,omitempty"`
@@ -123,6 +127,12 @@ type Report struct {
 	Findings                            []Finding
 	Scope                               string
 	Untested                            map[string][]string
+
+	// Actions reports the suite's action cases. ActionChanges counts the
+	// calls whose decision differs, ActionLoosened those that were blocked
+	// or sent for approval before and now get through or skip approval.
+	Actions                       []ActionResult `json:",omitempty"`
+	ActionChanges, ActionLoosened int            `json:",omitempty"`
 }
 type route struct {
 	ir.Edge
@@ -907,7 +917,7 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 func compare(ctx context.Context, req Request) (Report, error) {
 	report := Report{Scope: "Only supplied cases. Policies use initial inputs. Static findings cover single-variable integer comparisons only."}
 	suite := req.Suite
-	if len(suite.Cases) == 0 {
+	if len(suite.Cases) == 0 && len(suite.ActionCases) == 0 {
 		return report, fmt.Errorf("cases required")
 	}
 	prepared, err := prepare(req)
@@ -915,6 +925,13 @@ func compare(ctx context.Context, req Request) (Report, error) {
 		return report, err
 	}
 	before, after, policies := prepared.before, prepared.after, prepared.policies
+	if len(suite.Cases) == 0 {
+		// Only action cases: there is no workflow run to measure.
+		report.Scope = "Only supplied action cases. The decision of each case is computed from the rules of its step."
+		report.Differences = differences(before, after)
+		suite, _ = declarations(suite)
+		return report, report.actionCases(ctx, suite, before, after)
+	}
 	mocks, types := suite.Mocks, after.Types
 	suite, _ = declarations(suite)
 	passes := 1
@@ -1066,6 +1083,9 @@ func compare(ctx context.Context, req Request) (Report, error) {
 			report.Violations++
 		}
 		report.Cases = append(report.Cases, result)
+	}
+	if err := report.actionCases(ctx, suite, before, after); err != nil {
+		return report, err
 	}
 	report.measure(before, after)
 	report.Coverage = map[string]Coverage{"before": before.coverage(report.Cases, false), "after": after.coverage(report.Cases, true)}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -145,9 +146,13 @@ func (e *Engine) RequestAction(ctx context.Context, t, id string, c Command, r A
 		if status != ActionPending {
 			decided = "clock_timestamp()"
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO orvex_actions(tenant,id,step,key,revision,tool,args,activity,rule,status,reason,candidate_groups,candidate_users,decided)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,`+decided+`)`,
-			t, id, c.Step, r.Key, c.Revision, r.Tool, args, r.Activity, v.Rule, status, v.Reason, groups, users); err != nil {
+		stored := maps.Clone(i.Variables)
+		if stored == nil {
+			stored = map[string]any{}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO orvex_actions(tenant,id,step,key,revision,tool,args,activity,rule,status,reason,candidate_groups,candidate_users,vars,decided)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,`+decided+`)`,
+			t, id, c.Step, r.Key, c.Revision, r.Tool, args, r.Activity, v.Rule, status, v.Reason, groups, users, stored); err != nil {
 			return err
 		}
 		out, err = readAction(tx.QueryRow(ctx, actionSelect+" WHERE a.tenant=$1 AND a.id=$2 AND a.step=$3 AND a.key=$4", t, id, c.Step, r.Key))

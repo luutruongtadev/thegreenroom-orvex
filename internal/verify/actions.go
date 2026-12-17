@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -148,4 +149,17 @@ func (m Program) Action(ctx context.Context, step, tool string, args, vars map[s
 		return Verdict{Rule: i, Decision: r.Decision, CandidateGroups: r.CandidateGroups, CandidateUsers: r.CandidateUsers, Reason: reason}, nil
 	}
 	return Verdict{Rule: -1, Decision: ActionDeny, Reason: "no rule matches " + tool}, nil
+}
+
+// ActionRules returns the action rules of every job as canonical JSON, so
+// two versions can be compared for a change in what agents may do.
+func (m Program) ActionRules() string {
+	out := map[string][]ir.ActionRule{}
+	for step, rules := range m.actions {
+		for _, r := range rules {
+			out[step] = append(out[step], r.ActionRule)
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
 }

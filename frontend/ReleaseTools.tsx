@@ -35,8 +35,74 @@ type Comparison = {
     Cases: Result[];
     Untested: Record<string, string[]>;
     Findings: unknown[];
+    Actions?: ActionResult[];
+    ActionChanges?: number;
+    ActionLoosened?: number;
   };
 };
+type ActionResult = {
+  ID: string;
+  Step: string;
+  Tool: string;
+  Args?: Record<string, unknown>;
+  Count: number;
+  BeforeDecision: string;
+  AfterDecision: string;
+  Before: { Reason: string };
+  After: { Reason: string; CandidateGroups?: string[] };
+  Expect?: string;
+  Was?: string;
+  Pass: boolean;
+  Changed: boolean;
+  Direction?: "looser" | "tighter" | "reassigned";
+};
+// What agents may do: each case is a tool call and the decision the rules
+// make for it, before and after. Looser changes come first.
+function AgentActions({ rows }: { rows: ActionResult[] }) {
+  const rank = (a: ActionResult) =>
+    !a.Pass ? 0 : a.Direction === "looser" ? 1 : a.Changed ? 2 : 3;
+  const sorted = [...rows].sort((a, b) => rank(a) - rank(b));
+  return (
+    <div>
+      <h2>Agent actions</h2>
+      {sorted.map((a) => (
+        <details key={a.ID}>
+          <summary>
+            <b>{a.Tool}</b> · {a.Step} ·{" "}
+            <span className={!a.Pass || a.Direction === "looser" ? "bad" : ""}>
+              {!a.Pass
+                ? "Expected " + a.Expect + ", got " + a.AfterDecision
+                : a.Changed
+                  ? (a.Was || a.BeforeDecision) +
+                    " → " +
+                    a.AfterDecision +
+                    " (" +
+                    a.Direction +
+                    ")"
+                  : "Unchanged · " + a.AfterDecision}
+            </span>
+            {a.Count > 1 ? " · " + a.Count + " calls" : ""}
+          </summary>
+          {a.Args && <pre>{json(a.Args)}</pre>}
+          <p>
+            <small>Before</small> {a.BeforeDecision} · {a.Before.Reason}
+          </p>
+          <p>
+            <small>After</small> {a.AfterDecision} · {a.After.Reason}
+            {a.After.CandidateGroups?.length
+              ? " · approvers " + a.After.CandidateGroups.join(", ")
+              : ""}
+          </p>
+          {a.Was && (
+            <p>
+              <small>Production decided</small> {a.Was}
+            </p>
+          )}
+        </details>
+      ))}
+    </div>
+  );
+}
 type Analysis = {
   HTML: string;
   Dialect: string;
@@ -82,7 +148,7 @@ function ComparisonView({ value }: { value: Comparison }) {
   const r = value.Report;
   const [filter, set] = useState("All");
   const [search, find] = useState("");
-  const rows = r.Cases.filter(
+  const rows = (r.Cases ?? []).filter(
     (c) =>
       c.ID.toLowerCase().includes(search.toLowerCase()) &&
       (filter === "All" ||
@@ -96,14 +162,22 @@ function ComparisonView({ value }: { value: Comparison }) {
     <>
       <div className="stats">
         {Object.entries({
-          Cases: r.Cases.length,
+          Cases: (r.Cases ?? []).length,
           Changed: r.Changed,
           Mapping: r.MappingChanges,
+          ...(r.Actions?.length ? { "Agent actions": r.Actions.length } : {}),
+          ...(r.ActionLoosened ? { Looser: r.ActionLoosened } : {}),
           Violations: r.Violations,
         }).map(([label, num]) => (
           <div key={label}>
             <span>{label}</span>
-            <strong className={label === "Violations" && num ? "bad" : ""}>
+            <strong
+              className={
+                (label === "Violations" || label === "Looser") && num
+                  ? "bad"
+                  : ""
+              }
+            >
               {num}
             </strong>
           </div>
@@ -120,7 +194,7 @@ function ComparisonView({ value }: { value: Comparison }) {
         {r.summary ? (
           <pre>{r.summary}</pre>
         ) : (
-          Object.entries(r.Coverage).map(([side, metrics]) => (
+          Object.entries(r.Coverage ?? {}).map(([side, metrics]) => (
             <div key={side} className="row">
               <b>{side}</b>
               {Object.entries(metrics).map(([key, m]) => (
@@ -149,6 +223,7 @@ function ComparisonView({ value }: { value: Comparison }) {
             ))}
           </details>
         )}
+        {!!r.Actions?.length && <AgentActions rows={r.Actions} />}
         <div className="row">
           <h2>Test cases</h2>
           <span className="spacer" />
@@ -421,6 +496,24 @@ function Verify({ offline }: { offline: boolean }) {
     set((old) => old.map((item, i) => (k === i ? v : item)));
   }
   const [generation, notify] = useState("");
+  const [agentProcess, agent] = useState("");
+  // Replace the suite with the agent actions production really saw.
+  async function loadAgentReplay() {
+    await action(async () => {
+      const r = await api<{
+        Version: number;
+        Calls: number;
+        Suite: unknown;
+        Skipped?: string[];
+      }>("/replay/actions?process=" + encodeURIComponent(agentProcess.trim()));
+      update(2, { Source: json(r.Suite), Format: ".json" });
+      notify(
+        `Loaded ${r.Calls} recorded agent calls from version ${r.Version}` +
+          (r.Skipped?.length ? ` · ${r.Skipped.length} skipped` : "") +
+          `. Put the candidate rules in After and the rules now in production in Before.`,
+      );
+    });
+  }
   async function generate() {
     clear();
     wait(true);
@@ -498,6 +591,23 @@ function Verify({ offline }: { offline: boolean }) {
               <div key={k}>
                 <div className="sourceHead">
                   <strong>{title}</strong>
+                  {k === 2 && (
+                    <>
+                      <input
+                        type="text"
+                        placeholder="Process"
+                        aria-label="Process to replay agent actions from"
+                        value={agentProcess}
+                        onChange={(e) => agent(e.target.value)}
+                      />
+                      <button
+                        disabled={busy || !agentProcess.trim()}
+                        onClick={loadAgentReplay}
+                      >
+                        Replay agent actions
+                      </button>
+                    </>
+                  )}
                   {k < 2 && (
                     <select
                       aria-label={title + " format"}

@@ -138,22 +138,39 @@ func (e *Engine) Ready(ctx context.Context) error {
 // exempt: they restore a version that already shipped.
 func requireVerification(ctx context.Context, tx pgx.Tx, t, process string, candidate Definition, current int64) error {
 	var baseline *string
+	// What agents may do is part of the release. When the action rules
+	// differ from production's, the approved run must have tested them.
+	rules, err := candidate.actionRules()
+	if err != nil {
+		return err
+	}
+	rulesChanged := rules != "{}"
 	if current != 0 {
 		var d Definition
 		if err := tx.QueryRow(ctx, "SELECT definition FROM orvex_definitions WHERE tenant=$1 AND process=$2 AND version=$3", t, process, current).Scan(&d); err != nil {
 			return err
 		}
 		baseline = &d.Source
+		before, err := d.actionRules()
+		if err != nil {
+			return err
+		}
+		rulesChanged = before != rules
 	}
 	var ok bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM orvex_verify_runs r JOIN orvex_verify_reviews v USING(tenant,id)
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM orvex_verify_runs r JOIN orvex_verify_reviews v USING(tenant,id)
  WHERE r.tenant=$1 AND v.approved AND (r.report->>'Violations')::int=0
  AND r.request->'After'->>'Format'=$2 AND r.request->'After'->>'Source'=$3
- AND ($4::text IS NULL OR r.request->'Before'->>'Source'=$4))`, t, candidate.Format, candidate.Source, baseline).Scan(&ok)
+ AND ($4::text IS NULL OR r.request->'Before'->>'Source'=$4)
+ AND (NOT $5::boolean OR jsonb_array_length(coalesce(r.report->'Actions','[]'::jsonb))>0))`,
+		t, candidate.Format, candidate.Source, baseline, rulesChanged).Scan(&ok)
 	if err != nil {
 		return err
 	}
 	if !ok {
+		if rulesChanged {
+			return fmt.Errorf("%w: production needs an approved Verify run comparing this version with the one now in production, with action cases because its action rules changed", ErrConflict)
+		}
 		return fmt.Errorf("%w: production needs an approved Verify run comparing this version with the one now in production", ErrConflict)
 	}
 	return nil

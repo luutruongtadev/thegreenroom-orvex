@@ -242,3 +242,7 @@ java -cp "$(cat "$tmp/cp")" "$d/Reference.java" "$d/order.bpmn" "$d/suite.json" 
 ```
 
 The fixture tests below, equal and above 10M. Change the mapped threshold to 10000001 and only the above case should fail. This adapter targets synchronous single-token processes and completes user tasks without output. It compares paths only. It does not replay workers, timers, parallel schedules, DMN outputs or production traffic.
+
+### Luật của agent
+
+Suite có thể chứa `ActionCases` để kiểm tra những gì [cổng kiểm soát](action-gate.md#kiểm-tra-luật-bằng-verify) cho phép, và chạy lại các hành động agent đã làm thật trên production.

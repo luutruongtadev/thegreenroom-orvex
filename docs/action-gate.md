@@ -98,6 +98,41 @@ Quy tắc:
 - Chỉ người trong `candidateGroups` hoặc `candidateUsers`, hoặc supervisor, mới duyệt được. Phải ghi lý do, tối đa 4 KiB. Quyết định đã có thì không đổi được.
 - Tham số tối đa 16 KiB.
 
+## Kiểm tra luật bằng Verify
+
+Luật quyết định agent được làm gì, nên đổi luật cũng phải được kiểm tra như đổi code. Verify có thêm **action case**: một lời gọi tool (bước, tool, tham số, biến của instance) và quyết định mà luật đưa ra.
+
+```json
+{
+  "ActionCases": [
+    {"ID": "small", "Step": "Extract", "Tool": "post_journal_entry", "Args": {"amount": 5000000}, "expect": "allow"},
+    {"ID": "big",   "Step": "Extract", "Tool": "post_journal_entry", "Args": {"amount": 30000000}, "expect": "approve"},
+    {"ID": "wipe",  "Step": "Extract", "Tool": "delete_invoice", "expect": "deny"}
+  ]
+}
+```
+
+Verify tính quyết định theo luật **Before** và luật **After**, rồi báo:
+
+- case sai `expect` là một **violation** (chặn duyệt run),
+- case đổi quyết định so với Before được tính vào **Changed**, kèm hướng: `tighter` (nay chặt hơn), `looser` (nay lỏng hơn: trước bị chặn hay phải duyệt, nay đi thẳng) hoặc `reassigned` (đổi nhóm duyệt). Số `looser` hiện riêng và tô đỏ ở trang Verify,
+- `FailOnActionChange: true` biến mọi thay đổi thành violation,
+- bước chỉ có ở một phía được báo `absent` ở phía kia.
+
+Suite có thể chỉ gồm action case, không cần case chạy workflow.
+
+### Chạy lại những gì agent đã làm thật
+
+`GET /api/v1/tenants/{tenant}/replay/actions?process=Invoice` (quyền operator, thêm `version`, `since` RFC 3339, `limit` tới 2000) dựng sẵn một suite từ các hành động agent đã hỏi cổng. Mỗi case mang tham số và biến lúc đó, cùng quyết định production đã đưa ra (`was`). Các lời gọi giống hệt nhau gộp thành một case có `count`. Đặt luật đang chạy ở Before, luật mới ở After rồi chạy Verify, báo cáo cho biết ví dụ như: *"đổi ngưỡng từ 20 triệu xuống 10 triệu thì 132 lần ghi sổ đã chạy sẽ phải chờ duyệt, 3 lần bị chặn nay lọt qua"*. Trong trang Verify, nhập tên process cạnh ô **Suite JSON** và bấm **Replay agent actions**.
+
+[Ảnh báo cáo](screenshots/verify-agent-actions.png)
+
+Replay chỉ dùng được cho các hành động ghi sau khi có tính năng này (engine bắt đầu lưu biến của instance cùng mỗi hành động). Hành động cũ hơn được liệt kê trong `Skipped`. Giống `Fixture`, kết quả lộ tham số và biến thật nên chỉ operator gọi được; các biến này vốn đã nằm trong lịch sử instance.
+
+### Cổng release
+
+Với `ORVEX_REQUIRE_VERIFY=1`, khi luật của bản đưa lên production khác luật production đang chạy (hoặc đây là bản đầu tiên và có luật), run Verify được duyệt phải có ít nhất một action case. Một run chỉ chạy workflow sẽ không đủ. Như mọi run, nó phải do người khác duyệt và không có violation.
+
 ## Giới hạn
 
 - Trong lúc chờ duyệt, job vẫn giữ lease và một slot của worker. SDK vẫn gửi heartbeat. Nếu thời gian duyệt có thể kéo dài nhiều giờ, hãy tách hành động ra một bước `human` riêng của workflow.

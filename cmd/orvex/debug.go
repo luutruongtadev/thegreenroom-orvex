@@ -37,6 +37,21 @@ func debugRoutes(g *gin.RouterGroup, e *engine.Engine) {
 		r, err := e.ProductionReplay(c.Request.Context(), c.Param("tenant"), q)
 		respond(c, r, err)
 	})
+	// The same for agent actions: what agents asked and what the gate decided.
+	op.GET("/replay/actions", func(c *gin.Context) {
+		q := engine.ActionReplayQuery{Process: c.Query("process")}
+		q.Version, _ = strconv.ParseInt(c.Query("version"), 10, 64)
+		q.Limit, _ = strconv.Atoi(c.Query("limit"))
+		if v := c.Query("since"); v != "" {
+			var err error
+			if q.Since, err = time.Parse(time.RFC3339, v); err != nil {
+				respond(c, nil, fmt.Errorf("since must be RFC 3339"))
+				return
+			}
+		}
+		r, err := e.ProductionActionReplay(c.Request.Context(), c.Param("tenant"), q)
+		respond(c, r, err)
+	})
 	op.GET("/metrics", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()

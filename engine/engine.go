@@ -138,6 +138,16 @@ func Open(ctx context.Context, url string) (*Engine, error) {
 }
 func (e *Engine) Close() { e.db.Close() }
 
+// actionRules returns the agent action rules of the definition as canonical
+// JSON, "{}" when it has none.
+func (d Definition) actionRules() (string, error) {
+	p, err := d.program()
+	if err != nil {
+		return "", err
+	}
+	return p.ActionRules(), nil
+}
+
 func (d Definition) program() (verify.Program, error) {
 	types := map[string]string{"now": "int"}
 	for k, v := range d.Types {
