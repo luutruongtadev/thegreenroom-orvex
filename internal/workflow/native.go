@@ -92,7 +92,7 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	if !isString(meta["id"]) {
 		return nil, fmt.Errorf("metadata.id required")
 	}
-	spec, err := mapping(root["spec"], "spec", "start", "steps", "expressionLanguage")
+	spec, err := mapping(root["spec"], "spec", "start", "steps", "expressionLanguage", "variables")
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +112,11 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	}
 	start := spec["start"].Value
 	g := &ir.Workflow{Process: meta["id"].Value}
+	if v := spec["variables"]; v != nil {
+		if g.Variables, err = declarations(v); err != nil {
+			return nil, err
+		}
+	}
 	for i := 0; i < len(spec["steps"].Content); i += 2 {
 		id := spec["steps"].Content[i].Value
 		if err := addStep(g, id, steps[id], lang); err != nil {
@@ -135,7 +140,7 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee")
 	if err != nil {
 		return err
 	}
@@ -143,6 +148,19 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		return fmt.Errorf("missing or unsupported type")
 	}
 	step := ir.Step{ID: id, Kind: kinds[f["type"].Value]}
+	for key, dst := range map[string]*map[string]string{"inputs": &step.Inputs, "outputs": &step.Outputs, "results": &step.Results, "form": &step.Form} {
+		if v := f[key]; v != nil {
+			if *dst, err = declarations(v); err != nil {
+				return err
+			}
+		}
+	}
+	if v := f["assignee"]; v != nil {
+		if !isString(v) {
+			return fmt.Errorf("invalid assignee")
+		}
+		step.Assignee = v.Value
+	}
 	if v := f["seconds"]; v != nil || step.Kind == "timer" {
 		if step.Kind != "timer" || v == nil || v.Tag != "!!int" {
 			return fmt.Errorf("seconds required only for timer")
@@ -230,4 +248,22 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		g.Edges = append(g.Edges, e)
 	}
 	return nil
+}
+
+func declarations(n *yaml.Node) (map[string]string, error) {
+	fields, err := mapping(n, "declarations")
+	if err != nil {
+		return nil, err
+	}
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("empty declarations")
+	}
+	out := map[string]string{}
+	for k, v := range fields {
+		if !isString(v) {
+			return nil, fmt.Errorf("expected nonempty string for %s", k)
+		}
+		out[k] = v.Value
+	}
+	return out, nil
 }

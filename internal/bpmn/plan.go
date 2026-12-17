@@ -2,6 +2,7 @@
 package bpmn
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -123,6 +124,71 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					return nil, fmt.Errorf("expected one process with id, found %s %q", key, id)
 				}
 				g.Process = id
+			} else if depth == 2 && t.Name == (xml.Name{Space: model, Local: "extensionElements"}) {
+			} else if (depth == 3 || depth == 4) && stack[depth-1].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "properties"}) {
+				var props struct {
+					Items []struct {
+						Name  string `xml:"name,attr"`
+						Value string `xml:"value,attr"`
+					} `xml:"http://camunda.org/schema/zeebe/1.0 property"`
+				}
+				if err := d.DecodeElement(&props, &t); err != nil {
+					return nil, err
+				}
+				for _, x := range props.Items {
+					switch {
+					case depth == 3 && x.Name == "orvex.variables" && g.Variables == nil:
+						if err := json.Unmarshal([]byte(x.Value), &g.Variables); err != nil {
+							return nil, err
+						}
+					case depth == 4 && current != nil && x.Name == "orvex.form" && current.Form == nil:
+						if err := json.Unmarshal([]byte(x.Value), &current.Form); err != nil {
+							return nil, err
+						}
+					case depth == 4 && current != nil && x.Name == "orvex.results" && current.Results == nil:
+						if err := json.Unmarshal([]byte(x.Value), &current.Results); err != nil {
+							return nil, err
+						}
+					default:
+						return nil, fmt.Errorf("unsupported or duplicate property %s", x.Name)
+					}
+				}
+				continue
+			} else if depth == 4 && current != nil && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "assignmentDefinition"}) && current.Assignee == "" {
+				current.Assignee = attr(t, "", "assignee")
+				if current.Assignee == "" {
+					return nil, fmt.Errorf("assignee required")
+				}
+			} else if depth == 4 && current != nil && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "ioMapping"}) {
+				var io struct {
+					Rules []struct {
+						XMLName xml.Name
+						Source  string `xml:"source,attr"`
+						Target  string `xml:"target,attr"`
+					} `xml:",any"`
+				}
+				if err := d.DecodeElement(&io, &t); err != nil {
+					return nil, err
+				}
+				if len(io.Rules) == 0 {
+					return nil, fmt.Errorf("empty ioMapping")
+				}
+				for _, r := range io.Rules {
+					dst := &current.Inputs
+					if r.XMLName.Local == "output" {
+						dst = &current.Outputs
+					} else if r.XMLName.Local != "input" {
+						return nil, fmt.Errorf("invalid mapping")
+					}
+					if *dst == nil {
+						*dst = map[string]string{}
+					}
+					if r.XMLName.Space != zeebe || r.Source == "" || (*dst)[r.Target] != "" {
+						return nil, fmt.Errorf("invalid mapping %s", r.Target)
+					}
+					(*dst)[r.Target] = r.Source
+				}
+				continue
 			} else if depth == 2 {
 				if t.Name.Space != model || id == "" {
 					return nil, fmt.Errorf("unexpected namespace or missing id on %s", key)

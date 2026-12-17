@@ -16,7 +16,7 @@ Mở [Modeler](http://localhost:8788/modeler) trong engine. Các đường dẫn
 
 - **Open** nhận BPMN XML, YAML và JSON. Dùng **Export** để tải định dạng đang mở. File không chứa cấu hình kiểm thử và khai báo kiểu biến bên ngoài workflow. **Save draft** lưu cả cấu hình và định dạng hiện tại trong sessionStorage theo tenant trên tab này. **Restore draft** đọc lại bản lưu đó. Không dùng biến có bí mật trên máy chung.
 - BPMN giữ bố cục DI khi có sẵn. Modeler thử tự bố trí khi thiếu DI. Nếu import lỗi, mở **BPMN XML** để sửa. YAML và JSON chỉ biểu diễn các bước Orvex hỗ trợ. Việc sửa bản chuyển đổi có thể mất bố cục, chú thích và extension riêng. Xuất file gốc trước khi sửa. Chuyển đổi yêu cầu một ngôn ngữ điều kiện chung và ID phù hợp XML cho Visual.
-- **Structure** tự cập nhật khi đang mở, hỗ trợ cả parallel gateway theo phạm vi preview. Dùng **Simulate** cho điều kiện và timer. Runtime hiện chỉ thực thi một đường đi tại mỗi thời điểm. Timer BPMN hỗ trợ thời lượng cố định như `PT60S`. [Verify](verify.md) mô tả CEL, tập con FEEL, mock và giới hạn.
+- **Structure** tự cập nhật khi đang mở, hỗ trợ cả parallel gateway theo phạm vi preview. Dùng **Simulate** cho điều kiện và timer. Thử [Mapping sample](mapping.md) với hai nhánh song song và form. Timer BPMN hỗ trợ thời lượng cố định như `PT60S`. [Verify](verify.md) mô tả CEL, tập con FEEL, mock và giới hạn.
 - Chạy riêng `./orvex modeler` hoặc lệnh cũ `./orvex studio` trên 127.0.0.1:8788 khi không dùng engine. Chế độ này không cần PostgreSQL, không có chính sách tenant, lịch sử phiên bản, deploy hay start. Chỉ chạy một trong hai dịch vụ trên cổng 8788.
 
 Xem [SDK và phân quyền](platform.md) để nhúng Modeler vào ứng dụng cùng origin.

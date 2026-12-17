@@ -18,6 +18,7 @@
       "additionalProperties": false,
       "required": ["start", "steps"],
       "properties": {
+        "variables": {"$ref":"#/$defs/types"},
         "expressionLanguage": {"enum": ["cel", "feel"], "default": "cel"},
         "start": {"$ref": "#/$defs/text"},
         "steps": {
@@ -31,6 +32,14 @@
   },
   "$defs": {
     "text": {"type": "string", "pattern": "\\S"},
+    "types": {
+      "type":"object", "minProperties":1,
+      "additionalProperties":{"enum":["string","int","bool","object","array"]}
+    },
+    "mapping": {
+      "type":"object", "minProperties":1,
+      "additionalProperties":{"$ref":"#/$defs/text"}
+    },
     "step": {
       "type": "object",
       "additionalProperties": false,
@@ -38,6 +47,11 @@
       "properties": {
         "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "timer", "end"]},
         "name": {"$ref": "#/$defs/text"},
+        "inputs": {"$ref":"#/$defs/mapping"},
+        "outputs": {"$ref":"#/$defs/mapping"},
+        "results": {"$ref":"#/$defs/types"},
+        "assignee": {"$ref":"#/$defs/text"},
+        "form": {"type":"object","minProperties":1,"additionalProperties":{"enum":["string","bool","int"]}},
         "worker": {"$ref": "#/$defs/text"},
         "retries": {"type": "integer", "minimum": 0, "maximum": 4294967295},
         "next": {
@@ -57,6 +71,18 @@
         }
       },
       "allOf": [
+        {
+          "if": {"properties":{"type":{"enum":["job","human"]}}},
+          "else": {"properties":{"inputs":false,"outputs":false,"results":false}}
+        },
+        {
+          "if": {"properties":{"type":{"const":"human"}}},
+          "else": {"properties":{"form":false,"assignee":false}}
+        },
+        {
+          "if": {"required":["outputs"]},
+          "then": {"oneOf":[{"required":["results"]},{"required":["form"]}]}
+        },
         {
           "if": {"properties": {"type": {"const": "timer"}}},
           "then": {"required": ["seconds"]},

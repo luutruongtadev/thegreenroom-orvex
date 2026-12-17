@@ -1,4 +1,4 @@
-// Package engine executes one durable token per acyclic workflow instance.
+// Package engine executes durable acyclic workflow instances.
 package engine
 
 import (
@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
-	"maps"
+
 	"strconv"
 	"time"
 
@@ -45,6 +45,12 @@ type StartRequest struct {
 	Variables   map[string]any
 }
 type Instance struct {
+	Branches              verify.Branches
+	Waits                 []Wait
+	Arrivals              map[string]int
+	Handled, Assignee     string
+	Input                 map[string]any
+	Form                  map[string]string
 	Actor                 string
 	Action, Failure       string
 	At                    time.Time
@@ -57,9 +63,9 @@ type Instance struct {
 	Due                                   *time.Time
 }
 type Command struct {
-	Lease, Reason string
-	Revision      int64
-	Output        map[string]any
+	Lease, Reason, Step string
+	Revision            int64
+	Output              map[string]any
 }
 
 func Open(ctx context.Context, url string) (*Engine, error) {
@@ -81,7 +87,7 @@ func (e *Engine) Close() { e.db.Close() }
 func (d Definition) program() (verify.Program, error) {
 	types := map[string]string{"now": "int"}
 	for k, v := range d.Types {
-		if k == "now" || (v != "int" && v != "bool" && v != "string") {
+		if k == "now" || !verify.Type(v) {
 			return verify.Program{}, fmt.Errorf("invalid declaration %s", k)
 		}
 		types[k] = v
@@ -127,19 +133,46 @@ func read(row pgx.Row) (Instance, error) {
 	if err := row.Scan(&raw); err != nil {
 		return i, err
 	}
+	return decodeInstance(raw)
+}
+func decodeInstance(raw []byte) (Instance, error) {
+	var i Instance
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	if err := d.Decode(&i); err != nil {
 		return i, err
 	}
-	for k, v := range i.Variables {
-		if n, ok := v.(json.Number); ok {
-			x, err := n.Int64()
+	restore := func(data map[string]any) error {
+		for k, v := range data {
+			x, err := verify.Normalize(v)
 			if err != nil {
-				return i, err
+				return err
 			}
-			i.Variables[k] = x
+			data[k] = x
 		}
+		return nil
+	}
+	if err := restore(i.Variables); err != nil {
+		return i, err
+	}
+	if err := restore(i.Input); err != nil {
+		return i, err
+	}
+	for _, w := range i.Waits {
+		if err := restore(w.Input); err != nil {
+			return i, err
+		}
+	}
+	for _, data := range i.Branches {
+		if err := restore(data); err != nil {
+			return i, err
+		}
+	}
+	if i.Waits == nil && i.Status != "cancelled" && i.Status != "completed" {
+		w := i.wait()
+		w.Revision = i.Revision
+		w.Input = i.Variables
+		i.Waits = []Wait{w}
 	}
 	return i, nil
 }
@@ -185,10 +218,18 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				return err
 			}
 			i = current
-			if i.Revision != c.Revision || i.Status == "completed" || i.Status == "cancelled" {
+			if i.Status == "completed" || i.Status == "cancelled" {
 				return ErrConflict
 			}
-			if action == "complete" && i.Status == "human" && c.Lease != "" {
+			i.Handled = ""
+			if action == "cancel" {
+				if i.Revision != c.Revision {
+					return ErrConflict
+				}
+			} else if err := i.focus(c.Step, c.Revision); err != nil {
+				return err
+			}
+			if action == "complete" && i.Status == "human" && (c.Lease != "" || !canAct(ctx, i.Assignee)) {
 				return ErrConflict
 			}
 			if action == "complete" && i.Status != "human" && i.Status != "job" {
@@ -207,7 +248,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				return ErrConflict
 			}
 			var valid bool
-			err := tx.QueryRow(ctx, `SELECT CASE WHEN $3 THEN expires <= $4 ELSE lease=$5 AND expires > $4 END IS TRUE FROM orvex_instances WHERE tenant=$1 AND id=$2`, tenant, i.ID, action == "expire", now, c.Lease).Scan(&valid)
+			err := tx.QueryRow(ctx, `SELECT CASE WHEN $3 THEN expires <= $4 ELSE lease=$5 AND expires > $4 END IS TRUE FROM orvex_waits WHERE tenant=$1 AND id=$2 AND step=$6 FOR UPDATE`, tenant, i.ID, action == "expire", now, c.Lease, i.Step).Scan(&valid)
 			if err != nil {
 				return err
 			}
@@ -215,6 +256,8 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				return ErrConflict
 			}
 		}
+
+		moved := false
 		switch action {
 		case "fail", "expire":
 			i.Failures++
@@ -239,6 +282,12 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			i.Failures = 0
 			i.Failure = ""
 		case "cancel":
+			i.Waits = nil
+			i.Arrivals = nil
+			i.Branches = nil
+			i.Form = nil
+			i.Assignee = ""
+			i.Input = nil
 			i.Status = "cancelled"
 			i.Worker = ""
 			i.Due = nil
@@ -265,9 +314,14 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 					return err
 				}
 			}
+			moved = true
 			if err := i.advance(ctx, d, c.Output, now); err != nil {
 				return err
 			}
+		}
+		if !moved && action != "cancel" {
+			i.Waits = append(i.Waits, i.wait())
+			i.summary()
 		}
 		i.Revision++
 		if action == "start" {
@@ -286,6 +340,9 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				return err
 			}
 		}
+		if err := i.syncWaits(ctx, tx, tenant); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, "INSERT INTO orvex_history(tenant,id,revision,snapshot) VALUES($1,$2,$3,$4)", tenant, i.ID, i.Revision, i)
 		if err != nil {
 			return err
@@ -298,66 +355,4 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		return Instance{}, err
 	}
 	return i, nil
-}
-
-func (i *Instance) advance(ctx context.Context, d Definition, output map[string]any, now time.Time) error {
-	p, err := d.program()
-	if err != nil {
-		return err
-	}
-	updates, err := verify.Values(output, d.Types)
-	if err != nil {
-		return err
-	}
-	maps.Copy(i.Variables, updates)
-	vars := maps.Clone(i.Variables)
-	vars["now"] = now.Unix()
-	i.Failures, i.MaxAttempts, i.Failure = 0, 0, ""
-	i.Worker = ""
-	i.Due = nil
-	active := p.Plan().Steps[0].ID
-	if i.Revision > 0 {
-		active, _, err = p.Next(ctx, i.Step, vars)
-		if err != nil {
-			return err
-		}
-	}
-	for _, s := range p.Plan().Steps {
-		if active != s.ID {
-			continue
-		}
-		i.Step = s.ID
-		i.Path = append(i.Path, s.ID)
-		switch s.Kind {
-		case "endEvent":
-			i.Status = "completed"
-			return nil
-		case "userTask":
-			i.Status = "human"
-			return nil
-		case "serviceTask":
-			i.MaxAttempts = 3
-			if s.Retries != "" {
-				n, _ := strconv.Atoi(s.Retries)
-				i.MaxAttempts = max(1, n)
-			}
-			i.Status = "job"
-			i.Worker = s.Worker
-			return nil
-		case "timer":
-			due := now.Add(time.Duration(s.Seconds) * time.Second)
-			i.Status = "timer"
-			i.Due = &due
-			return nil
-		}
-		next, decision, err := p.Next(ctx, s.ID, vars)
-		if err != nil {
-			return err
-		}
-		if decision != "" {
-			i.Decisions = append(i.Decisions, decision)
-		}
-		active = next
-	}
-	return fmt.Errorf("no reachable wait or end")
 }

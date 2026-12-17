@@ -13,18 +13,29 @@ type Node struct {
 	Next           []string
 }
 
-func (e *Engine) Diagram(ctx context.Context, t, id string, humanOnly bool) (Diagram, error) {
+func (e *Engine) Diagram(ctx context.Context, t, id string, humanOnly bool, step ...string) (Diagram, error) {
 	i, err := e.Get(ctx, t, id)
 	if err != nil {
 		return Diagram{}, err
 	}
-	if humanOnly && i.Status != "human" {
-		return Diagram{}, ErrConflict
+	tokens := i.Tokens()
+	if humanOnly || len(step) > 0 && step[0] != "" {
+		found := false
+		for _, w := range i.Waits {
+			if w.Status == "human" && canAct(ctx, w.Assignee) && (len(step) == 0 || step[0] == "" || step[0] == w.Step) {
+				i, err = i.taskView(w.Step)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return Diagram{}, ErrConflict
+		}
 	}
 	d, err := e.Definition(ctx, t, i.Version)
 	if err != nil {
 		return Diagram{}, err
 	}
 	graph, err := d.graph()
-	return Diagram{Instance: i, Graph: graph, Tokens: i.Tokens()}, err
+	return Diagram{Instance: i, Graph: graph, Tokens: tokens}, err
 }

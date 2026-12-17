@@ -37,7 +37,7 @@
   overflow: auto;
   background: #f9fbfe;
 }
-.properties > * {
+.properties > *:not(datalist) {
   margin-bottom: 12px;
   display: block;
 }
@@ -108,4 +108,40 @@
 }
 .modeler {
   padding-top: 18px;
+}
+.mappingRows > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.mappingRows button {
+  padding: 3px 9px;
+}
+.mappingRows fieldset {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: 1fr auto;
+  min-width: 0;
+  border: 0;
+  padding: 6px 0;
+  margin: 0;
+}
+.mappingRows fieldset > :first-child {
+  grid-column: 1/-1;
+}
+.mappingRows input,
+.mappingRows select {
+  width: 100%;
+  padding: 6px;
+}
+.properties pre {
+  background: #ebf0f6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+}
+@media (min-width: 1100px) {
+  .modeler .editorGrid {
+    grid-template-columns: minmax(0, 1fr) 310px;
+  }
 }

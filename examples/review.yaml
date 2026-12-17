@@ -1,0 +1,38 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: ReviewOrder}
+spec:
+  variables:
+    customer: object
+    customer.id: string
+    customer.level: string
+    items: array
+    score: int
+    approved: bool
+    reviewer: string
+  start: Fork
+  steps:
+    Fork: {type: parallel, next: [Risk, Loyalty]}
+    Risk:
+      type: job
+      worker: risk
+      inputs: {customerId: "= customer.id", cart: items}
+      results: {rating: int}
+      outputs: {score: rating}
+      next: Join
+    Loyalty:
+      type: job
+      worker: loyalty
+      inputs: {id: customer.id}
+      results: {tier: string}
+      outputs: {customer.level: tier}
+      next: Join
+    Join: {type: parallel, next: Review}
+    Review:
+      type: human
+      assignee: "= reviewer"
+      inputs: {risk: score, level: customer.level}
+      form: {accept: bool}
+      outputs: {approved: accept}
+      next: Done
+    Done: {type: end}

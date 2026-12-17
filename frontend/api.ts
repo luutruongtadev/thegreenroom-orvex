@@ -34,12 +34,16 @@ export const Session = createContext({
   refresh: () => {},
   tenant: "",
 });
-export function useData<T>(path: string): { data?: T; error?: string } {
+export function useData<T>(
+  path: string,
+  paused = false,
+): { data?: T; error?: string } {
   const { api, tick } = useContext(Session);
   const [state, set] = useState<{ path: string; data?: T; error?: string }>({
     path: "",
   });
   useEffect(() => {
+    if (paused) return;
     let active = true;
     api<T>(path)
       .then((data) => {
@@ -51,7 +55,7 @@ export function useData<T>(path: string): { data?: T; error?: string } {
     return () => {
       active = false;
     };
-  }, [api, path, tick]);
+  }, [api, path, tick, paused]);
   return state.path === path ? state : {};
 }
 export const timestamp = (s: string) =>

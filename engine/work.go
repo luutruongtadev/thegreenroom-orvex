@@ -11,14 +11,14 @@ import (
 
 // Tick resumes a bounded batch of overdue timers, including those missed during downtime.
 func (e *Engine) Tick(ctx context.Context) error {
-	rows, err := e.db.Query(ctx, `SELECT tenant,id,revision,CASE WHEN status='job' THEN 'expire' ELSE 'wake' END AS action FROM orvex_instances WHERE tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked) AND ((status IN ('timer','retry') AND due<=now()) OR (status='job' AND expires<=now())) ORDER BY coalesce(due,expires) LIMIT 100`)
+	rows, err := e.db.Query(ctx, `SELECT tenant,id,step,revision,CASE WHEN status='job' THEN 'expire' ELSE 'wake' END AS action FROM orvex_waits WHERE tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked) AND ((status IN ('timer','retry') AND due<=now()) OR (status='job' AND expires<=now())) ORDER BY coalesce(due,expires) LIMIT 100`)
 	if err != nil {
 		return err
 	}
 	type timer struct {
-		Tenant, ID string
-		Revision   int64
-		Action     string
+		Tenant, ID, Step string
+		Revision         int64
+		Action           string
 	}
 	batch, err := pgx.CollectRows(rows, pgx.RowToStructByPos[timer])
 	if err != nil {
@@ -26,7 +26,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	var failures error
 	for _, t := range batch {
-		_, err := e.change(ctx, t.Tenant, Instance{ID: t.ID}, t.Action, Command{Revision: t.Revision})
+		_, err := e.change(ctx, t.Tenant, Instance{ID: t.ID}, t.Action, Command{Revision: t.Revision, Step: t.Step})
 		if err != nil && !errors.Is(err, ErrConflict) {
 			failures = errors.Join(failures, err)
 		}
@@ -35,14 +35,34 @@ func (e *Engine) Tick(ctx context.Context) error {
 }
 
 func (e *Engine) Pending(ctx context.Context, tenant, status, worker string) ([]Instance, error) {
-	rows, err := e.db.Query(ctx, `SELECT snapshot FROM orvex_instances WHERE tenant=$1 AND ($3='' OR worker=$3) AND
- (status=$2 OR $2='all' OR ($2='jobs' AND status IN ('job','retry')) OR
- ($2='active' AND status NOT IN ('completed','cancelled')))
- ORDER BY snapshot->>'At' DESC NULLS LAST,id LIMIT 100`, tenant, status, worker)
+	if status == "active" || status == "all" || status == "cancelled" || status == "completed" {
+		rows, err := e.db.Query(ctx, `SELECT snapshot FROM orvex_instances WHERE tenant=$1 AND ($2='all' OR status=$2 OR ($2='active' AND status NOT IN ('completed','cancelled'))) AND ($3='' OR worker=$3) ORDER BY snapshot->>'At' DESC LIMIT 100`, tenant, status, worker)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Instance, error) { return read(r) })
+	}
+	actor, _ := ctx.Value(actorKey{}).(string)
+	rows, err := e.db.Query(ctx, `SELECT w.step,i.snapshot FROM orvex_waits w JOIN orvex_instances i USING(tenant,id)
+ WHERE w.tenant=$1 AND ($3='' OR w.worker=$3) AND (w.status=$2 OR ($2='jobs' AND w.status IN ('job','retry')))
+ AND (w.assignee='' OR w.assignee=$4)
+ ORDER BY i.snapshot->>'At' DESC,w.id,w.step LIMIT 100`, tenant, status, worker, actor)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Instance, error) { return read(r) })
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Instance, error) { return readTask(r) })
+}
+func readTask(row pgx.Row) (Instance, error) {
+	var step string
+	var raw []byte
+	if err := row.Scan(&step, &raw); err != nil {
+		return Instance{}, err
+	}
+	i, err := decodeInstance(raw)
+	if err != nil {
+		return Instance{}, err
+	}
+	return i.taskView(step)
 }
 
 type Claim struct {
@@ -58,7 +78,7 @@ func (e *Engine) Claim(ctx context.Context, tenant, worker string) (Claim, error
 			return err
 		}
 		var err error
-		j.Instance, err = read(tx.QueryRow(ctx, `SELECT snapshot FROM orvex_instances WHERE tenant=$1 AND worker=$2 AND status='job' AND lease IS NULL ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, tenant, worker))
+		j.Instance, err = readTask(tx.QueryRow(ctx, `SELECT w.step,i.snapshot FROM orvex_waits w JOIN orvex_instances i USING(tenant,id) WHERE w.tenant=$1 AND w.worker=$2 AND w.status='job' AND w.lease IS NULL ORDER BY w.id,w.step LIMIT 1 FOR UPDATE OF w SKIP LOCKED`, tenant, worker))
 		if err != nil {
 			return err
 		}
@@ -69,9 +89,9 @@ func (e *Engine) Claim(ctx context.Context, tenant, worker string) (Claim, error
 }
 
 func renew(ctx context.Context, tx pgx.Tx, t string, j *Claim, action string) error {
-	err := tx.QueryRow(ctx, `UPDATE orvex_instances SET lease=$4,expires=clock_timestamp()+interval '30 seconds'
- WHERE tenant=$1 AND id=$2 AND revision=$3 AND status='job' AND
- (($5='claim' AND lease IS NULL) OR (lease=$4 AND expires>clock_timestamp())) RETURNING expires`, t, j.ID, j.Revision, j.Lease, action).Scan(&j.Expires)
+	err := tx.QueryRow(ctx, `UPDATE orvex_waits SET lease=$4,expires=clock_timestamp()+interval '30 seconds'
+ WHERE tenant=$1 AND id=$2 AND revision=$3 AND status='job' AND ($6='' OR step=$6) AND
+ (($5='claim' AND lease IS NULL) OR (lease=$4 AND expires>clock_timestamp())) RETURNING expires`, t, j.ID, j.Revision, j.Lease, action, j.Step).Scan(&j.Expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrConflict
 	}
@@ -82,7 +102,7 @@ func renew(ctx context.Context, tx pgx.Tx, t string, j *Claim, action string) er
 	return err
 }
 func (e *Engine) Heartbeat(ctx context.Context, t, id string, c Command) (time.Time, error) {
-	j := Claim{Instance: Instance{ID: id, Revision: c.Revision}, Lease: c.Lease}
+	j := Claim{Instance: Instance{ID: id, Revision: c.Revision, Step: c.Step}, Lease: c.Lease}
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if err := gate(ctx, tx, t, "heartbeat"); err != nil {
 			return err
@@ -107,7 +127,7 @@ func (e *Engine) WorkOne(ctx context.Context, t, worker string, handler func(con
 	if err != nil {
 		return false, err
 	}
-	c := Command{Revision: j.Revision, Lease: j.Lease}
+	c := Command{Revision: j.Revision, Lease: j.Lease, Step: j.Step}
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})

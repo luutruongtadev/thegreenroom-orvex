@@ -172,14 +172,14 @@ export function mount(target,options){
   b.onclick=async()=>{b.disabled=true;try{await action()}catch(err){error(err)}finally{b.disabled=false}}
   return b
  }
- async function show(id){
+ async function show(id,step){
   const key=++serial
   selected=id
   for(const item of items.children)item.classList.toggle('selected',item.dataset.id===id)
   main.replaceChildren()
   if(!id){el(main,'p',inbox?'No matching approvals.':'No matching instances.','blank');return}
   const path='/instances/'+encodeURIComponent(id)
-  const graph=await call(path+'/diagram')
+  const graph=await call(path+'/diagram'+(inbox&&step?'?step='+encodeURIComponent(step):''))
   if(disposed||key!==serial)return
   if(inbox&&graph.Instance.Status!=='human')throw Error('This task has moved. Refresh the inbox.')
   const i=graph.Instance, here=graph.Nodes.find(n=>n.ID===i.Step)
@@ -247,10 +247,24 @@ export function mount(target,options){
    el(details,'summary','Output variables (optional)')
    const field=el(details,'textarea','{}')
    field.setAttribute('aria-label','Output variables')
+   const form=[]
+   if(i.Form){
+    details.hidden=true
+    for(const [key,type] of Object.entries(i.Form)){
+     const label=el(footer,'label',key)
+     const input=el(label,type==='bool'?'select':'input')
+     if(type==='bool'){input.add(new Option('Choose…',''));input.add(new Option('Yes','true'));input.add(new Option('No','false'))}
+     if(type==='int')input.type='number'
+     form.push({input,type,key})
+    }
+   }
    button(footer,'Complete task',async()=>{
-    const output=JSON.parse(field.value)
+    const output=i.Form?Object.fromEntries(form.map(({input,type,key})=>{
+     if(!input.value.trim()||type==='int'&&!Number.isSafeInteger(Number(input.value)))throw Error('Invalid '+key)
+     return [key,type==='int'?Number(input.value):type==='bool'?input.value==='true':input.value]
+    })):JSON.parse(field.value)
     if(!output||Array.isArray(output)||typeof output!=='object')throw Error('Output must be a JSON object.')
-    const result=await call(path+'/complete',{Revision:i.Revision,Output:output})
+    const result=await call(path+'/complete',{Revision:i.Revision,Step:i.Step,Output:output})
     if(disposed)return
     options.onComplete?.(result)
     await refresh()
@@ -264,7 +278,7 @@ export function mount(target,options){
     link.href='/inbox?'+new URLSearchParams({tenant,id})
    }
    button(footer,'Replay',async()=>{answer.textContent=(await call(path+'/replay')).verified+' transitions verified'})
-   if(i.Status==='incident')button(footer,'Retry job',async()=>{await call(path+'/resolve',{Revision:i.Revision});await refresh()},'primary')
+   if(i.Status==='incident')button(footer,'Retry job',async()=>{await call(path+'/resolve',{Revision:i.Revision,Step:i.Step});await refresh()},'primary')
   }
   await draw(tab)
  }
@@ -274,14 +288,14 @@ export function mount(target,options){
   items.replaceChildren()
   $('h3').textContent=(inbox?'Tasks':'Instances')+' · '+filtered.length+(rows.length===100?' (first 100)':'')
   for(const i of filtered){
-   const b=button(items,'',()=>show(i.ID),'item')
+   const b=button(items,'',()=>show(i.ID,i.Step),'item')
    b.dataset.id=i.ID
    el(b,'small',(i.pinned?'Pinned · ':'')+i.Process+'  /  v'+i.Version)
    el(b,'strong',i.BusinessKey)
    el(b,'small',i.Step+'  ·  '+labels[i.Status])
   }
   const choice=filtered.find(i=>i.ID===selected)||filtered[0]
-  return show(choice?.ID)
+  return show(choice?.ID,choice?.Step)
  }
  async function refresh(status,follow=false){
   const ticket=++epoch

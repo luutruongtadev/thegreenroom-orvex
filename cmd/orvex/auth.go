@@ -54,6 +54,7 @@ func identify(auth authenticate) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if auth == nil {
+			c.Request = c.Request.WithContext(engine.WithActor(c.Request.Context(), "dev"))
 			c.Set("platform", true)
 			return
 		}

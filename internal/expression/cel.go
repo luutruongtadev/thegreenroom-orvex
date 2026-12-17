@@ -18,7 +18,10 @@ type program struct{ cel.Program }
 func (Compiler) CompileCondition(x Expression, schema map[string]string) (Condition, error) {
 	opts := []cel.EnvOption{cel.ParserExpressionSizeLimit(4096)}
 	for k, v := range schema {
-		t := map[string]*cel.Type{"int": cel.IntType, "bool": cel.BoolType, "string": cel.StringType}[v]
+		if strings.Contains(k, ".") {
+			continue
+		}
+		t := map[string]*cel.Type{"object": cel.MapType(cel.StringType, cel.DynType), "array": cel.ListType(cel.DynType), "int": cel.IntType, "bool": cel.BoolType, "string": cel.StringType}[v]
 		if t == nil {
 			return nil, fmt.Errorf("unsupported type %s for %s", v, k)
 		}

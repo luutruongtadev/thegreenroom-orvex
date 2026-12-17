@@ -1,3 +1,4 @@
+import Lineage from "./Lineage";
 import {
   lazy,
   Suspense,
@@ -623,14 +624,27 @@ function ProcessPage({ version }: { version: number }) {
   );
 }
 
-function Instance({ id, inbox = false }: { id: string; inbox?: boolean }) {
+function Instance({
+  id,
+  inbox = false,
+  task,
+}: {
+  id: string;
+  inbox?: boolean;
+  task?: string;
+}) {
   const { tenant, api, refresh } = useContext(Session);
   const path = "/instances/" + encodeURIComponent(id);
-  const { data, error } = useData<Detail>(path + "/diagram");
+  const [submitted, submit] = useState(false);
+  const { data, error } = useData<Detail>(
+    path + "/diagram" + (task ? "?step=" + encodeURIComponent(task) : ""),
+    submitted,
+  );
   const [step, pick] = useState(""),
     [tab, setTab] = useState("Variables"),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
+  const [fields, setFields] = useState<Record<string, string>>({});
   const [output, setOutput] = useState("{}");
   if (!data) return <Feedback error={error} />;
   const i = data.Instance;
@@ -641,7 +655,15 @@ function Instance({ id, inbox = false }: { id: string; inbox?: boolean }) {
   };
   const tabs = inbox
     ? ["Variables", "Details", "Path"]
-    : ["Variables", "Details", "Path", "Timeline", "Jobs", "Incidents"];
+    : [
+        "Variables",
+        "Lineage",
+        "Details",
+        "Path",
+        "Timeline",
+        "Jobs",
+        "Incidents",
+      ];
   async function action(type: string) {
     setBusy(true);
     try {
@@ -649,10 +671,34 @@ function Instance({ id, inbox = false }: { id: string; inbox?: boolean }) {
         const result = await api<{ verified: number }>(path + "/replay");
         setMessage(result.verified + " transitions verified");
       } else {
-        const body = type === "complete" ? JSON.parse(output) : {};
+        const body =
+          type === "complete"
+            ? i.Form
+              ? Object.fromEntries(
+                  Object.entries(i.Form).map(([k, t]) => {
+                    const v = fields[k];
+                    if (!v?.trim()) throw Error(k + " is required");
+                    if (
+                      t === "int" &&
+                      (!/^-?\d+$/.test(v) || !Number.isSafeInteger(Number(v)))
+                    )
+                      throw Error(k + " requires a safe integer");
+                    return [
+                      k,
+                      t === "int" ? Number(v) : t === "bool" ? v === "true" : v,
+                    ];
+                  }),
+                )
+              : JSON.parse(output)
+            : {};
         if (!body || Array.isArray(body) || typeof body !== "object")
           throw Error("Output must be a JSON object");
-        await api(path + "/" + type, { Revision: i.Revision, Output: body });
+        await api(path + "/" + type, {
+          Revision: i.Revision,
+          Step: i.Step,
+          Output: body,
+        });
+        if (inbox) submit(true);
         refresh();
       }
     } catch (e) {
@@ -675,7 +721,7 @@ function Instance({ id, inbox = false }: { id: string; inbox?: boolean }) {
             >
               {i.Process} · v{i.Version}
             </button>
-            {i.Status === "human" && (
+            {data.Tokens.some((t) => t.Status === "human") && (
               <a href={"/inbox?" + new URLSearchParams({ tenant, id })}>
                 Open in Inbox ↗
               </a>
@@ -747,6 +793,7 @@ function Instance({ id, inbox = false }: { id: string; inbox?: boolean }) {
             </button>
           ))}
         </div>
+        {tab === "Lineage" && !inbox && <Lineage path={path} />}
         {tab === "Variables" && (
           <>
             <div className="scroll">
@@ -762,7 +809,13 @@ function Instance({ id, inbox = false }: { id: string; inbox?: boolean }) {
                   {Object.entries(i.Variables).map(([k, v]) => (
                     <tr key={k}>
                       <td>{k}</td>
-                      <td>{typeof v === "number" ? "integer" : typeof v}</td>
+                      <td>
+                        {Array.isArray(v)
+                          ? "array"
+                          : typeof v === "number"
+                            ? "integer"
+                            : typeof v}
+                      </td>
                       <td>
                         <code>{JSON.stringify(v)}</code>
                       </td>
@@ -825,16 +878,53 @@ function Instance({ id, inbox = false }: { id: string; inbox?: boolean }) {
         )}
         {inbox && i.Status === "human" && (
           <div className="row">
-            <details>
-              <summary>Output variables</summary>
-              <textarea
-                aria-label="Output"
-                value={output}
-                onChange={(e) => setOutput(e.target.value)}
-              />
-            </details>
+            {i.Form ? (
+              <>
+                <strong>
+                  {i.Step} · {i.Assignee || "Open"}
+                </strong>
+                {Object.entries(i.Form).map(([k, t]) => (
+                  <label key={k}>
+                    {k}
+                    {t === "bool" ? (
+                      <select
+                        value={fields[k] || ""}
+                        onChange={(e) =>
+                          setFields({ ...fields, [k]: e.target.value })
+                        }
+                      >
+                        <option value="">Choose…</option>
+                        <option value="true">Yes</option>
+                        <option value="false">No</option>
+                      </select>
+                    ) : (
+                      <input
+                        type={t === "int" ? "number" : "text"}
+                        required
+                        value={fields[k] || ""}
+                        onChange={(e) =>
+                          setFields({ ...fields, [k]: e.target.value })
+                        }
+                      />
+                    )}
+                  </label>
+                ))}
+              </>
+            ) : (
+              <details>
+                <summary>Output variables</summary>
+                <textarea
+                  aria-label="Output"
+                  value={output}
+                  onChange={(e) => setOutput(e.target.value)}
+                />
+              </details>
+            )}
             <span className="spacer" />
-            <Button disabled={busy} onClick={() => action("complete")}>
+            <Button
+              disabled={busy || submitted}
+              onClick={() => action("complete")}
+            >
               Complete task
             </Button>
           </div>
@@ -862,7 +952,7 @@ function Timeline({ path, tab }: { path: string; tab: string }) {
             r{h.Revision} · {h.Action}
           </strong>
           <span>
-            {h.Step} {h.Worker && " / " + h.Worker}
+            {h.Handled || h.Step} {h.Worker && " / " + h.Worker}
           </span>
           <Status value={h.Status} />
           <small>
@@ -889,7 +979,9 @@ function Inbox() {
       .toLowerCase()
       .includes(q.toLowerCase()),
   );
-  const active = rows.find((i) => i.ID === selected) || rows[0];
+  const active =
+    rows.find((i) => i.ID + ":" + i.Step === selected || i.ID === selected) ||
+    rows[0];
   return (
     <div className="inbox">
       <section>
@@ -899,21 +991,26 @@ function Inbox() {
         </div>
         {rows.map((i) => (
           <button
-            key={i.ID}
-            className={active?.ID === i.ID ? "picked" : ""}
-            onClick={() => select(i.ID)}
+            key={i.ID + ":" + i.Step}
+            className={active === i ? "picked" : ""}
+            onClick={() => select(i.ID + ":" + i.Step)}
           >
             <small>
               {i.Process} · v{i.Version}
             </small>
             <strong>{i.BusinessKey}</strong>
-            {i.Step}
+            {i.Step} {i.Assignee && "· " + i.Assignee}
           </button>
         ))}
       </section>
       <article>
         {active ? (
-          <Instance key={active.ID} id={active.ID} inbox />
+          <Instance
+            key={active.ID + ":" + active.Step}
+            id={active.ID}
+            task={active.Step}
+            inbox
+          />
         ) : (
           <p className="note">No pending tasks match.</p>
         )}

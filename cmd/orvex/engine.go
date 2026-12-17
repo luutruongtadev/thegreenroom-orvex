@@ -154,6 +154,14 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 			return
 		}
 		v, err := e.Complete(c.Request.Context(), c.Param("tenant"), c.Param("id"), input)
+		if !allowed(c, "operator") {
+			v.Branches = nil
+			v.Variables = nil
+			v.Waits = nil
+			v.Input = nil
+			v.Form = nil
+			v.Assignee = ""
+		}
 		respond(c, v, err)
 	})
 	g.POST("/instances/:id/cancel", role("operator"), post(func(ctx context.Context, t, id string, c struct{ Revision int64 }) (engine.Instance, error) {
@@ -181,7 +189,7 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 			deny(c)
 			return
 		}
-		v, err := e.Diagram(c.Request.Context(), c.Param("tenant"), c.Param("id"), !operator)
+		v, err := e.Diagram(c.Request.Context(), c.Param("tenant"), c.Param("id"), !operator, c.Query("step"))
 		respond(c, v, err)
 	})
 	operations(g, e)

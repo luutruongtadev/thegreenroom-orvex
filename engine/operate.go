@@ -9,14 +9,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Token is a read projection. The current runtime has at most one live token.
+// Token is a read projection. Active waits are keyed by node in the acyclic runtime.
 type Token struct{ ID, NodeID, Status string }
 
 func (i Instance) Tokens() []Token {
 	if i.Status == "completed" || i.Status == "cancelled" {
 		return []Token{}
 	}
-	return []Token{{i.ID + "/0", i.Step, i.Status}}
+	if len(i.Waits) == 0 {
+		return []Token{{i.ID + "/0", i.Step, i.Status}}
+	}
+	out := []Token{}
+	for _, w := range i.Waits {
+		out = append(out, Token{i.ID + "/" + w.Step, w.Step, w.Status})
+	}
+	return out
 }
 
 type ProcessStats struct {
@@ -107,8 +114,8 @@ func (e *Engine) Overview(ctx context.Context, t string, v int64) (Overview, err
 	if err != nil {
 		return Overview{}, err
 	}
-	rows, err := e.db.Query(ctx, `SELECT snapshot->>'Step', count(*),count(*) FILTER(WHERE status='incident')
- FROM orvex_instances WHERE tenant=$1 AND version=$2 AND status NOT IN ('completed','cancelled') GROUP BY 1`, t, v)
+	rows, err := e.db.Query(ctx, `SELECT w.step,count(*),count(*) FILTER(WHERE w.status='incident')
+ FROM orvex_waits w JOIN orvex_instances i USING(tenant,id) WHERE i.tenant=$1 AND i.version=$2 GROUP BY 1`, t, v)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -128,13 +135,12 @@ type Page struct {
 }
 
 func (e *Engine) Runs(ctx context.Context, t string, v int64, node, status, search string, offset int) (Page, error) {
-	rows, err := e.db.Query(ctx, `SELECT count(*) OVER(),i.id,i.business_key,i.status,i.revision,i.snapshot->>'Step',h.recorded_at,last.recorded_at
+	rows, err := e.db.Query(ctx, `SELECT count(*) OVER(),i.id,i.business_key,i.status,i.revision,i.snapshot,h.recorded_at,last.recorded_at
  FROM orvex_instances i
  JOIN orvex_history h ON h.tenant=i.tenant AND h.id=i.id AND h.revision=1
  JOIN orvex_history last ON last.tenant=i.tenant AND last.id=i.id AND last.revision=i.revision
  WHERE i.tenant=$1 AND i.version=$2
- AND ($3='' OR (i.status NOT IN ('completed','cancelled') AND i.snapshot->>'Step'=$3))
- AND ($4='' OR i.status=$4 OR ($4='active' AND i.status NOT IN ('completed','cancelled')))
+ AND (($3='' AND ($4='' OR i.status=$4)) OR EXISTS (SELECT 1 FROM orvex_waits w WHERE w.tenant=i.tenant AND w.id=i.id AND ($3='' OR w.step=$3) AND ($4='' OR $4='active' OR w.status=$4)))
  AND ($5='' OR strpos(lower(i.business_key),lower($5))>0 OR strpos(i.id,$5)>0)
  ORDER BY last.recorded_at DESC,i.id LIMIT 25 OFFSET $6`, t, v, node, status, search, offset)
 	if err != nil {
@@ -142,9 +148,14 @@ func (e *Engine) Runs(ctx context.Context, t string, v int64, node, status, sear
 	}
 	var page Page
 	page.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Run, error) {
+		var raw []byte
 		var i Instance
 		var r Run
-		err := row.Scan(&page.Total, &i.ID, &r.BusinessKey, &i.Status, &r.Revision, &i.Step, &r.Started, &r.Updated)
+		err := row.Scan(&page.Total, &i.ID, &r.BusinessKey, &i.Status, &r.Revision, &raw, &r.Started, &r.Updated)
+		if err != nil {
+			return r, err
+		}
+		i, err = decodeInstance(raw)
 		r.ID, r.Status, r.Tokens = i.ID, i.Status, i.Tokens()
 		return r, err
 	})

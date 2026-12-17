@@ -1,0 +1,390 @@
+package verify
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+var pathPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`)
+
+func source(x string) string { return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(x), "=")) }
+func validPath(x string) bool {
+	if !pathPattern.MatchString(x) || len(x) > 512 {
+		return false
+	}
+	for _, p := range strings.Split(x, ".") {
+		if p == "__proto__" || p == "prototype" || p == "constructor" || p == "now" {
+			return false
+		}
+	}
+	return true
+}
+func Type(t string) bool {
+	return t == "string" || t == "int" || t == "bool" || t == "array" || t == "object"
+}
+func Schema(schema map[string]string) error {
+	for k, v := range schema {
+		if k == "now" && v == "int" {
+			continue
+		}
+		if !validPath(k) || !Type(v) {
+			return fmt.Errorf("invalid declaration %s: %s", k, v)
+		}
+		if i := strings.LastIndex(k, "."); i >= 0 && schema[k[:i]] != "object" {
+			return fmt.Errorf("%s requires an object parent", k)
+		}
+	}
+	return nil
+}
+func overlap(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")
+}
+func checkBinding(s *ir.Step, types map[string]string) error {
+	if s.Kind != "userTask" && (s.Form != nil || s.Assignee != "") {
+		return fmt.Errorf("only user tasks support forms and assignment")
+	}
+	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || s.Outputs != nil || s.Results != nil) {
+		return fmt.Errorf("mapping requires a service or user task")
+	}
+	if strings.HasPrefix(s.Assignee, "=") && types[source(s.Assignee)] != "string" {
+		return fmt.Errorf("assignee must reference a string")
+	}
+	if err := Schema(s.Results); err != nil {
+		return err
+	}
+	if s.Results["now"] != "" {
+		return fmt.Errorf("reserved result now")
+	}
+	for k, t := range s.Form {
+		if !validPath(k) || strings.Contains(k, ".") || (t != "int" && t != "string" && t != "bool") {
+			return fmt.Errorf("invalid form field %s", k)
+		}
+	}
+	for _, m := range []map[string]string{s.Inputs, s.Outputs} {
+		for a, x := range m {
+			if !validPath(a) || !validPath(source(x)) {
+				return fmt.Errorf("invalid mapping %s = %s", a, x)
+			}
+			for b := range m {
+				if a != b && overlap(a, b) {
+					return fmt.Errorf("overlapping targets %s and %s", a, b)
+				}
+			}
+		}
+	}
+	for k, x := range s.Inputs {
+		if types[source(x)] == "" {
+			return fmt.Errorf("input %s: undeclared %s", k, x)
+		}
+	}
+	results := s.Results
+	if s.Form != nil {
+		if results != nil {
+			return fmt.Errorf("form defines its own result schema")
+		}
+		results = s.Form
+	}
+	if len(s.Outputs) > 0 && results == nil {
+		return fmt.Errorf("declare result types or form fields for output sources")
+	}
+	for k, x := range s.Outputs {
+		if types[k] == "" {
+			return fmt.Errorf("undeclared output target %s", k)
+		}
+		if results != nil && results[source(x)] != types[k] {
+			return fmt.Errorf("output %s: missing or incompatible result %s, expected %s", k, x, types[k])
+		}
+	}
+	if s.Outputs == nil {
+		for k, t := range results {
+			if types[k] != t {
+				return fmt.Errorf("result %s requires a compatible process variable or mapping", k)
+			}
+		}
+	}
+	return nil
+}
+
+// Normalize restores the same int64 values for nested JSONB and HTTP payloads.
+func Normalize(v any) (any, error) {
+	switch x := v.(type) {
+	case json.Number:
+		return x.Int64()
+	case int:
+		return int64(x), nil
+	case int64, string, bool, nil:
+		return v, nil
+	case []any:
+		a := make([]any, len(x))
+		for k, val := range x {
+			n, e := Normalize(val)
+			if e != nil {
+				return nil, e
+			}
+			a[k] = n
+		}
+		return a, nil
+	case map[string]any:
+		a := map[string]any{}
+		for k, val := range x {
+			n, e := Normalize(val)
+			if e != nil {
+				return nil, e
+			}
+			a[k] = n
+		}
+		return a, nil
+	default:
+		return nil, fmt.Errorf("unsupported value %T", x)
+	}
+}
+func matches(v any, t string) bool {
+	switch v.(type) {
+	case string:
+		return t == "string"
+	case int64:
+		return t == "int"
+	case bool:
+		return t == "bool"
+	case []any:
+		return t == "array"
+	case map[string]any:
+		return t == "object"
+	}
+	return false
+}
+func lookup(vars map[string]any, key string) (any, bool) {
+	var v any = vars
+	for _, part := range strings.Split(key, ".") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		v, ok = m[part]
+		if !ok {
+			return nil, false
+		}
+	}
+	return v, true
+}
+func put(vars map[string]any, key string, v any) {
+	head, tail, ok := strings.Cut(key, ".")
+	if !ok {
+		vars[key] = v
+		return
+	}
+	old, _ := vars[head].(map[string]any)
+	next := maps.Clone(old)
+	if next == nil {
+		next = map[string]any{}
+	}
+	vars[head] = next
+	put(next, tail, v)
+}
+func Values(raw map[string]any, types map[string]string) (map[string]any, error) {
+	out := map[string]any{}
+	for k, v := range raw {
+		n, err := Normalize(v)
+		if err != nil {
+			return nil, err
+		}
+		if k == "now" || strings.Contains(k, ".") || !matches(n, types[k]) {
+			return nil, fmt.Errorf("%s: undeclared or wrong type, expected %s", k, types[k])
+		}
+		out[k] = n
+	}
+	for k, t := range types {
+		if v, ok := lookup(out, k); ok && !matches(v, t) {
+			return nil, fmt.Errorf("%s: expected %s", k, t)
+		}
+	}
+	return out, nil
+}
+func project(vars map[string]any, rules map[string]string) (map[string]any, error) {
+	out := map[string]any{}
+	for target, x := range rules {
+		v, ok := lookup(vars, source(x))
+		if !ok {
+			return nil, fmt.Errorf("missing source %s for %s", x, target)
+		}
+		put(out, target, v)
+	}
+	return out, nil
+}
+func Input(s *ir.Step, vars map[string]any) (map[string]any, string, error) {
+	a := s.Assignee
+	if strings.HasPrefix(a, "=") {
+		v, _ := lookup(vars, source(a))
+		a, _ = v.(string)
+		if strings.TrimSpace(a) == "" {
+			return nil, "", fmt.Errorf("%s: missing assignee", s.ID)
+		}
+	}
+	if s.Inputs == nil {
+		return maps.Clone(vars), a, nil
+	}
+	out, e := project(vars, s.Inputs)
+	return out, a, e
+}
+func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
+	results := s.Results
+	if s.Form != nil {
+		results = s.Form
+		if len(raw) != len(results) {
+			return nil, fmt.Errorf("%s: all form fields required", s.ID)
+		}
+		for k := range results {
+			if x, ok := raw[k].(string); ok && strings.TrimSpace(x) == "" {
+				return nil, fmt.Errorf("%s required", k)
+			}
+		}
+	}
+	if results != nil {
+		checked := raw
+		if s.Outputs != nil && s.Form == nil {
+			checked = map[string]any{}
+			for k, v := range raw {
+				if results[k] != "" {
+					checked[k] = v
+				}
+			}
+		}
+		if _, err := Values(checked, results); err != nil {
+			return nil, err
+		}
+	}
+	next := maps.Clone(vars)
+	if s.Outputs == nil {
+		maps.Copy(next, raw)
+	} else {
+		for target, x := range s.Outputs {
+			v, ok := lookup(raw, source(x))
+			if !ok {
+				return nil, fmt.Errorf("%s: missing result %s", s.ID, x)
+			}
+			put(next, target, v)
+		}
+	}
+	return Values(next, p.Types)
+}
+func (p Program) Step(id string) *ir.Step { return p.nodes[id] }
+
+// Branches hold immutable views. Copy-on-write outputs propagate to the
+// process and enclosing scopes but never become visible to a sibling.
+type Branches map[string]map[string]any
+
+func (p Program) Enter(s *ir.Step, vars map[string]any, b Branches) map[string]any {
+	for _, key := range p.joins[s.ID] {
+		delete(b, key)
+	}
+	if path := p.paths[s.ID]; len(path) > 0 {
+		vars = b[path[len(path)-1]]
+	}
+	if s.Kind == "parallelGateway" && len(s.Next) > 1 {
+		for _, key := range s.Next {
+			b[key] = vars
+		}
+	}
+	return vars
+}
+func (p Program) Commit(s *ir.Step, vars, raw map[string]any, b Branches) (map[string]any, error) {
+	path := p.paths[s.ID]
+	if len(path) > 0 && s.Outputs == nil && s.Results == nil && s.Form == nil && len(raw) > 0 {
+		return nil, fmt.Errorf("%s: declare parallel outputs", s.ID)
+	}
+	next, err := p.Output(s, vars, raw)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range path {
+		local, e := p.Output(s, b[key], raw)
+		if e != nil {
+			return nil, e
+		}
+		b[key] = local
+	}
+	return next, nil
+}
+
+// Validate structured fork scopes before execution. Every join consumes one
+// arrival from each distinct branch of the same fork.
+func (p *Program) scopes() error {
+	type frame struct {
+		fork          string
+		branch, width int
+	}
+	p.nodes = map[string]*ir.Step{}
+	p.paths = map[string][]string{}
+	p.joins = map[string][]string{}
+	scopes := map[string][][]frame{}
+	writes := map[string]map[string]int{}
+	for _, s := range p.plan.Steps {
+		p.nodes[s.ID] = s
+		in := scopes[s.ID]
+		p.Degree[s.ID] = len(in)
+		var path []frame
+		if len(in) > 0 {
+			path = in[0]
+		}
+		if s.Kind == "parallelGateway" {
+
+			if len(in) > 1 {
+				if len(path) == 0 || path[len(path)-1].width != len(in) {
+					return fmt.Errorf("%s: unmatched join", s.ID)
+				}
+				seen := map[int]bool{}
+				for _, q := range in {
+					if len(q) != len(path) || q[len(q)-1].fork != path[len(path)-1].fork || seen[q[len(q)-1].branch] {
+						return fmt.Errorf("%s: inconsistent branches", s.ID)
+					}
+					seen[q[len(q)-1].branch] = true
+				}
+				p.joins[s.ID] = p.nodes[path[len(path)-1].fork].Next
+				path = path[:len(path)-1]
+			}
+		} else {
+			for _, q := range in {
+				if !slices.Equal(q, path) {
+					return fmt.Errorf("%s: use parallel join before merging branches", s.ID)
+				}
+			}
+		}
+		if len(path) > 0 && s.Kind == "endEvent" {
+			return fmt.Errorf("%s: parallel branches require a join", s.ID)
+		}
+		for _, f := range path {
+			p.paths[s.ID] = append(p.paths[s.ID], p.nodes[f.fork].Next[f.branch])
+			if writes[f.fork] == nil {
+				writes[f.fork] = map[string]int{}
+			}
+			targets := s.Outputs
+			if targets == nil {
+				targets = s.Form
+			}
+			if targets == nil {
+				targets = s.Results
+			}
+			for k := range targets {
+				for prev, b := range writes[f.fork] {
+					if b != f.branch && overlap(prev, k) {
+						return fmt.Errorf("%s: conflicting parallel write %s", s.ID, k)
+					}
+				}
+				writes[f.fork][k] = f.branch
+			}
+		}
+		for i, next := range s.Next {
+			q := path
+			if s.Kind == "parallelGateway" && len(s.Next) > 1 {
+				q = append(slices.Clone(path), frame{s.ID, i, len(s.Next)})
+			}
+			scopes[next] = append(scopes[next], q)
+		}
+	}
+	return nil
+}

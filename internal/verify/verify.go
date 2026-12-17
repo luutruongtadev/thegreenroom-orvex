@@ -3,10 +3,10 @@ package verify
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -21,10 +21,11 @@ type Request struct {
 	Suite         Suite
 }
 type Suite struct {
-	Types    map[string]string
-	Cases    []Case
-	Mocks    map[string]Mock
-	Policies []Policy
+	FailOnMappingChange bool
+	Types               map[string]string
+	Cases               []Case
+	Mocks               map[string]Mock
+	Policies            []Policy
 }
 type Case struct {
 	ID        string
@@ -37,28 +38,36 @@ type Mock struct {
 }
 type Policy struct{ When, Require string }
 type Trace struct {
+	Outputs   map[string]map[string]any
+	Inputs    map[string]map[string]any
+	Variables map[string]any
 	Path      []string
 	Decisions []string
 	Now       int64
 	Missing   []string
 }
 type Result struct {
-	ID            string
-	Before, After Trace
-	Changed       bool
+	ID                      string
+	Before, After           Trace
+	Changed, MappingChanged bool
 }
 type Report struct {
-	Changed, Violations int
-	Cases               []Result
-	Findings            []Finding
-	Scope               string
-	Untested            map[string][]string
+	Changed, Violations, MappingChanges int
+	Cases                               []Result
+	Findings                            []Finding
+	Scope                               string
+	Untested                            map[string][]string
 }
 type route struct {
 	ir.Edge
 	test expression.Condition
 }
 type Program struct {
+	Types  map[string]string
+	paths  map[string][]string
+	joins  map[string][]string
+	nodes  map[string]*ir.Step
+	Degree map[string]int
 	plan   *ir.Plan
 	routes map[string][]route
 }
@@ -72,7 +81,22 @@ func Compile(src Source, types map[string]string) (Program, error) {
 	if err != nil {
 		return Program{}, err
 	}
-	m := Program{p, map[string][]route{}}
+	schema := map[string]string{}
+	maps.Copy(schema, types)
+	for k, t := range g.Variables {
+		if k == "now" || schema[k] != "" && schema[k] != t {
+			return Program{}, fmt.Errorf("conflicting declaration %s", k)
+		}
+		schema[k] = t
+	}
+	if err := Schema(schema); err != nil {
+		return Program{}, err
+	}
+	types = schema
+	m := Program{plan: p, routes: map[string][]route{}, Types: types, Degree: map[string]int{}}
+	if err := m.scopes(); err != nil {
+		return Program{}, err
+	}
 	for _, e := range g.Edges {
 		r := route{Edge: e}
 		if x := e.Condition; x != nil {
@@ -84,8 +108,8 @@ func Compile(src Source, types map[string]string) (Program, error) {
 		m.routes[e.Source] = append(m.routes[e.Source], r)
 	}
 	for _, s := range p.Steps {
-		if s.Kind == "parallelGateway" {
-			return Program{}, fmt.Errorf("%s: parallel execution outside Verify scope", s.ID)
+		if err := checkBinding(s, types); err != nil {
+			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
 		}
 		rs := m.routes[s.ID]
 		choice := s.Kind == "exclusiveGateway" && len(rs) > 1
@@ -115,74 +139,80 @@ func Compile(src Source, types map[string]string) (Program, error) {
 	return m, nil
 }
 
-func Values(raw map[string]any, types map[string]string) (map[string]any, error) {
-	out := map[string]any{}
-	for k, v := range raw {
-		if k == "now" {
-			return nil, fmt.Errorf("now is reserved")
-		}
-		if n, ok := v.(json.Number); ok {
-			i, err := n.Int64()
-			if err != nil {
-				return nil, err
-			}
-			v = i
-		}
-		valid := false
-		switch v.(type) {
-		case int64:
-			valid = types[k] == "int"
-		case string:
-			valid = types[k] == "string"
-		case bool:
-			valid = types[k] == "bool"
-		}
-		if !valid {
-			return nil, fmt.Errorf("%s: undeclared or wrong type", k)
-		}
-		out[k] = v
-	}
-	return out, nil
-}
-
 func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
-	t := Trace{Now: now}
+	t := Trace{Now: now, Outputs: map[string]map[string]any{}, Inputs: map[string]map[string]any{}}
 	vars = maps.Clone(vars)
-	vars["now"] = now
-	active := m.plan.Steps[0].ID
+	delete(vars, "now")
+	branches := Branches{}
+	ready := map[string]int{m.plan.Steps[0].ID: 1}
+	clocks := map[string]int64{m.plan.Steps[0].ID: now}
 	for _, s := range m.plan.Steps {
-		if s.ID != active {
+		if ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
 			continue
 		}
 		t.Path = append(t.Path, s.ID)
-		if s.Kind == "serviceTask" {
-			mock, ok := mocks[s.Worker]
-			if !ok || s.Worker == "" {
-				return t, fmt.Errorf("%s: missing mock for %q", s.ID, s.Worker)
+		local := m.Enter(s, vars, branches)
+		at := clocks[s.ID]
+		duration := s.Seconds
+		if s.Kind == "serviceTask" || s.Kind == "userTask" {
+			input, _, err := Input(s, local)
+			if err != nil {
+				return t, fmt.Errorf("%s: %w", s.ID, err)
 			}
-			if t.Now > math.MaxInt64-mock.Seconds {
-				return t, fmt.Errorf("clock overflow")
+			t.Inputs[s.ID] = input
+			mock, ok := mocks[s.ID]
+			if s.Kind == "serviceTask" {
+				mock, ok = mocks[s.Worker]
+				if !ok || s.Worker == "" {
+					return t, fmt.Errorf("%s: missing mock for %q", s.ID, s.Worker)
+				}
 			}
-			t.Now += mock.Seconds
-			vars["now"] = t.Now
-			maps.Copy(vars, mock.Output)
-		}
-		if s.Kind == "timer" {
-			if t.Now > math.MaxInt64-s.Seconds {
-				return t, fmt.Errorf("clock overflow")
+			duration = mock.Seconds
+			vars, err = m.Commit(s, vars, mock.Output, branches)
+			if err == nil {
+				projected := map[string]any{}
+				if s.Outputs != nil {
+					for k := range s.Outputs {
+						v, _ := lookup(vars, k)
+						put(projected, k, v)
+					}
+				} else {
+					for k := range mock.Output {
+						projected[k] = vars[k]
+					}
+				}
+				t.Outputs[s.ID] = projected
 			}
-			t.Now += s.Seconds
-			vars["now"] = t.Now
+			if err != nil {
+				return t, fmt.Errorf("%s: %w", s.ID, err)
+			}
 		}
-		next, decision, err := m.Next(ctx, s.ID, vars)
-		if err != nil {
-			return t, err
+		if at > math.MaxInt64-duration {
+			return t, fmt.Errorf("clock overflow")
 		}
-		if decision != "" {
-			t.Decisions = append(t.Decisions, decision)
+		at += duration
+		t.Now = max(at, t.Now)
+		targets := s.Next
+		if s.Kind == "exclusiveGateway" {
+			local = maps.Clone(local)
+			local["now"] = at
+			next, decision, err := m.Next(ctx, s.ID, local)
+			if err != nil {
+				return t, err
+			}
+			if decision != "" {
+				t.Decisions = append(t.Decisions, decision)
+			}
+			targets = []string{next}
 		}
-		active = next
+		for _, id := range targets {
+			ready[id]++
+			if prev, ok := clocks[id]; !ok || prev < at {
+				clocks[id] = at
+			}
+		}
 	}
+	t.Variables = vars
 	return t, nil
 }
 
@@ -200,7 +230,7 @@ func (m Program) untested(cases []Result, after bool) []string {
 	missing := []string{}
 	for _, s := range m.plan.Steps {
 		rs := m.routes[s.ID]
-		if len(rs) > 1 {
+		if s.Kind == "exclusiveGateway" && len(rs) > 1 {
 			for _, r := range rs {
 				if !covered[r.ID] {
 					missing = append(missing, r.ID)
@@ -219,26 +249,17 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 	}
 	types := map[string]string{"now": "int"}
 	for k, v := range suite.Types {
-		if k == "now" || (v != "int" && v != "bool" && v != "string") {
+		if k == "now" || !Type(v) {
 			return report, fmt.Errorf("invalid declaration %q", k)
 		}
 		types[k] = v
 	}
 	mocks := map[string]Mock{}
 	for k, v := range suite.Mocks {
-		out, err := Values(v.Output, types)
-		if err != nil || v.Seconds < 0 {
+		if v.Seconds < 0 {
 			return report, fmt.Errorf("invalid mock %q (check output and seconds)", k)
 		}
-		mocks[k] = Mock{v.Seconds, out}
-	}
-	var policies []expression.Condition
-	for _, p := range suite.Policies {
-		test, err := (expression.Compiler{}).CompileCondition(expression.Expression{Language: "cel", Source: p.When}, types)
-		if err != nil || p.Require == "" {
-			return report, fmt.Errorf("invalid policy %q for %q: %v", p.When, p.Require, err)
-		}
-		policies = append(policies, test)
+		mocks[k] = v
 	}
 	before, err := Compile(req.Before, types)
 	if err != nil {
@@ -247,6 +268,15 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 	after, err := Compile(req.After, types)
 	if err != nil {
 		return report, fmt.Errorf("after: %w", err)
+	}
+	types = after.Types
+	var policies []expression.Condition
+	for _, p := range suite.Policies {
+		test, err := (expression.Compiler{}).CompileCondition(expression.Expression{Language: "cel", Source: p.When}, types)
+		if err != nil || p.Require == "" {
+			return report, fmt.Errorf("invalid policy %q for %q: %v", p.When, p.Require, err)
+		}
+		policies = append(policies, test)
 	}
 	if (len(before.plan.Steps) + len(after.plan.Steps) + len(policies)) > 1000000/len(suite.Cases) {
 		return report, fmt.Errorf("suite too large: split into smaller batches")
@@ -267,7 +297,11 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 		}
 		vars["now"] = c.Now
 		result := Result{ID: c.ID}
-		result.Before, err = before.run(ctx, vars, c.Now, mocks)
+		initial, err := Values(c.Variables, before.Types)
+		if err != nil {
+			return report, err
+		}
+		result.Before, err = before.run(ctx, initial, c.Now, mocks)
 		if err != nil {
 			return report, fmt.Errorf("%s before: %w", c.ID, err)
 		}
@@ -287,7 +321,14 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 				}
 			}
 		}
-		result.Changed = !slices.Equal(result.Before.Path, result.After.Path)
+		result.MappingChanged = !reflect.DeepEqual(result.Before.Outputs, result.After.Outputs) || !reflect.DeepEqual(result.Before.Inputs, result.After.Inputs) || !reflect.DeepEqual(result.Before.Variables, result.After.Variables)
+		if result.MappingChanged {
+			report.MappingChanges++
+			if suite.FailOnMappingChange {
+				result.After.Missing = append(result.After.Missing, "mapping regression")
+			}
+		}
+		result.Changed = !slices.Equal(result.Before.Path, result.After.Path) || result.MappingChanged
 		if result.Changed {
 			report.Changed++
 		}

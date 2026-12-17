@@ -1,5 +1,7 @@
 # Orvex
 
+**Phase 5.7–5.9** · [Mapping, parallel gateway và form](docs/mapping.md) · [Workflow mẫu](examples/review.yaml) · [Kịch bản Verify](examples/review-suite.json)
+
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. [Orvex Modeler 5.6](docs/modeler.md) hợp nhất Studio và Designer tại [localhost:8788/modeler](http://localhost:8788/modeler).
 
 [Ảnh giao diện Modeler](docs/screenshots/modeler.png) · Vẽ BPMN, chỉnh XML, YAML và JSON, thử điều kiện, mô phỏng, Verify và deploy theo tenant.

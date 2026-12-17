@@ -47,3 +47,19 @@ CREATE TABLE IF NOT EXISTS orvex_members (
 CREATE INDEX IF NOT EXISTS orvex_active ON orvex_instances(tenant) WHERE status NOT IN ('completed','cancelled');
 CREATE INDEX IF NOT EXISTS orvex_version_status ON orvex_instances(tenant,version,status);
 CREATE INDEX IF NOT EXISTS orvex_history_day ON orvex_history(tenant,recorded_at);
+
+-- One claimable wait per active node in an acyclic instance. The revision
+-- changes only when that wait changes, so sibling claims survive a commit.
+CREATE TABLE IF NOT EXISTS orvex_waits (
+ tenant text NOT NULL, id text NOT NULL, step text NOT NULL, revision bigint NOT NULL,
+ status text NOT NULL, worker text NOT NULL, assignee text NOT NULL DEFAULT '',
+ due timestamptz, lease text, expires timestamptz,
+ PRIMARY KEY(tenant,id,step), FOREIGN KEY(tenant,id) REFERENCES orvex_instances
+);
+CREATE INDEX IF NOT EXISTS orvex_wait_jobs ON orvex_waits(tenant,status,worker);
+CREATE INDEX IF NOT EXISTS orvex_wait_due ON orvex_waits(due) WHERE due IS NOT NULL;
+CREATE INDEX IF NOT EXISTS orvex_wait_expiry ON orvex_waits(expires) WHERE expires IS NOT NULL;
+INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,lease,expires)
+ SELECT tenant,id,snapshot->>'Step',revision,status,worker,due,lease,expires
+ FROM orvex_instances WHERE status NOT IN ('completed','cancelled') AND NOT snapshot ? 'Waits'
+ ON CONFLICT DO NOTHING;

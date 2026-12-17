@@ -19,7 +19,7 @@ export function client({tenant,token=()=>''}){
     deploy:d=>call('/definitions',d),
     start:(deployment,key,variables={})=>call('/instances',{...deployment,BusinessKey:key,Variables:variables}),
     tasks:()=>call('/tasks'),
-    complete:(task,output={})=>call('/instances/'+encodeURIComponent(task.ID)+'/complete',{Revision:task.Revision,Output:output})
+    complete:(task,output={})=>call('/instances/'+encodeURIComponent(task.ID)+'/complete',{Revision:task.Revision,Step:task.Step,Output:output})
   }
 }
 

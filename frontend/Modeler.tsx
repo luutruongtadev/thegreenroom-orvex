@@ -1,3 +1,5 @@
+import review from "../examples/review.yaml?raw";
+import sample from "../examples/review-suite.json";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Session } from "./api";
 import { Editor, type Connection } from "./Canvas";
@@ -23,11 +25,19 @@ type Tab = Format | "Visual";
 type Deployment = { Process: string; Version: number };
 type Report = {
   Changed: number;
+  MappingChanges: number;
   Violations: number;
   Cases: {
     ID: string;
+    MappingChanged: boolean;
     Before: { Path: string[] };
-    After: { Path: string[]; Missing: string[] | null };
+    After: {
+      Inputs: Record<string, unknown>;
+      Outputs: Record<string, unknown>;
+      Variables: Record<string, unknown>;
+      Path: string[];
+      Missing: string[] | null;
+    };
   }[];
   Findings: unknown[];
 };
@@ -305,6 +315,8 @@ export default function Modeler({ offline }: { offline: boolean }) {
             " · " +
             result.Changed +
             " changed · " +
+            result.MappingChanges +
+            " mapping changes · " +
             result.Violations +
             " violations",
     );
@@ -464,10 +476,29 @@ export default function Modeler({ offline }: { offline: boolean }) {
           >
             Order sample
           </button>
+          <button
+            onClick={() => {
+              if (discard()) {
+                replace({ Format: ".yaml", Source: review });
+                setProcess("ReviewOrder");
+                setVariables(json(sample.cases[0].variables));
+                setMocks(json(sample.mocks));
+                setSuite("{}");
+                setPanel("Inputs");
+              }
+            }}
+          >
+            Mapping sample
+          </button>
         </div>
         {tab === "Visual" ? (
           <Editor
             key={key}
+            types={types}
+            simulated={
+              result?.Cases.find((c) => c.After.Path === path)?.After.Inputs
+            }
+            variables={variables}
             xml={draft.Source}
             attach={(v) => (canvas.current = v)}
             onChange={change}
@@ -646,7 +677,11 @@ export default function Modeler({ offline }: { offline: boolean }) {
                       }}
                     >
                       {c.ID} ·{" "}
-                      {c.After.Missing?.length ? "Violation" : "Checked"}
+                      {c.After.Missing?.length
+                        ? "Violation"
+                        : c.MappingChanged
+                          ? "Mapping changed"
+                          : "Checked"}
                     </button>
                   ))}
                 </div>
@@ -661,6 +696,20 @@ export default function Modeler({ offline }: { offline: boolean }) {
                     </button>
                   ))}
                 </div>
+                <details>
+                  <summary>Task mapping and final variables</summary>
+                  <pre>
+                    {json(
+                      result.Cases.filter((c) => c.After.Path === path).map(
+                        (c) => ({
+                          input: c.After.Inputs[path[index]],
+                          output: c.After.Outputs[path[index]],
+                          variables: c.After.Variables,
+                        }),
+                      ),
+                    )}
+                  </pre>
+                </details>
                 <details>
                   <summary>Full report</summary>
                   <pre>{json(result)}</pre>

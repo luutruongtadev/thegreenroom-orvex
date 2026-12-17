@@ -7,7 +7,13 @@ export type Draft = {
   Format: Format;
   Types?: Record<string, string>;
 };
+type Fields = Record<string, string>;
 type Step = {
+  inputs?: Fields;
+  outputs?: Fields;
+  form?: Fields;
+  results?: Fields;
+  assignee?: string;
   type: string;
   name?: string;
   worker?: string;
@@ -18,7 +24,11 @@ type Step = {
 };
 export type Native = {
   metadata: { id: string };
-  spec: { steps: Record<string, Step>; expressionLanguage?: string };
+  spec: {
+    variables?: Fields;
+    steps: Record<string, Step>;
+    expressionLanguage?: string;
+  };
 };
 const kinds: Record<string, string> = {
   start: "startEvent",
@@ -90,6 +100,12 @@ export function encodeNative(model: Native, format: Format) {
         "</sequenceFlow>";
     }
   }
+  const props = (key: string, data?: Fields) =>
+    '<zeebe:properties><zeebe:property name="orvex.' +
+    key +
+    '" value="' +
+    esc(JSON.stringify(data)) +
+    '"/></zeebe:properties>';
   const nodes = steps
     .map(([id, s]) => {
       const kind = kinds[s.type];
@@ -98,13 +114,38 @@ export function encodeNative(model: Native, format: Format) {
         xml += ' name="' + esc(s.name || id) + '"';
       if (defaults.has(id)) xml += ' default="' + defaults.get(id) + '"';
       xml += ">";
-      if (s.worker)
-        xml +=
-          '<extensionElements><zeebe:taskDefinition type="' +
+      let ext = s.worker
+        ? '<zeebe:taskDefinition type="' +
           esc(s.worker) +
           '"' +
           (s.retries != null ? ' retries="' + s.retries + '"' : "") +
-          "/></extensionElements>";
+          "/>"
+        : "";
+      if (s.assignee)
+        ext +=
+          '<zeebe:assignmentDefinition assignee="' + esc(s.assignee) + '"/>';
+      const rules = (tag: string, m?: Fields) =>
+        Object.entries(m || {})
+          .map(
+            ([k, v]) =>
+              "<zeebe:" +
+              tag +
+              ' source="' +
+              esc(v) +
+              '" target="' +
+              esc(k) +
+              '"/>',
+          )
+          .join("");
+      if (s.inputs || s.outputs)
+        ext +=
+          "<zeebe:ioMapping>" +
+          rules("input", s.inputs) +
+          rules("output", s.outputs) +
+          "</zeebe:ioMapping>";
+      if (s.form || s.results)
+        ext += props(s.form ? "form" : "results", s.form || s.results);
+      if (ext) xml += "<extensionElements>" + ext + "</extensionElements>";
       xml += incoming.get(id)! + outgoing.get(id)!;
       if (s.type === "timer")
         xml +=
@@ -118,6 +159,11 @@ export function encodeNative(model: Native, format: Format) {
     '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:orvex"><process id="' +
     model.metadata.id +
     '" isExecutable="true">' +
+    (model.spec.variables
+      ? "<extensionElements>" +
+        props("variables", model.spec.variables) +
+        "</extensionElements>"
+      : "") +
     nodes +
     flows +
     "</process></definitions>"

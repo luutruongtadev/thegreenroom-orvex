@@ -1,3 +1,4 @@
+import { Mapping, useBinding, writeBinding } from "./Mapping";
 import { useEffect, useRef, useState } from "react";
 import Modeler from "bpmn-js/lib/Modeler";
 import zeebe from "zeebe-bpmn-moddle/resources/zeebe.json";
@@ -17,6 +18,9 @@ export type Connection = {
   warnings: string[];
 };
 type Props = {
+  types: string;
+  variables: string;
+  simulated?: Record<string, unknown>;
   xml: string;
   attach: (ref: Connection | null) => void;
   onChange: () => void;
@@ -24,8 +28,29 @@ type Props = {
   test: (source: string, lang: string) => void;
   active?: string;
 };
+// Reserve room for the bpmn-js palette and top-right controls.
+function fit(canvas: Canvas) {
+  const { inner, outer } = canvas.viewbox();
+  if (!outer.width || !outer.height) return;
+  const left = Math.min(125, outer.width / 3);
+  const scale = Math.min(
+    1,
+    (outer.width - left - 22) / Math.max(inner.width, 1),
+    (outer.height - 100) / Math.max(inner.height, 1),
+  );
+  if (scale <= 0) return;
+  canvas.viewbox({
+    x: inner.x + inner.width / 2 - (outer.width + left) / 2 / scale,
+    y: inner.y + inner.height / 2 - outer.height / 2 / scale,
+    width: outer.width / scale,
+    height: outer.height / scale,
+  });
+}
 export function Editor({
   xml,
+  types,
+  variables,
+  simulated,
   attach,
   onChange,
   onError,
@@ -60,7 +85,7 @@ export function Editor({
       attach(connection);
       if (connection.warnings.length) onError(connection.warnings.join(" "));
       setModel(m);
-      canvas.zoom("fit-viewport", { x: 0, y: 0 });
+      fit(canvas);
       select(canvas.getRootElement() as Element);
       m.on(
         "selection.changed",
@@ -121,10 +146,7 @@ export function Editor({
           >
             <Subtract />
           </button>
-          <button
-            title="Fit"
-            onClick={() => canvas?.zoom("fit-viewport", { x: 0, y: 0 })}
-          >
+          <button title="Fit" onClick={() => canvas && fit(canvas)}>
             <CenterSquare />
           </button>
         </div>
@@ -134,6 +156,9 @@ export function Editor({
           key={selected.id + ":" + rev}
           model={model}
           node={selected}
+          types={types}
+          variables={variables}
+          simulated={simulated}
           test={test}
           error={onError}
         />
@@ -147,13 +172,25 @@ function Properties({
   node,
   test,
   error,
+  types,
+  variables,
+  simulated,
 }: {
   model: Modeler;
   node: Element;
   test: Props["test"];
   error: Props["onError"];
+  types: string;
+  variables: string;
+  simulated?: Record<string, unknown>;
 }) {
   const bo = node.businessObject;
+  const binding = useBinding(bo);
+  const bindable = [
+    "bpmn:Process",
+    "bpmn:UserTask",
+    "bpmn:ServiceTask",
+  ].includes(bo.$type);
   const worker = bo.extensionElements?.values?.find(
     (v: { $type: string }) => v.$type === "zeebe:TaskDefinition",
   );
@@ -186,20 +223,14 @@ function Properties({
       id,
       name: data.get("name") || undefined,
     };
-    if (data.has("worker")) {
-      const w = moddle.create("zeebe:TaskDefinition", {
-        type: data.get("worker"),
-        retries: data.get("retries") || undefined,
-      });
-      const other = (bo.extensionElements?.values || []).filter(
-        (v: unknown) => v !== worker,
-      );
-      const ext = moddle.create("bpmn:ExtensionElements", {
-        values: [...other, w],
-      });
-      ext.$parent = bo;
-      w.$parent = ext;
-      props.extensionElements = ext;
+    if (bindable) {
+      const w = data.has("worker")
+        ? moddle.create("zeebe:TaskDefinition", {
+            type: data.get("worker"),
+            retries: data.get("retries") || undefined,
+          })
+        : undefined;
+      props.extensionElements = writeBinding(bo, binding, moddle, w);
     }
     if (data.has("seconds")) {
       const timeDuration = moddle.create("bpmn:FormalExpression", {
@@ -269,6 +300,15 @@ function Properties({
             />
           </label>
         </>
+      )}
+      {bindable && (
+        <Mapping
+          node={node}
+          b={binding}
+          types={types}
+          variables={variables}
+          simulated={simulated}
+        />
       )}
       {timer && bo.$type === "bpmn:IntermediateCatchEvent" && (
         <label>

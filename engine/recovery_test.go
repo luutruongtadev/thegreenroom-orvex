@@ -50,7 +50,7 @@ spec:
 	old := Command{Revision: i.Revision, Lease: j.Lease}
 	_, err = e.Heartbeat(ctx, tenant, i.ID, old)
 	check(err)
-	_, err = e.db.Exec(ctx, "UPDATE orvex_instances SET expires=now()-interval '1 second' WHERE tenant=$1", tenant)
+	_, err = e.db.Exec(ctx, "UPDATE orvex_waits SET expires=now()-interval '1 second' WHERE tenant=$1", tenant)
 	check(err)
 	if _, err = e.Complete(ctx, tenant, i.ID, old); !errors.Is(err, ErrConflict) {
 		t.Fatal(err)

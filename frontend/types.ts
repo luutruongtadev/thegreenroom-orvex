@@ -32,6 +32,9 @@ export type Run = {
   Tokens: Token[];
 };
 export type Snapshot = {
+  Form?: Record<string, string>;
+  Assignee?: string;
+  Handled?: string;
   ID: string;
   Process: string;
   Version: number;

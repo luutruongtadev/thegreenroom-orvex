@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. Runtime vẫn có một token, API đọc và giao diện sử dụng danh sách token.
+**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -30,7 +30,14 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.4 · Process Overview | Dashboard, thống kê theo phiên bản và node, phân trang, lọc hồ sơ | Chọn node để xem đúng instance đang dừng ở đó |
 | 5.5 · Instance Detail | Flow nodes, variables, path, timeline, jobs, incidents, replay | Xem đúng phiên bản đã ghim và trạng thái kết thúc không còn token |
 | 5.6 · Unified Orvex Modeler | React, TypeScript và bpmn-js tại /modeler, chỉnh trực quan và mã nguồn, kiểm thử và deploy | Mở và xuất file, mô phỏng đường đi, so sánh phiên bản, nhúng SDK và mở instance từ cùng giao diện |
-| Sau 5.6 | Phân công task, biểu mẫu, multi-token runtime và đồng bộ gateway | Chỉ triển khai sau khi kiểm chứng mô hình chuyển trạng thái và khôi phục |
+| 5.7.1 · Variables | Schema, object, array, phạm vi task và nhánh | Giữ kiểu sau restart, cô lập đầu vào |
+| 5.7.2 · Mapping | Chọn dữ liệu gửi và nhận qua đường dẫn | Kiểm tra khai báo và kiểu, loại trường ngoài mapping |
+| 5.7.3 · Adapter | BPMN, YAML, JSON | Chuyển qua Visual và xác nhận quy tắc còn nguyên |
+| 5.7.4 · Editor | Gợi ý biến, preview, sửa mapping | Hiển thị nguồn từ các bước trước |
+| 5.7.5 · Verify | So sánh input, output và biến cuối | CI chặn thay đổi khi bật failOnMappingChange |
+| 5.7.6 · Operations | Lineage và diff | Tra task, actor, revision, giá trị cũ và mới |
+| 5.8 · Multi-token | Fork và join trên DAG, lease riêng | Restart, hoàn tất đồng thời, chặn ghi trùng |
+| 5.9 · User Task | Form có kiểu, assignee theo subject hoặc biến | Giới hạn Inbox, xem và duyệt đúng người |
 | 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine

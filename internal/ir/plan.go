@@ -6,7 +6,15 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 )
 
+type Binding struct {
+	Inputs   map[string]string `json:"inputs,omitempty"`
+	Outputs  map[string]string `json:"outputs,omitempty"`
+	Results  map[string]string `json:"results,omitempty"`
+	Form     map[string]string `json:"form,omitempty"`
+	Assignee string            `json:"assignee,omitempty"`
+}
 type Step struct {
+	Binding
 	ID      string
 	Kind    string
 	Name    string
@@ -23,9 +31,10 @@ type Plan struct {
 }
 
 type Workflow struct {
-	Process string
-	Nodes   []Step
-	Edges   []Edge
+	Variables map[string]string
+	Process   string
+	Nodes     []Step
+	Edges     []Edge
 }
 type Edge struct {
 	ID, Source, Target string

@@ -53,7 +53,7 @@ func (m Program) analyze(ctx context.Context, version string) []Finding {
 	var findings []Finding
 	for _, s := range m.plan.Steps {
 		rs := m.routes[s.ID]
-		if len(rs) < 2 {
+		if s.Kind != "exclusiveGateway" || len(rs) < 2 {
 			continue
 		}
 		guards := rs[:len(rs)-1]

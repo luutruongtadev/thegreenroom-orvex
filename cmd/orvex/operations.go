@@ -34,7 +34,10 @@ func operations(g *gin.RouterGroup, e *engine.Engine) {
 		return e.Claim(ctx, t, r.Worker)
 	}))
 	g.POST("/instances/:id/heartbeat", role("worker"), post(e.Heartbeat))
-	g.POST("/instances/:id/fail", role("worker"), post(e.Fail))
+	g.POST("/instances/:id/fail", role("worker"), post(func(ctx context.Context, t, id string, c engine.Command) (engine.Instance, error) {
+		v, err := e.Fail(ctx, t, id, c)
+		return engine.Instance{ID: v.ID, Revision: v.Revision, Status: v.Status, Step: v.Step}, err
+	}))
 	g.POST("/instances/:id/resolve", role("operator"), post(e.Resolve))
 	g.GET("/instances/:id/replay", role("operator"), func(c *gin.Context) {
 		n, err := e.Replay(c.Request.Context(), c.Param("tenant"), c.Param("id"))

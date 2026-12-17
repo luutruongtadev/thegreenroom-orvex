@@ -35,7 +35,7 @@ Tenant users, including tenant admins, must match the token tenant. Host-configu
 | publisher | Read and acknowledge outbox events |
 | admin | All of the above in the claimed tenant |
 
-There is no per-task assignment, separation of duties, token revocation service or database row-level security. The Go engine API is a trusted host interface. Its callers must enforce their own access control.
+[Assignment](mapping.md) checks the authenticated subject. There is no separation of duties, token revocation service or database row-level security. The Go engine API is a trusted host interface. Its callers must enforce their own access control.
 
 ## Host policy
 

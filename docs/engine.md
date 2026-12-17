@@ -1,6 +1,6 @@
 # Orvex Engine — Phase 3
 
-Local development runtime for acyclic workflows with one active token. Use a dedicated PostgreSQL database and a role allowed to create the Orvex tables and indexes. The server creates missing tables on startup. It binds to loopback. Tenant names scope queries and keys. See [authentication and roles](platform.md). The following local demo enables unrestricted development mode. Keep this API private.
+Local development runtime for acyclic workflows with structured parallel execution. Use a dedicated PostgreSQL database and a role allowed to create the Orvex tables and indexes. The server creates missing tables on startup. It binds to loopback. Tenant names scope queries and keys. See [authentication and roles](platform.md). The following local demo enables unrestricted development mode. Keep this API private.
 
 ```sh
 export DATABASE_URL='postgres://user:password@localhost:5432/orvex'
@@ -39,8 +39,8 @@ curl -fsS "$base/instances/$id/history"
 ## Runtime contract
 
 - POST definitions accepts format, source and types as in Verify. Each deployment inserts an immutable source snapshot with a database-generated version. Use the returned process and version explicitly. The current binary recompiles the pinned source on transition. Interpreter upgrades still require compatibility testing.
-- POST instances starts one instance per tenant, process and business key. Variables support int64, bool and string. A revision records one transaction through automatic steps until a human, job, timer or end. Step identifies the token location. Path and Decisions track traversal.
-- POST instances/{id}/complete accepts the current revision and optional output object. POST instances/{id}/cancel accepts revision. State, variable changes and history commit together. Duplicate starts and stale revisions return HTTP 409. Invalid outputs roll back the transition. History retains variable values. Avoid secrets.
+- POST instances starts one instance per tenant, process and business key. Variables support int64, bool, string, object and array. A revision records one transaction through automatic steps until a human, job, timer or end. Waits holds active tasks. Step summarizes one wait. Path and Decisions track traversal.
+- POST instances/{id}/complete accepts the task Step, its Revision and optional Output object. POST instances/{id}/cancel accepts revision. State, variable changes and history commit together. Duplicate starts and stale revisions return HTTP 409. Invalid outputs roll back the transition. History retains variable values. Avoid secrets.
 - Native timers use `{type: timer, seconds: 60, next: Done}`. Verify advances virtual time. Engine stores an absolute database deadline. The server polls every second for up to 100 due timers. Embedded callers must schedule Tick. A failed wake remains pending. Inspect server logs for errors.
 - GET tasks returns the first 100 pending human tasks by ID. Use status=job and worker for service tasks. Use [Phase 4 operations](operations.md) for claims, retries and incident recovery. WorkOne handles the lease and records handler failures. Embedded hosts should also run Tick regularly. Run the example in a fresh tenant with no other jobs.
 
@@ -51,7 +51,7 @@ worked, err := e.WorkOne(ctx, "demo", "pay", func(ctx context.Context, job engin
 })
 ```
 
-The host supplies payments and should validate inputs before charging. A crash after a charge and before commit can repeat the handler. Deduplicate external effects using the key. The idempotency key must remain stable across job retries and incident resolution. This phase uses embedded Go workers. gRPC is deferred until remote workers are needed. Parallel execution, BPMN timer events and production access controls remain outside this release.
+The host supplies payments and should validate inputs before charging. A crash after a charge and before commit can repeat the handler. Deduplicate external effects using the key. The idempotency key must remain stable across job retries and incident resolution. This phase uses embedded Go workers. gRPC is deferred until remote workers are needed. Read the [parallel execution and mapping contract](mapping.md) before upgrading.
 
 ## Test
 

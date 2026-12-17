@@ -17,6 +17,9 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 	}
 	steps := map[string]any{}
 	spec := map[string]any{"start": p.Steps[0].ID, "steps": steps}
+	if g.Variables != nil {
+		spec["variables"] = g.Variables
+	}
 	outgoing := map[string][]ir.Edge{}
 	for _, edge := range g.Edges {
 		outgoing[edge.Source] = append(outgoing[edge.Source], edge)
@@ -33,6 +36,14 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 		}
 		step := map[string]any{"type": kind}
 		steps[n.ID] = step
+		for key, v := range map[string]map[string]string{"inputs": n.Inputs, "outputs": n.Outputs, "results": n.Results, "form": n.Form} {
+			if v != nil {
+				step[key] = v
+			}
+		}
+		if n.Assignee != "" {
+			step["assignee"] = n.Assignee
+		}
 		if n.Name != "" {
 			step["name"] = n.Name
 		}

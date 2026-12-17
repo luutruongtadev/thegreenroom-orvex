@@ -1,0 +1,8 @@
+{
+  "cases": [{"id":"review","variables":{"customer":{"id":"C-42"},"items":["book","pen"],"reviewer":"dev"}}],
+  "mocks": {
+    "risk": {"seconds": 4, "output":{"rating":92}},
+    "loyalty": {"seconds": 3, "output":{"tier":"Gold"}},
+    "Review": {"output":{"accept":true}}
+  }
+}
