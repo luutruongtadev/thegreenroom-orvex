@@ -15,10 +15,10 @@ article b{margin-right:auto}pre{background:#e9f1f3;padding:16px;overflow:auto}ou
 #badge{border-radius:20px;background:#def4e9;color:#095949;padding:5px 12px}#badge.lock{background:#ffe6da;color:#963712}
 #roles{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}#roles label{display:flex}
 </style>
-<header><nav><strong>ORVEX</strong><a id="workspace" href="/embed">Open workspace ↗</a>
+<header><nav><strong>ORVEX</strong><a href="/">Operations</a><a id="workspace" href="/embed">Inbox ↗</a>
 <input id="jwt" type="password" autocomplete="off" placeholder="API access token"><button id="connect">Connect</button></nav></header>
 <main>
-<div class="row"><h1>Operations</h1><select id="tenant" aria-label="Tenant"></select><button id="new" hidden>+ New tenant</button></div>
+<div class="row"><h1>Tenant administration</h1><select id="tenant" aria-label="Tenant"></select><button id="new" hidden>+ New tenant</button></div>
 <output role="alert"></output>
 <form id="create" class="row" hidden style="display:none">
 <label>Tenant ID<input name="id" required pattern="[a-zA-Z0-9_-]{1,64}"></label>
@@ -71,7 +71,7 @@ function memberForm(m){
  f.disabledUser.checked=m.Disabled
  for(const input of document.querySelectorAll('#roles input'))input.checked=m.Roles.includes(input.value)
 }
-async function load(id=picker.value){
+async function load(id=picker.value||new URLSearchParams(location.search).get('tenant')){
  const gen=++generation
  $('#view').hidden=true
  $('#new').hidden=true

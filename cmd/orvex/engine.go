@@ -103,6 +103,12 @@ var sdk []byte
 //go:embed embed.html
 var demo []byte
 
+//go:embed workspace.html
+var workspace []byte
+
+//go:embed monitor.js
+var monitor []byte
+
 func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -110,7 +116,11 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	tenantRoutes(registry, e)
 	g := registry.Group("/:tenant", access(e))
 	router.GET("/embed.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", sdk) })
-	router.GET("/embed", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", demo) })
+	router.GET("/monitor.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", monitor) })
+	for _, path := range []string{"/", "/inbox", "/embed"} {
+		router.GET(path, func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", workspace) })
+	}
+	router.GET("/designer", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", demo) })
 	g.GET("/definitions", role("designer"), func(c *gin.Context) {
 		v, err := e.Versions(c.Request.Context(), c.Param("tenant"), c.Query("process"))
 		respond(c, v, err)
@@ -166,7 +176,16 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 		v, err := e.Pending(c.Request.Context(), c.Param("tenant"), c.DefaultQuery("status", "human"), c.Query("worker"))
 		respond(c, v, err)
 	})
+	g.GET("/instances/:id/diagram", func(c *gin.Context) {
+		operator := allowed(c, "operator")
+		if !operator && !allowed(c, "approver") {
+			deny(c)
+			return
+		}
+		v, err := e.Diagram(c.Request.Context(), c.Param("tenant"), c.Param("id"), !operator)
+		respond(c, v, err)
+	})
 	operations(g, e)
-	router.GET("/", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", console) })
+	router.GET("/admin", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", console) })
 	return router
 }

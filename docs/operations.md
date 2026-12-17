@@ -30,6 +30,18 @@ docker compose up -d --build
 
 Keep the same Compose project name and volume. Avoid docker compose down -v, which deletes the data. If you use OIDC, retain the existing issuer and audience configuration and omit ORVEX_DEV.
 
+## Instance monitor
+
+[Operations screenshot](screenshots/operations.png) · [Inbox screenshot](screenshots/inbox.png)
+
+Open / for Operations and /inbox for the task queue. The /embed alias opens Inbox. Use /designer for authoring and /admin for tenant settings. In authenticated mode, each page accepts a token separately.
+
+Select an instance to see the graph from its deployed version. Blue marks the current token, red marks a blocked incident, green shows visited steps and grey shows unvisited steps. Completed and cancelled instances have no live token. Select a node for its ID, type and outgoing steps. Center returns the viewport to the current or last step. Layout is generated from the graph and can differ from the original BPMN diagram. Complex routes may overlap. Path shows the recorded sequence; History shows persisted revisions.
+
+Operations loads up to 100 instances per queue. Search filters the loaded records. Manual and optional 10, 30 or 60 second refresh keep the selected instance pinned when it leaves the queue. Changing filters releases the pin. Inbox refreshes on request and after completion to avoid interrupting edits. Step names do not imply assignment to a specific person.
+
+GET /api/v1/tenants/{tenant}/instances/{id}/diagram returns the instance snapshot and the version's node IDs, names, types and outgoing references. Operators can inspect all instances. Approvers can inspect pending human tasks. The diagram omits expression text and deployment source.
+
 ## Delivery contract
 
 Use the [engine demo](engine.md) to create work. All paths below are relative to /api/v1/tenants/{tenant}.

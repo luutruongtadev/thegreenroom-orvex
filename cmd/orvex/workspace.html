@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Orvex · Operations</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#152339;font:14px system-ui}
+header,nav,.tools,h1{display:flex;align-items:center}header{background:#111e34;color:white;padding:0 2.4vw;gap:32px}
+header b{font-size:20px;letter-spacing:-.7px;display:flex;gap:9px;align-items:center}
+nav{gap:6px}a{color:#c3ccdc;text-decoration:none;padding:18px 14px;font-weight:500;border-bottom:3px solid transparent}
+a.active,a:hover{color:white;background:#ffffff0e;border-color:#649bff}
+select,button,input{font:inherit;padding:8px 12px;max-width:100%;border:1px solid #ccd5e0;border-radius:6px;background:white;color:inherit}
+button{cursor:pointer}header select,header button{background:#20314b;border-color:#40516a;color:white;max-width:230px}
+.tools{margin-left:auto;gap:10px;min-width:0}main{max-width:1800px;margin:auto;padding:0 2.4vw}
+h1{font-size:25px;letter-spacing:-.65px;margin:22px 0 18px;gap:16px}
+h1 span{margin-left:auto;font-size:13px;font-weight:400;letter-spacing:0;color:#65748a}
+dialog{border:none;border-radius:10px;padding:25px;color:#152339}dialog::backdrop{background:#101b365c}dialog input{display:block;margin:12px 0;width:340px}
+#message{color:#af361b}#metrics{display:flex;background:white;border:1px solid #dce2eb;border-radius:8px;margin-bottom:18px;overflow:auto}
+#metrics button{flex:1;border:none;text-align:left;border-radius:0;display:flex;align-items:center;gap:12px;padding:16px;color:#52627a;font-size:13px;border-right:1px solid #edf0f5}
+#metrics b{font-size:22px;color:#152339}#metrics button:hover{background:#f2f6ff}#metrics i{width:9px;height:9px;border-radius:50%;background:var(--dot)}
+[hidden]{display:none!important}
+@media(max-width:950px){header{flex-wrap:wrap;gap:8px;padding:10px 3vw 0}nav{order:3;width:100%;overflow:auto}nav a{padding:12px 8px}header select{max-width:36vw}h1 span{display:none}h1{margin:14px 0;font-size:22px}main{padding:0 3vw}#metrics button{padding:8px;gap:6px;font-size:12px}#metrics b{font-size:16px}#metrics{margin-bottom:10px}}
+</style>
+<header><b><svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke-width="5"><path stroke="#5493ff" d="M14 3 25 9v10l-11 6"/><path stroke="#69dfd3" d="M14 25 3 19V9l11-6"/></svg>Orvex</b>
+<nav><a href="/">Operations</a><a href="/inbox">Inbox</a><a href="/designer">Designer</a><a href="/admin">Tenants</a></nav>
+<div class="tools"><select aria-label="Tenant" id="tenant"></select><button id="auth">Access</button></div></header>
+<dialog><form method="dialog"><strong>Connect to Orvex</strong><input type="password" autocomplete="off" placeholder="API access token"><button value="connect">Connect</button> <button value="cancel">Cancel</button></form></dialog>
+<main><h1></h1><p id="message" role="alert"></p><div id="metrics" hidden></div><div id="app"></div></main>
+<script type="module">
+import {mount} from '/monitor.js'
+const $=s=>document.querySelector(s), inbox=location.pathname!=='/', picker=$('#tenant')
+const query=new URLSearchParams(location.search)
+let jwt='',dispose,connection=0
+$('nav').children[inbox?1:0].className='active'
+$('h1').textContent=inbox?'Task inbox':'Process instances'
+document.title='Orvex · '+$('h1').textContent
+const stamp=document.createElement('span')
+const interval=document.createElement('select')
+interval.setAttribute('aria-label','Auto refresh')
+for(const value of [0,10,30,60])interval.add(new Option(value?'Every '+value+'s':'Manual refresh',value))
+interval.style.cssText='font-size:13px;font-weight:400'
+$('h1').append(stamp);if(!inbox)$('h1').append(interval)
+const stats=[['Active','active','#2d64eb'],['Human','human','#855ddc'],['Jobs','jobs','#1585ae'],['Incidents','incident','#dc573f'],['Completed','completed','#189677']]
+async function connect(){
+ const seq=++connection
+ dispose?.()
+ $('#app').replaceChildren()
+ $('#metrics').hidden=true
+ $('#message').textContent=''
+ const id=picker.value||query.get('tenant')
+ picker.replaceChildren()
+ try{
+ const res=await fetch('/api/v1/tenants',{headers:jwt?{Authorization:'Bearer '+jwt}:{}})
+ const data=await res.json()
+ if(seq!==connection)return
+ if(!res.ok)throw Error(data.error+'. Use Access to connect.')
+ const tenants=data.Tenants.filter(t=>!t.Locked)
+ if(!tenants.length)throw Error('No active tenants. Open Tenants to manage access.')
+ picker.replaceChildren(...tenants.map(t=>new Option(t.Name,t.ID)))
+ if(tenants.some(t=>t.ID===id))picker.value=id
+ const tenant=picker.value
+ for(const a of document.querySelectorAll('nav a'))a.search=new URLSearchParams({tenant})
+ const credential=jwt
+ const counters=new Map()
+ const options={tenant,token:()=>credential,inbox,id:query.get('id'),status:query.get('status'),
+ onRefresh:async()=>{
+   stamp.textContent='Updated '+new Date().toLocaleTimeString()
+   if(inbox||!counters.size)return
+   const r=await fetch('/api/v1/tenants',{headers:credential?{Authorization:'Bearer '+credential}:{}})
+   if(!r.ok||seq!==connection)return
+   const info=(await r.json()).Tenants.find(t=>t.ID===tenant)
+   if(info)for(const [key,el] of counters)el.textContent=info[key]
+ }}
+ const refresh=mount($('#app'),options)
+ let timer
+ interval.onchange=()=>{
+   clearInterval(timer)
+   if(+interval.value)timer=setInterval(()=>{if(!document.hidden)refresh(null,true)},Number(interval.value)*1000)
+ }
+ interval.onchange()
+ dispose=()=>{clearInterval(timer);refresh.dispose()}
+ if(!inbox){
+ $('#metrics').hidden=false
+ $('#metrics').replaceChildren()
+ const current=tenants.find(t=>t.ID===tenant)
+ for(const [key,status,color] of stats){
+ const b=document.createElement('button')
+ b.innerHTML='<i></i><b></b><span></span>'
+ b.style.setProperty('--dot',color)
+ b.querySelector('b').textContent=current[key]
+ counters.set(key,b.querySelector('b'))
+ b.querySelector('span').textContent=key==='Human'?'Approvals':key
+ b.onclick=()=>refresh(status)
+ $('#metrics').append(b)
+ }
+ }
+ }catch(err){$('#message').textContent=err.message}
+}
+picker.onchange=()=>{query.delete('id');query.delete('status');connect()}
+$('#auth').onclick=()=>$('dialog').showModal()
+$('dialog').onclose=()=>{if($('dialog').returnValue==='connect'){jwt=$('input').value;connect()}}
+connect()
+</script></html>

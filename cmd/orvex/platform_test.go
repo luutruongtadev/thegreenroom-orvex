@@ -118,9 +118,19 @@ spec:
 	check(json.Unmarshal(request(author, "/definitions", d, 200), &dep))
 	var i engine.Instance
 	check(json.Unmarshal(request(starter, "/instances", engine.StartRequest{Deployment: dep, BusinessKey: "valid"}, 200), &i))
+	diagramPath := "/instances/" + i.ID + "/diagram"
+	request(author, diagramPath, nil, 403)
+	request(token(other, "admin", "orvex"), diagramPath, nil, 403)
+	var graph engine.Diagram
+	check(json.Unmarshal(request(approver, diagramPath, nil, 200), &graph))
+	if graph.Instance.Step != "Manager" || graph.Instance.Version != dep.Version || len(graph.Nodes) != 3 {
+		t.Fatal(graph)
+	}
 	path := "/instances/" + i.ID + "/complete"
 	request(token(tenant, "worker", "orvex"), path, engine.Command{Revision: 1, Lease: "fake"}, 409)
 	check(json.Unmarshal(request(approver, path, engine.Command{Revision: 1}, 200), &i))
+	request(approver, diagramPath, nil, 409)
+	request(token(tenant, "operator", "orvex"), diagramPath, nil, 200)
 	if i.Actor != "operator-1" || i.Status != "completed" {
 		t.Fatal(i)
 	}

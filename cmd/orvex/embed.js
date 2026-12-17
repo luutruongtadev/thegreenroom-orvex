@@ -1,3 +1,4 @@
+import {mount} from './monitor.js'
 // Same-origin SDK. The host supplies a fresh API token for each request.
 export function client({tenant,token=()=>''}){
   if(!/^[a-zA-Z0-9_-]+$/.test(tenant)) throw Error('Invalid tenant')
@@ -138,29 +139,5 @@ export function designer(target,options){
 }
 
 export function inbox(target,options){
-  const api=client(options)
-  const {get,action}=panel(target,'Approval inbox','<button>Refresh tasks</button><p></p><div></div>')
-  const refresh=action(async()=>{
-    const tasks=await api.tasks()
-    const list=get('div')
-    list.replaceChildren()
-    for(const task of tasks){
-      const card=document.createElement('article')
-      card.innerHTML='<small></small><h3></h3><pre></pre><details><summary>Output variables</summary><textarea aria-label="Output">{}</textarea></details><button class="primary">Complete task</button>'
-      card.querySelector('small').textContent=task.Process+' v'+task.Version+' / '+task.Step
-      card.querySelector('h3').textContent=task.BusinessKey
-      card.querySelector('pre').textContent=JSON.stringify(task.Variables,null,2)
-      card.querySelector('button').onclick=action(async()=>{
-        const result=await api.complete(task,JSON.parse(card.querySelector('textarea').value))
-        card.remove()
-        options.onComplete?.(result)
-        return task.BusinessKey+' · '+result.Status
-      })
-      list.append(card)
-    }
-    return tasks.length?'':'No pending approvals'
-  })
-  get('button').onclick=refresh
-  refresh()
-  return refresh
+  return mount(target,{...options,inbox:true})
 }

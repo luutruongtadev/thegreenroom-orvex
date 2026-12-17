@@ -3,17 +3,17 @@
 <style>
 body{font:15px system-ui;margin:6vh auto;max-width:1060px;background:#f4f7f8;color:#162d39;padding:16px}
 header{font:bold 14px monospace;color:#08685e;letter-spacing:2px}
-main{display:grid;grid-template-columns:1.25fr 1fr;gap:20px;margin:24px 0}
+main{display:grid;grid-template-columns:1fr;gap:20px;margin:24px 0}
 button,input,select{font:inherit;padding:10px;border-radius:8px;border:1px solid #ccd8db;margin:4px 0;background:white}
 button{cursor:pointer}button:disabled{opacity:.5} @media(max-width:750px){main{grid-template-columns:1fr}}
 </style>
-<header>ORVEX / EMBEDDED</header><h1>Approval workspace</h1>
+<header>ORVEX &nbsp; / &nbsp; <a href="/">Operations</a> &nbsp; <a href="/inbox">Inbox</a></header><h1>Workflow designer</h1>
 <select id="tenant" aria-label="Tenant"></select><input type="password" id="jwt" placeholder="API access token" autocomplete="off">
 <button id="connect">Connect</button>
-<main><div id="designer"></div><div id="inbox"></div></main>
+<main><div id="designer"></div></main>
 <button id="start" disabled>Start latest deployment</button> <output></output>
 <script type="module">
-import {client,designer,inbox} from '/embed.js'
+import {client,designer} from '/embed.js'
 const get=s=>document.querySelector(s)
 let generation=0
 function connect(){
@@ -25,7 +25,7 @@ function connect(){
  const start=get('#start')
  start.disabled=true
  get('output').textContent=''
- const refresh=inbox(get('#inbox'),opts)
+
  designer(get('#designer'),{...opts,onDeploy:dep=>{
    if(gen!==generation)return
    start.disabled=false
@@ -34,7 +34,10 @@ function connect(){
      try{
        const i=await api.start(dep,'order-'+Date.now())
        get('output').textContent=i.BusinessKey+' · '+i.Status
-       await refresh()
+       const link=document.createElement('a')
+       link.href='/?tenant='+encodeURIComponent(tenant)+'&id='+i.ID+'&status='+i.Status
+       link.textContent=' View instance'
+       get('output').append(link)
      }catch(err){get('output').textContent=err.message}
    }
  }})

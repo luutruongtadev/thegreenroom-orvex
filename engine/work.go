@@ -35,7 +35,10 @@ func (e *Engine) Tick(ctx context.Context) error {
 }
 
 func (e *Engine) Pending(ctx context.Context, tenant, status, worker string) ([]Instance, error) {
-	rows, err := e.db.Query(ctx, `SELECT snapshot FROM orvex_instances WHERE tenant=$1 AND status=$2 AND ($3='' OR worker=$3) ORDER BY id LIMIT 100`, tenant, status, worker)
+	rows, err := e.db.Query(ctx, `SELECT snapshot FROM orvex_instances WHERE tenant=$1 AND ($3='' OR worker=$3) AND
+ (status=$2 OR $2='all' OR ($2='jobs' AND status IN ('job','retry')) OR
+ ($2='active' AND status NOT IN ('completed','cancelled')))
+ ORDER BY snapshot->>'At' DESC NULLS LAST,id LIMIT 100`, tenant, status, worker)
 	if err != nil {
 		return nil, err
 	}

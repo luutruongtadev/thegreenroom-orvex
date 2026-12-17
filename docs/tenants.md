@@ -10,10 +10,10 @@ unset ORVEX_DB_PASSWORD
 ORVEX_DEV=1 docker compose up -d --build
 ```
 
-1. Mở [Operations](http://localhost:8788/). Tenant demo có hai workflow Expenses và Leave, mỗi workflow có một yêu cầu chờ Manager. Khởi động lại giữ nguyên hồ sơ đã duyệt. Nếu có dữ liệu cũ, Orvex đăng ký các tenant đã có definition. Tên ban đầu là ID.
+1. Mở [Tenants](http://localhost:8788/admin). Tenant demo có hai workflow Expenses và Leave, mỗi workflow có một yêu cầu chờ Manager. Khởi động lại giữ nguyên hồ sơ đã duyệt. Nếu có dữ liệu cũ, Orvex đăng ký các tenant đã có definition. Tên ban đầu là ID.
 2. Nhấn **+ New tenant**, nhập ID cố định và tên hiển thị. ID gồm 1–64 ký tự chữ Latin, chữ số, dấu gạch dưới hoặc gạch ngang. Tenant mới bắt đầu trống.
 3. Trong **Tenant settings & limits**, chỉnh tên, giới hạn và trạng thái. Zero nghĩa là không giới hạn. **Active** đếm instance chưa hoàn thành hoặc hủy, gồm cả incident. **Jobs** gồm job và retry. **Versions** đếm mọi phiên bản đã deploy trong tenant. Vượt giới hạn trả HTTP 429. Hạ giới hạn không xóa hồ sơ.
-4. **Open workspace** mở [Designer và Inbox](http://localhost:8788/embed) đúng tenant. Dùng dropdown để chuyển tenant đang hoạt động. Với OIDC, cung cấp token trong mỗi trang. Token không được đưa vào URL.
+4. **Inbox** mở [hộp việc](http://localhost:8788/inbox) đúng tenant. Dùng dropdown để chuyển tenant đang hoạt động. Với OIDC, cung cấp token trong mỗi trang. Token không được đưa vào URL.
 5. **Locked** chặn API nghiệp vụ, claim, heartbeat và xử lý timer. Công việc bên ngoài đang chạy có thể vẫn tạo tác dụng phụ. Thời gian lease và deadline vẫn trôi. Khi mở khóa, các tác vụ quá hạn sẽ được xử lý theo lịch Tick.
 
 Dữ liệu mẫu chỉ được tạo ở chế độ phát triển cho tenant demo. Tên workflow đã dùng, giới hạn tài nguyên, khóa tenant và quy tắc Manager của hệ thống có thể ngăn tạo mẫu. Không tự động tạo tenant mới từ URL. API Go Deploy dành cho host tin cậy vẫn tự đăng ký tenant khi deploy.

@@ -4,7 +4,7 @@ Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước t�
 
 ## Tenant Management
 
-[Hướng dẫn quản lý tenant và người dùng](docs/tenants.md) · Mở http://localhost:8788/ để xem dashboard, tạo tenant và quản lý quyền. Mở http://localhost:8788/embed để duyệt hai yêu cầu mẫu trong tenant demo.
+[Hướng dẫn quản lý tenant và người dùng](docs/tenants.md) · Mở [Operations](http://localhost:8788/) để theo dõi token và [Inbox](http://localhost:8788/inbox) để duyệt hồ sơ. [Designer](http://localhost:8788/designer) và [quản lý tenant](http://localhost:8788/admin) có trang riêng. [Hướng dẫn xem sơ đồ](docs/operations.md#instance-monitor).
 
 ## Embedded Platform
 
