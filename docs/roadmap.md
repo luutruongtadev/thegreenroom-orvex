@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC.
+**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC. [Phase 5.15–5.17](releases.md) thêm Verify, Migration Analyzer và quản lý phát hành. [Phase 5.18](../sdk/README.md) cung cấp client ứng dụng. [Phase 5.19](benchmark.md) có công cụ đo thử và kiểm tra trước pilot.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -43,6 +43,11 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.12 · Message | Message catch event, khóa correlation, payload có kiểu, POST /messages | Ghép đúng instance, không tiêu thụ hai lần, Verify dùng mock theo tên message |
 | 5.13 · Boundary timer | Timer interrupting trên job và human, deadline bền, Tick sau restart | Thu hồi lease job, từ chối kết quả muộn, Replay khớp lịch sử |
 | 5.14 · Worker gRPC | Service gRPC ActivateJobs, Heartbeat, CompleteJob, FailJob, HTTP long-polling, client Go và worker mẫu | Job retry giữ idempotency key, lease mất thì hủy handler, token sai tenant bị từ chối |
+| 5.15 · Verify Dashboard | So sánh, lọc ca, xuất HTML và JSON | CLI báo lỗi khi vi phạm và vẫn giữ báo cáo |
+| 5.16 · Camunda Migration Analyzer | Phân tích BPMN Camunda 7 và Zeebe | Phân biệt lỗi compile và hành vi cần thử |
+| 5.17 · Deployment Management | Phát hành theo kênh, lịch sử và rollback | Revision chống ghi đè, instance cũ giữ phiên bản |
+| 5.18 · Developer SDK | Client HTTP Java, TypeScript và Python dạng source | Ví dụ tích hợp và smoke test Python |
+| 5.19 · Benchmark và Production Readiness | Compiler benchmark, HTTP smoke, health và readiness | Đã thử cục bộ, tải sâu và đối soát production chờ duyệt |
 | 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine
@@ -76,4 +81,4 @@ Từ giai đoạn 3, ưu tiên parallel gateway trong runtime, ghép message v�
 3. Worker Zeebe. Cần kiểm tra quyền dùng giao thức, hợp đồng protobuf, authentication, activation, retry, timeout và từng phiên bản client. Đổi endpoint là mục tiêu nghiên cứu.
 4. Chuyển instance đang chạy. Dự án riêng, cần mapping trạng thái, thời điểm cắt chuyển, đối soát và rollback. Pilot đầu ưu tiên để instance cũ chạy xong ở engine cũ.
 
-Phạm vi ban đầu loại trừ tự xây Raft, marketplace, đầy đủ mọi BPMN element và SDK đa ngôn ngữ. Chỉ mở rộng sau khi có workload và người chịu trách nhiệm vận hành.
+Phạm vi ban đầu loại trừ tự xây Raft, marketplace, đầy đủ mọi BPMN element và phát hành SDK lên các package registry. Chỉ mở rộng sau khi có workload và người chịu trách nhiệm vận hành.

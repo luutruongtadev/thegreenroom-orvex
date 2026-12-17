@@ -1,5 +1,9 @@
 # Orvex
 
+**Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
+
+[Verify Dashboard](docs/screenshots/verify.png) · [Migration Analyzer](docs/screenshots/migration.png) · [Deployment Management](docs/screenshots/release.png)
+
 **Phase 5.14** · [Worker gRPC](docs/workers.md) · [Message và boundary timer](docs/events.md) · [Claim và chuyển người duyệt](docs/tasks.md) · [Smart Expression Editor](docs/expression.md) · [Mapping, parallel gateway và form](docs/mapping.md) · [Workflow mẫu](examples/review.yaml) · [Kịch bản Verify](examples/review-suite.json)
 
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. [Orvex Modeler 5.6](docs/modeler.md) hợp nhất Studio và Designer tại [localhost:8788/modeler](http://localhost:8788/modeler).

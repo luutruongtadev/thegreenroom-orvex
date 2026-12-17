@@ -77,3 +77,15 @@ CREATE INDEX IF NOT EXISTS orvex_wait_messages ON orvex_waits(tenant,worker,corr
 -- Phase 5.13: interrupting boundary timers on job and human waits.
 ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS deadline timestamptz;
 CREATE INDEX IF NOT EXISTS orvex_wait_deadline ON orvex_waits(deadline) WHERE deadline IS NOT NULL;
+
+-- The most recent entry per environment is its active immutable version.
+CREATE TABLE IF NOT EXISTS orvex_releases (
+ tenant text NOT NULL, process text NOT NULL, environment text NOT NULL
+ CHECK(environment IN ('dev','staging','production')),
+ revision bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ version bigint NOT NULL, previous bigint NOT NULL,
+ actor text NOT NULL, reason text NOT NULL, rollback boolean NOT NULL,
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ FOREIGN KEY(tenant,process,version) REFERENCES orvex_definitions
+);
+CREATE INDEX IF NOT EXISTS orvex_release_head ON orvex_releases(tenant,process,environment,revision DESC);

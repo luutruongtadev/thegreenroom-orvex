@@ -1,6 +1,34 @@
 # Kế hoạch đo hiệu năng thực tế · chờ duyệt
 
-Chưa chạy tải. Giai đoạn 1 chỉ kiểm tra chức năng. Mọi ngưỡng bên dưới là giả thuyết kỹ thuật để duyệt trước khi tốn ngân sách.
+Đã chạy smoke test cục bộ cho Phase 5.19. Các ngưỡng tải sâu vẫn là giả thuyết kỹ thuật chờ duyệt.
+
+## Đo thử cục bộ
+
+Chạy ở thư mục gốc. Hai lệnh Python cần engine dev tại 127.0.0.1 cổng 8788 và tenant demo. Lệnh preview chỉ gửi định nghĩa tổng hợp, không deploy hay ghi instance.
+
+```sh
+git rev-parse HEAD
+go version
+go test -run '^$' -bench ReviewCompile -benchtime=10x -benchmem ./engine
+python3 scripts/pilot.py check --dev
+python3 scripts/pilot.py preview --dev --requests 20 --concurrency 1
+```
+
+Số đo tham khảo trong workspace phát triển Phase 5.19, Linux amd64, Xeon Platinum 8573C, Go 1.24.6, GOMAXPROCS 5. Quy trình gồm một human task và end, compiler thêm start. Một lần thử ngắn trên máy dùng chung.
+
+| Bài thử | Kết quả |
+| --- | --- |
+| Compile YAML trong Go, 10 vòng | 130 µs/op, 20.119 B/op, 186 allocs/op |
+| HTTP JSON, 1 warm-up rồi 20 yêu cầu tuần tự | 20/20 đúng, p50 1,140 ms, p95 1,707 ms, p99 3,730 ms |
+
+Client mở kết nối mới mỗi lần, kiểm tra Process và thứ tự bước, tính percentile theo nearest rank trên các lần thành công. Với 20 mẫu p99 chính là giá trị lớn nhất. Một lỗi cũng làm script trả mã khác 0. Các số trên chưa đo ghi bền, worker, recovery hay số quy trình hoàn tất mỗi giây.
+
+## Trước pilot production
+
+- Dùng `python3 scripts/pilot.py check --origin https://workflow.example.org` với địa chỉ thật, bỏ cờ dev. Script yêu cầu GET /healthz trả 200 ok, /readyz trả 200 ready và /api/v1/tenants trả 401 khi thiếu token. Readiness kiểm tra trong 2 giây khả năng truy vấn, bảng cần thiết, trạng thái primary và chế độ ghi. Nó chưa thử INSERT hoặc kiểm tra worker.
+- Tắt ORVEX_DEV, cấu hình TLS, issuer, audience, xác minh token sai tenant bị từ chối và designer không thể promote production. Để thử preview trên staging, đặt ORVEX_TOKEN có quyền designer qua secret manager và thêm `--tenant`. Không đưa token vào log.
+- Sao lưu PostgreSQL rồi khôi phục trên DB tách biệt theo [Operations](operations.md). Đối soát instance, job, lịch sử phát hành và phiên bản đang trỏ tới. Ghi RPO/RTO đo được. Thử dừng engine giữa hai bước và kiểm tra tính idempotent của worker.
+- Kiểm tra cảnh báo hàng đợi, lỗi worker, kết nối DB và dung lượng đĩa. Chạy Verify trên fixture thật đã ẩn danh. Thử promote và rollback theo [hướng dẫn phát hành](releases.md). Nếu có sai lệch dữ liệu hoặc quyền truy cập, dừng rollout. Chỉ chốt SLO sau khi duyệt và chạy bài tải tương ứng.
 
 ## Cần duyệt
 

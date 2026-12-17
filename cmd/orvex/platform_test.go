@@ -90,6 +90,8 @@ func TestPlatform(t *testing.T) {
 	request(token(tenant, "admin", "wrong"), "/tasks", nil, 401)
 	request(token(other, "admin", "orvex"), "/tasks", nil, 403)
 	request(author, "/tasks", nil, 403)
+	request(author, "/releases/production", engine.ReleaseRequest{}, 403)
+	request(approver, "/releases?process=Review", nil, 403)
 	request(approver, "/tasks?status=job", nil, 403)
 	request(approver, "/definitions", struct{}{}, 403)
 	b, err := os.ReadFile("../../examples/verify/before.yaml")

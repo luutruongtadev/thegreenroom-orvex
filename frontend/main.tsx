@@ -71,6 +71,7 @@ function Feedback({ error }: { error?: string }) {
     </p>
   );
 }
+const ReleaseTools = lazy(() => import("./ReleaseTools"));
 const Modeler = lazy(() => import("./Modeler"));
 type Tenant = { Offline?: boolean; ID: string; Name: string; Locked: boolean };
 function App() {
@@ -85,6 +86,8 @@ function App() {
     tenants.find((t) => t.ID === params.get("tenant"))?.ID ||
     (!hostFrame && tenants[0]?.ID) ||
     "";
+  const verify = location.pathname === "/verify";
+  const deploy = location.pathname === "/deployments";
   const modeler = location.pathname === "/modeler" || tenants[0]?.Offline;
   const inbox = !modeler && location.pathname !== "/";
   const session = useMemo(
@@ -153,12 +156,30 @@ function App() {
             Orvex
           </b>
           <nav>
-            {["Operations", "Inbox", "Modeler", "Tenants"].map((label, k) => (
+            {[
+              "Operations",
+              "Inbox",
+              "Modeler",
+              "Verify",
+              "Deployments",
+              "Tenants",
+            ].map((label, k) => (
               <a
                 key={label}
-                className={k === (modeler ? 2 : Number(inbox)) ? "current" : ""}
+                className={
+                  k === (verify ? 3 : deploy ? 4 : modeler ? 2 : Number(inbox))
+                    ? "current"
+                    : ""
+                }
                 href={
-                  ["/", "/inbox", "/modeler", "/admin"][k] +
+                  [
+                    "/",
+                    "/inbox",
+                    "/modeler",
+                    "/verify",
+                    "/deployments",
+                    "/admin",
+                  ][k] +
                   "?tenant=" +
                   encodeURIComponent(tenant)
                 }
@@ -227,7 +248,11 @@ function App() {
         {error && <Feedback error={error} />}
         {tenant && (
           <Session.Provider key={tenant} value={{ ...session, tick }}>
-            {modeler ? (
+            {verify || (deploy && !tenants[0]?.Offline) ? (
+              <Suspense fallback={<p>Loading…</p>}>
+                <ReleaseTools verify={verify} />
+              </Suspense>
+            ) : modeler ? (
               <Suspense fallback={<p>Loading Modeler…</p>}>
                 <Modeler offline={!!tenants[0]?.Offline} />
               </Suspense>
