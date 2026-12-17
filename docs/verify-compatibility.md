@@ -34,7 +34,7 @@ The original nine passing files still pass. Here is the disposition of the other
 
 The categories use a single primary blocker. An engine rejection takes precedence over an Orvex error. Schema diagnostics take priority over missing executable processes. A reference rejection applies only to the specified engine and configuration. For example, the connector model has not been retested with the plugin. The CSV stores the number of deployed definitions for accepted files and up to 600 characters of reference diagnostics for rejected files.
 
-Of the 70 confirmed feature gaps, the first Orvex diagnostic identifies 17 compensation boundary events, 7 multi-instance constructs and 6 Camunda properties containers. Addressing one diagnostic can expose another. Before implementing compensation, prioritize validation against customer models because many Zeebe fixtures deliberately exercise this feature.
+Of the 70 confirmed feature gaps, the first Orvex diagnostic identifies 17 compensation boundary events, 7 multi-instance constructs and 6 Camunda properties containers. Addressing one diagnostic can expose another. We are not extending Verify to replicate these Camunda features. They remain UNSUPPORTED with the blocking element named, and an item is reconsidered only when a customer model requires it.
 
 ### Reading a local failure
 
