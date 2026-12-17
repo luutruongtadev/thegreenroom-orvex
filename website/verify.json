@@ -1,0 +1,438 @@
+{
+  "Changed": 4,
+  "Violations": 2,
+  "MappingChanges": 4,
+  "Cases": [
+    {
+      "ID": "10M",
+      "Before": {
+        "Outputs": {
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Pay": {
+            "amount": 10000000
+          }
+        },
+        "Variables": {
+          "amount": 10000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[1]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "After": {
+        "Outputs": {
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Pay": {
+            "amount": 10000000
+          }
+        },
+        "Variables": {
+          "amount": 10000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[1]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "Changed": false,
+      "MappingChanged": false
+    },
+    {
+      "ID": "15M",
+      "Before": {
+        "Outputs": {
+          "Manager": {},
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Manager": {
+            "amount": 15000000
+          },
+          "Pay": {
+            "amount": 15000000
+          }
+        },
+        "Variables": {
+          "amount": 15000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Manager",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[0]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "After": {
+        "Outputs": {
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Pay": {
+            "amount": 15000000
+          }
+        },
+        "Variables": {
+          "amount": 15000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[1]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "Changed": true,
+      "MappingChanged": true
+    },
+    {
+      "ID": "20M",
+      "Before": {
+        "Outputs": {
+          "Manager": {},
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Manager": {
+            "amount": 20000000
+          },
+          "Pay": {
+            "amount": 20000000
+          }
+        },
+        "Variables": {
+          "amount": 20000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Manager",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[0]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "After": {
+        "Outputs": {
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Pay": {
+            "amount": 20000000
+          }
+        },
+        "Variables": {
+          "amount": 20000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[1]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "Changed": true,
+      "MappingChanged": true
+    },
+    {
+      "ID": "25M",
+      "Before": {
+        "Outputs": {
+          "Manager": {},
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Manager": {
+            "amount": 25000000
+          },
+          "Pay": {
+            "amount": 25000000
+          }
+        },
+        "Variables": {
+          "amount": 25000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Manager",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[0]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "After": {
+        "Outputs": {
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Pay": {
+            "amount": 25000000
+          }
+        },
+        "Variables": {
+          "amount": 25000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[1]"
+        ],
+        "Now": 2,
+        "Missing": [
+          "Manager"
+        ]
+      },
+      "Changed": true,
+      "MappingChanged": true
+    },
+    {
+      "ID": "50M",
+      "Before": {
+        "Outputs": {
+          "Manager": {},
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Manager": {
+            "amount": 50000000
+          },
+          "Pay": {
+            "amount": 50000000
+          }
+        },
+        "Variables": {
+          "amount": 50000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Manager",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[0]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "After": {
+        "Outputs": {
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Pay": {
+            "amount": 50000000
+          }
+        },
+        "Variables": {
+          "amount": 50000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[1]"
+        ],
+        "Now": 2,
+        "Missing": [
+          "Manager"
+        ]
+      },
+      "Changed": true,
+      "MappingChanged": true
+    },
+    {
+      "ID": "55M",
+      "Before": {
+        "Outputs": {
+          "Manager": {},
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Manager": {
+            "amount": 55000000
+          },
+          "Pay": {
+            "amount": 55000000
+          }
+        },
+        "Variables": {
+          "amount": 55000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Manager",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[0]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "After": {
+        "Outputs": {
+          "Manager": {},
+          "Pay": {
+            "paid": true
+          }
+        },
+        "Inputs": {
+          "Manager": {
+            "amount": 55000000
+          },
+          "Pay": {
+            "amount": 55000000
+          }
+        },
+        "Variables": {
+          "amount": 55000000,
+          "paid": true
+        },
+        "Path": [
+          "__start",
+          "Review",
+          "Manager",
+          "Merge",
+          "Pay",
+          "Done"
+        ],
+        "Decisions": [
+          "Review.routes[0]"
+        ],
+        "Now": 2,
+        "Missing": null
+      },
+      "Changed": false,
+      "MappingChanged": false
+    }
+  ],
+  "Findings": [
+    {
+      "Version": "before",
+      "Step": "Review",
+      "Route": "Review.routes[0]",
+      "Status": "clear",
+      "Variable": "amount",
+      "Boundaries": [
+        9999999,
+        10000000,
+        10000001
+      ]
+    },
+    {
+      "Version": "after",
+      "Step": "Review",
+      "Route": "Review.routes[0]",
+      "Status": "clear",
+      "Variable": "amount",
+      "Boundaries": [
+        49999999,
+        50000000,
+        50000001
+      ]
+    }
+  ],
+  "Scope": "Only supplied cases. Policies use initial inputs. Static findings cover single-variable integer comparisons only.",
+  "Untested": {
+    "after": [],
+    "before": []
+  }
+}
