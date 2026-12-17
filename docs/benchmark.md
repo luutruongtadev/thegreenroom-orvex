@@ -59,3 +59,17 @@ Client mở kết nối mới mỗi lần, kiểm tra Process và thứ tự bư
 Camunda 8.10 công bố tải bền 1 root/s sinh 50 tiến trình con, tổng 51 instance/s, 560 flow node/s và 100 task/s với payload khoảng 11 KB. Truy vấn khả dụng dưới 5 giây. Mức stress 300 PI/s dùng sơ đồ đơn giản khác. Bài RDBMS ghi khoảng 70% tốc độ ghi secondary storage so với Elasticsearch/OpenSearch trong điều kiện thử của họ. Các số này không quy đổi trực tiếp thành root/s của Orvex. [Sizing](https://docs.camunda.io/docs/components/best-practices/architecture/sizing-self-managed/) · [RDBMS](https://docs.camunda.io/docs/self-managed/concepts/secondary-storage/rdbms-benchmark-results/)
 
 Mốc thử B1 riêng cho sơ đồ 1 task, 1 KiB, mock tức thì là 100 root/s, lỗi <0,1%, backlog ổn định và API đọc primary p95 <50 ms. Mốc B2 là dispatch p95 <100 ms. Đo RSS engine rảnh dưới 150 MiB và startup dưới 2 giây khi DB đã sẵn sàng. Các ý tưởng 500 root/s, 2.000 job/s, 1.000 worker và 1 triệu instance chờ là các bài thử độc lập về sau.
+
+## 5.20 và 5.23 · Đo luồng ghi bền
+
+Chỉ chạy trên tenant thử nghiệm được phép ghi. Mỗi lần tạo một phiên bản LoadApproval và giữ lại dữ liệu để đối soát. Script yêu cầu quyền designer, starter, approver và operator. Khởi động [playground](alpha.md) rồi chạy thử tối thiểu.
+
+```sh
+python3 -B scripts/load.py --disposable --count 5 --rate 2 --concurrency 2 > load.json
+```
+
+Bộ phát tải open-loop lên lịch theo đồng hồ monotonic, không chờ yêu cầu trước hoàn tất. Mỗi instance có business key riêng, payload chuỗi 1 KiB, một human task do client hoàn thành ngay. Khi hết slot, ghi nhận dropped. Đo độ trễ từ lúc lên lịch tới ACK complete, tách lag phía client và thời gian start. Sau cửa sổ đo, kiểm tra đúng hai revision, business key, version, trạng thái cuối và biến approved. Không tự retry. Lệnh trả mã lỗi khi có bất kỳ instance nào bị bỏ hoặc chưa đối soát được. JSON giữ từng key và ID đã nhận để tra cứu thêm sau lỗi mạng. Với timeout, đối soát thêm theo business key trên DB trước khi kết luận mất dữ liệu.
+
+Kết quả smoke local ban đầu trên Linux amd64, PostgreSQL cùng máy, dev, bật ghi output. 5/5 hoàn tất và khớp lịch sử, 0 dropped. Trung vị từ lịch gửi tới ACK là 31,067 ms. Mức lớn nhất 51,885 ms. Mẫu rất nhỏ, chưa dùng để chốt SLO, sizing, hoặc so sánh throughput với engine khác.
+
+Trước khi tăng tải cần duyệt môi trường và thời lượng. Dùng --origin HTTPS, --tenant riêng và truyền ORVEX_TOKEN từ secret manager. Ghi cả commit, cấu hình DB, giới hạn máy và cờ capture. Script giới hạn 100.000 instance, 500 lượt mỗi giây và 128 slot mỗi lần. Giai đoạn tiếp theo chạy nhiều mức tải trên hai máy, thêm worker thật, kiểm tra ledger tác động bên ngoài, timer và backlog theo ma trận ở trên. Đối soát sau tải có thể tạo nhiều lượt đọc riêng.

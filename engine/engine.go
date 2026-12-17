@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -25,6 +27,9 @@ import (
 
 //go:embed schema.sql
 var schema string
+
+//go:embed backfill.sql
+var backfill string
 
 var ErrConflict = errors.New("stale revision, duplicate business key or invalid transition")
 
@@ -86,7 +91,31 @@ func Open(ctx context.Context, url string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = db.Exec(ctx, schema); err != nil {
+	if err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		// Check again under the migration lock. Repeating ALTER ... IF NOT EXISTS
+		// still takes AccessExclusive locks and can deadlock with live Inbox reads.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(172916, 1)"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS orvex_schema_versions (digest text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT clock_timestamp())"); err != nil {
+			return err
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(schema)))
+		var installed bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM orvex_schema_versions WHERE digest=$1)", digest).Scan(&installed); err != nil {
+			return err
+		}
+		if !installed {
+			if _, err := tx.Exec(ctx, schema); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO orvex_schema_versions(digest) VALUES($1)", digest); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, backfill)
+		return err
+	}); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -382,7 +411,14 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		if err := i.syncWaits(ctx, tx, tenant); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO orvex_history(tenant,id,revision,snapshot) VALUES($1,$2,$3,$4)", tenant, i.ID, i.Revision, i)
+		var captured any
+		if os.Getenv("ORVEX_CAPTURE_OUTPUT") == "1" && (action == "complete" || action == "correlate") {
+			captured = c.Output
+			if c.Output == nil {
+				captured = map[string]any{}
+			}
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO orvex_history(tenant,id,revision,snapshot,debug_output) VALUES($1,$2,$3,$4,$5)", tenant, i.ID, i.Revision, i, captured)
 		if err != nil {
 			return err
 		}

@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 30s
+rule_files: [orvex.rules.yml]
+scrape_configs:
+  - job_name: orvex
+    scheme: https
+    metrics_path: /api/v1/tenants/acme/metrics
+    authorization:
+      credentials_file: /run/secrets/orvex-operator-token
+    static_configs:
+      - targets: [workflow.example.org]
+        labels:
+          tenant: acme

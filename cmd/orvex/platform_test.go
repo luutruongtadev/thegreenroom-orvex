@@ -94,6 +94,11 @@ func TestPlatform(t *testing.T) {
 	request(approver, "/releases?process=Review", nil, 403)
 	request(approver, "/tasks?status=job", nil, 403)
 	request(approver, "/definitions", struct{}{}, 403)
+	request(approver, "/instances/test/fixture", nil, 403)
+	request(author, "/instances/test/fork", engine.ForkRequest{}, 403)
+	request(author, "/instances/test/decisions", nil, 403)
+	request(author, "/metrics", nil, 403)
+	request(token(tenant, "operator", "orvex"), "/metrics", nil, 200)
 	b, err := os.ReadFile("../../examples/verify/before.yaml")
 	check(err)
 	bypass := engine.Definition{Format: ".yaml", Source: string(b), Types: map[string]string{"amount": "int"}}

@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC. [Phase 5.15–5.17](releases.md) thêm Verify, Migration Analyzer và quản lý phát hành. [Phase 5.18](../sdk/README.md) cung cấp client ứng dụng. [Phase 5.19](benchmark.md) có công cụ đo thử và kiểm tra trước pilot.
+**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC. [Phase 5.15–5.17](releases.md) thêm Verify, Migration Analyzer và quản lý phát hành. [Phase 5.18](../sdk/README.md) cung cấp client ứng dụng. [Phase 5.19](benchmark.md) có công cụ đo thử và kiểm tra trước pilot. [Giai đoạn 5.20–5.28](alpha.md) bổ sung kiểm tra độ bền, Debugger, công cụ cho developer và kết nối AI. Đã loại 5.22 khỏi phạm vi.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -48,6 +48,14 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.17 · Deployment Management | Phát hành theo kênh, lịch sử và rollback | Revision chống ghi đè, instance cũ giữ phiên bản |
 | 5.18 · Developer SDK | Client HTTP Java, TypeScript và Python dạng source | Ví dụ tích hợp và smoke test Python |
 | 5.19 · Benchmark và Production Readiness | Compiler benchmark, HTTP smoke, health và readiness | Đã thử cục bộ, tải sâu và đối soát production chờ duyệt |
+| 5.20 · Recovery | Dừng đột ngột, mất kết nối, duyệt đồng thời, nâng cấp schema | Kiểm tra ACK sau khởi động lại, chống ghi trùng và deadlock khi mở Inbox |
+| 5.21 · Debugger | Xem revision, token, điều kiện và dữ liệu, fork một bước, xuất suite | Không ghi vào instance gốc, không gọi worker |
+| 5.23 · Load testing | Đo start và complete, kiểm tra lịch sử | Đã thử nhẹ, tải sâu chờ duyệt |
+| 5.24 · Monitoring | Prometheus theo tenant và cảnh báo mẫu | Chỉ operator, không xuất business key |
+| 5.25 · Developer CLI | init và run offline | Tạo dự án mẫu và chạy suite cục bộ |
+| 5.26 · Playground | Một lệnh Compose tạo demo tách biệt | Chờ readiness, mở cổng loopback |
+| 5.27 · Migration Toolkit | BPMN sang native JSON, review và mock suite | Compile lại và đối chiếu bằng Verify, cần kiểm chứng trên Camunda |
+| 5.28 · MCP | Công cụ offline và kết nối đọc theo tenant | Không có thao tác ghi engine, bật riêng xuất fixture |
 | 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine

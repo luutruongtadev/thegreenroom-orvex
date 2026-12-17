@@ -1,5 +1,15 @@
 # Orvex
 
+**Phase 5.28** · [Debugger và sandbox](docs/alpha.md#debugger) · [CLI và Camunda Migration Toolkit](docs/alpha.md#cli-cho-developer) · [MCP](docs/alpha.md#mcp-cho-claude-code-và-codex) · [Monitoring và recovery](docs/alpha.md#monitoring-và-recovery)
+
+Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.
+
+```sh
+./scripts/playground.sh
+```
+
+Mở [demo Operations](http://127.0.0.1:8788/?tenant=demo). Playground dùng dữ liệu mẫu, bỏ xác thực và lưu output để debug. [Hướng dẫn và giới hạn](docs/alpha.md).
+
 **Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
 
 [Verify Dashboard](docs/screenshots/verify.png) · [Migration Analyzer](docs/screenshots/migration.png) · [Deployment Management](docs/screenshots/release.png)

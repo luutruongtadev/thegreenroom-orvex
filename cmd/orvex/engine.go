@@ -118,6 +118,7 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	tenantRoutes(registry, e)
 	g := registry.Group("/:tenant", access(e))
 	releaseRoutes(router, g, e)
+	debugRoutes(g, e)
 	router.GET("/embed.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", sdk) })
 	router.GET("/monitor.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", monitor) })
 	for _, path := range []string{"/legacy"} {

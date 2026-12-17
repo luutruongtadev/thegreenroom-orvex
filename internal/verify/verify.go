@@ -385,3 +385,19 @@ func (m Program) Next(ctx context.Context, id string, vars map[string]any) (stri
 	return "", "", nil
 }
 func (m Program) Plan() *ir.Plan { return m.plan }
+
+// DecisionLabels describes the selected sequence flow without re-evaluating
+// a condition against variables from a later checkpoint.
+func (m Program) DecisionLabels() map[string]string {
+	labels := map[string]string{}
+	for id, routes := range m.routes {
+		for _, r := range routes {
+			reason := "default"
+			if r.Condition != nil {
+				reason = r.Condition.Language + " " + r.Condition.Source
+			}
+			labels[r.ID] = id + " → " + r.Target + " · " + reason
+		}
+	}
+	return labels
+}

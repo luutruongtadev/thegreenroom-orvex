@@ -1,5 +1,4 @@
--- Serialize concurrent startup DDL within this database transaction.
-SELECT pg_advisory_xact_lock(172916, 1);
+-- Applied transactionally under the startup advisory lock in Engine.Open.
 CREATE TABLE IF NOT EXISTS orvex_definitions (
  tenant text NOT NULL, process text NOT NULL, version bigint GENERATED ALWAYS AS IDENTITY,
  definition jsonb NOT NULL, PRIMARY KEY(tenant,process,version)
@@ -39,7 +38,6 @@ CREATE TABLE IF NOT EXISTS orvex_tenants (
  max_active integer NOT NULL DEFAULT 0 CHECK(max_active>=0),
  max_versions integer NOT NULL DEFAULT 0 CHECK(max_versions>=0)
 );
-INSERT INTO orvex_tenants(id,name) SELECT DISTINCT tenant,tenant FROM orvex_definitions ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS orvex_members (
  tenant text REFERENCES orvex_tenants(id), subject text NOT NULL,
  roles text[] NOT NULL, disabled boolean NOT NULL, PRIMARY KEY(tenant,subject)
@@ -59,10 +57,6 @@ CREATE TABLE IF NOT EXISTS orvex_waits (
 CREATE INDEX IF NOT EXISTS orvex_wait_jobs ON orvex_waits(tenant,status,worker);
 CREATE INDEX IF NOT EXISTS orvex_wait_due ON orvex_waits(due) WHERE due IS NOT NULL;
 CREATE INDEX IF NOT EXISTS orvex_wait_expiry ON orvex_waits(expires) WHERE expires IS NOT NULL;
-INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,lease,expires)
- SELECT tenant,id,snapshot->>'Step',revision,status,worker,due,lease,expires
- FROM orvex_instances WHERE status NOT IN ('completed','cancelled') AND NOT snapshot ? 'Waits'
- ON CONFLICT DO NOTHING;
 
 -- Phase 5.11: candidate pools for user tasks. NULL groups use the token claim.
 ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS candidate_groups text[] NOT NULL DEFAULT '{}',
@@ -89,3 +83,6 @@ CREATE TABLE IF NOT EXISTS orvex_releases (
  FOREIGN KEY(tenant,process,version) REFERENCES orvex_definitions
 );
 CREATE INDEX IF NOT EXISTS orvex_release_head ON orvex_releases(tenant,process,environment,revision DESC);
+
+-- Optional sandbox fixtures. Never expose raw handler output in task snapshots.
+ALTER TABLE orvex_history ADD COLUMN IF NOT EXISTS debug_output jsonb;
