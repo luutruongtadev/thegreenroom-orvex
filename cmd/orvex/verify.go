@@ -28,15 +28,27 @@ func decode(r io.Reader, dst any) error {
 	return nil
 }
 
-func verifyCLI(args []string) error {
+func verifyCLI(args []string) (result error) {
 	f := flag.NewFlagSet("verify", flag.ContinueOnError)
 	generate := f.Bool("generate", false, "write a suite expanded with integer boundary cases to stdout")
 	html := f.Bool("html", false, "write self-contained HTML to stdout")
+	junit := f.String("junit", "", "JUnit XML output file")
+	var before, after []string
+	f.Func("before-dmn", "baseline DMN (repeatable)", func(path string) error { before = append(before, path); return nil })
+	f.Func("after-dmn", "candidate DMN (repeatable)", func(path string) error { after = append(after, path); return nil })
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if f.NArg() < 3 || (*generate && *html) {
-		return fmt.Errorf("usage: orvex verify [-html | -generate] BEFORE AFTER SUITE.json [DECISIONS.dmn...]")
+	if f.NArg() < 3 || (*generate && (*html || *junit != "")) {
+		return fmt.Errorf("usage: orvex verify [-html | -generate] [-junit FILE] [-before-dmn FILE] [-after-dmn FILE] BEFORE AFTER SUITE.json [DECISIONS.dmn...]")
+	}
+	var report *verify.Report
+	if *junit != "" {
+		defer func() {
+			if err := writeJUnit(*junit, report, result); err != nil {
+				result = fmt.Errorf("JUnit: %w", err)
+			}
+		}()
 	}
 	args = f.Args()
 	var req verify.Request
@@ -48,11 +60,15 @@ func verifyCLI(args []string) error {
 		src.Source = string(data)
 		src.Format = filepath.Ext(args[i])
 	}
-	decisions, err := readDecisions(args[3:])
+	var err error
+	req.Before.Decisions, err = readDecisions(append(before, args[3:]...))
 	if err != nil {
 		return err
 	}
-	req.Before.Decisions, req.After.Decisions = decisions, decisions
+	req.After.Decisions, err = readDecisions(append(after, args[3:]...))
+	if err != nil {
+		return err
+	}
 	file, err := os.Open(args[2])
 	if err != nil {
 		return err
@@ -70,12 +86,13 @@ func verifyCLI(args []string) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(suite)
 	}
-	report, err := verify.Compare(context.Background(), req)
+	r, err := verify.Compare(context.Background(), req)
 	if err != nil {
 		return err
 	}
+	report = &r
 	if *html {
-		body, e := renderReport("Verification report", report, nil)
+		body, e := renderReport("Verification report", r, nil)
 		if e != nil {
 			return e
 		}

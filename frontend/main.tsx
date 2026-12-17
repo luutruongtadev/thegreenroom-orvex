@@ -251,7 +251,7 @@ function App() {
           <Session.Provider key={tenant} value={{ ...session, tick }}>
             {verify || (deploy && !tenants[0]?.Offline) ? (
               <Suspense fallback={<p>Loading…</p>}>
-                <ReleaseTools verify={verify} />
+                <ReleaseTools verify={verify} offline={!!tenants[0]?.Offline} />
               </Suspense>
             ) : modeler ? (
               <Suspense fallback={<p>Loading Modeler…</p>}>

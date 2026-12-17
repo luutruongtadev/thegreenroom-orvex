@@ -49,7 +49,7 @@ func run(args []string) error {
 		return studio()
 	}
 	if len(args) == 0 || (args[0] != "validate" && args[0] != "simulate") {
-		return fmt.Errorf("usage: orvex mcp | orvex init DIR | orvex run PROCESS SUITE | orvex migrate FILE.bpmn DIR | orvex engine | orvex analyze [-html] FILE.bpmn | orvex verify [-html] BEFORE AFTER SUITE.json | orvex modeler | orvex <validate|simulate> [-types name=type,...] FILE.{bpmn,yaml,json}")
+		return fmt.Errorf("usage: orvex mcp | orvex init DIR | orvex run PROCESS SUITE | orvex migrate FILE.bpmn DIR | orvex engine | orvex analyze [-html] FILE.bpmn | orvex verify [-html | -generate] [-junit FILE] [-before-dmn FILE] [-after-dmn FILE] BEFORE AFTER SUITE.json | orvex modeler | orvex <validate|simulate> [-types name=type,...] FILE.{bpmn,yaml,json}")
 	}
 	return check(args[0], args[1:])
 }

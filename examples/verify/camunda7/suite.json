@@ -1,0 +1,1 @@
+{"types":{"amount":"int"},"cases":[{"id":"below","variables":{"amount":9999999}},{"id":"equal","variables":{"amount":10000000}},{"id":"above","variables":{"amount":10000001}}]}

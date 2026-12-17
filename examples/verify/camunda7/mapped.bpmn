@@ -1,0 +1,16 @@
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" targetNamespace="urn:verify">
+  <process id="Order" isExecutable="true">
+    <startEvent id="Start"/>
+    <exclusiveGateway id="Review" default="low"/>
+    <userTask id="Manager"/>
+    <exclusiveGateway id="Merge"/>
+    <endEvent id="Done"/>
+    <sequenceFlow id="a" sourceRef="Start" targetRef="Review"/>
+    <sequenceFlow id="high" sourceRef="Review" targetRef="Manager">
+      <conditionExpression language="cel" xsi:type="tFormalExpression">amount &gt; 10000000</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="low" sourceRef="Review" targetRef="Merge"/>
+    <sequenceFlow id="b" sourceRef="Manager" targetRef="Merge"/>
+    <sequenceFlow id="c" sourceRef="Merge" targetRef="Done"/>
+  </process>
+</definitions>

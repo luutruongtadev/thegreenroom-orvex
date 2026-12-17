@@ -11,7 +11,7 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 )
 
-// Generate preserves hand-authored cases and varies one integer at a time.
+// Generate preserves hand-authored cases and combines boundaries and explicit domains.
 // The first case supplies the other inputs and the initial virtual clock.
 func Generate(ctx context.Context, req Request) (Suite, error) {
 	p, err := prepare(req)
@@ -40,7 +40,7 @@ func Generate(ctx context.Context, req Request) (Suite, error) {
 	for _, test := range p.policies {
 		collect(test)
 	}
-	if len(points) == 0 {
+	if len(points) == 0 && len(req.Suite.Domains) == 0 {
 		return Suite{}, fmt.Errorf("no direct integer comparisons on variables declared in both versions")
 	}
 
@@ -51,6 +51,7 @@ func Generate(ctx context.Context, req Request) (Suite, error) {
 	seen := map[[32]byte]bool{}
 	record := func(c Case) (bool, error) {
 		c.ID = ""
+		c.Expect = nil // Expectations do not change the input scenario.
 		data, err := json.Marshal(c)
 		if err != nil {
 			return false, err
@@ -83,42 +84,79 @@ func Generate(ctx context.Context, req Request) (Suite, error) {
 	}
 	// Bound expansion even for a large seed with nested fields.
 	budget := 4 << 20
-	for _, k := range slices.Sorted(maps.Keys(points)) {
-		values := points[k]
+	domains := maps.Clone(out.Domains)
+	if domains == nil {
+		domains = map[string][]any{}
+	}
+	for k, values := range points {
 		slices.Sort(values)
+		domains[k] = slices.Clone(domains[k])
 		for _, v := range slices.Compact(values) {
-			if err := ctx.Err(); err != nil {
+			domains[k] = append(domains[k], v)
+		}
+	}
+	keys := slices.Sorted(maps.Keys(domains))
+	total := 1
+	for _, k := range keys {
+		if len(domains[k]) == 0 || len(domains[k]) > 512/total {
+			return Suite{}, fmt.Errorf("use nonempty domains with at most 512 combinations")
+		}
+		total *= len(domains[k])
+	}
+	for index := 0; index < total; index++ {
+		if err := ctx.Err(); err != nil {
+			return Suite{}, err
+		}
+		c := Case{Now: seed.Now, Variables: maps.Clone(seed.Variables)}
+		base := fmt.Sprintf("combination-%d", index+1)
+		n := index
+		for _, k := range keys {
+			d := domains[k]
+			v, err := Normalize(d[n%len(d)])
+			if err != nil {
 				return Suite{}, err
 			}
-			c := Case{Now: seed.Now, Variables: maps.Clone(seed.Variables)}
+			n /= len(d)
 			if k == "now" {
-				c.Now = v
+				sec, ok := v.(int64)
+				if !ok {
+					return Suite{}, fmt.Errorf("now must be integer")
+				}
+				c.Now = sec
 			} else {
 				c.Variables[k] = v
 			}
-			fresh, err := record(c)
-			if err != nil {
-				return Suite{}, err
+			if len(keys) == 1 && len(out.Domains) == 0 {
+				base = fmt.Sprintf("boundary-%s-%d", k, v)
 			}
-			if !fresh {
-				continue
-			}
-			base := fmt.Sprintf("boundary-%s-%d", k, v)
-			c.ID = base
-			for suffix := 2; ids[c.ID]; suffix++ {
-				c.ID = fmt.Sprintf("%s-%d", base, suffix)
-			}
-			ids[c.ID] = true
-			data, err := json.Marshal(c)
-			if err != nil {
-				return Suite{}, err
-			}
-			budget -= len(data)
-			if budget < 0 {
-				return Suite{}, fmt.Errorf("generated cases exceed 4 MiB, reduce the seed or split the workflow")
-			}
-			out.Cases = append(out.Cases, c)
 		}
+		for _, types := range []map[string]string{p.before.Types, p.after.Types} {
+			if _, err := Values(c.Variables, types); err != nil {
+				return Suite{}, err
+			}
+		}
+		fresh, err := record(c)
+		if err != nil {
+			return Suite{}, err
+		}
+		if !fresh {
+			continue
+		}
+
+		c.ID = base
+		for suffix := 2; ids[c.ID]; suffix++ {
+			c.ID = fmt.Sprintf("%s-%d", base, suffix)
+		}
+		ids[c.ID] = true
+		data, err := json.Marshal(c)
+		if err != nil {
+			return Suite{}, err
+		}
+		budget -= len(data)
+		if budget < 0 {
+			return Suite{}, fmt.Errorf("generated cases exceed 4 MiB, reduce the seed or split the workflow")
+		}
+		out.Cases = append(out.Cases, c)
 	}
 	return out, nil
 }

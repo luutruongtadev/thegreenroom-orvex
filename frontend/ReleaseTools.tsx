@@ -19,6 +19,12 @@ type Result = {
 type Comparison = {
   HTML: string;
   Report: {
+    Coverage: Record<
+      string,
+      Record<string, { Covered: number; Total: number; Percent: number }>
+    >;
+    Differences:
+      { Step: string; Field: string; Before: unknown; After: unknown }[] | null;
     Changed: number;
     Violations: number;
     MappingChanges: number;
@@ -101,6 +107,35 @@ function ComparisonView({ value }: { value: Comparison }) {
       </div>
       <section>
         <Exports report={r} html={value.HTML} />
+        <h2>Coverage</h2>
+        {Object.entries(r.Coverage).map(([side, metrics]) => (
+          <div key={side} className="row">
+            <b>{side}</b>
+            {Object.entries(metrics).map(([key, m]) => (
+              <span key={key}>
+                {key} ·{" "}
+                {m.Total
+                  ? m.Covered + "/" + m.Total + " (" + m.Percent + "%)"
+                  : "n/a"}
+              </span>
+            ))}
+          </div>
+        ))}
+        {!!r.Differences?.length && (
+          <details>
+            <summary>{r.Differences.length} model differences</summary>
+            {r.Differences.map((d, i) => (
+              <div key={i}>
+                <b>
+                  {d.Step} · {d.Field}
+                </b>
+                <pre>
+                  {json(d.Before)} → {json(d.After)}
+                </pre>
+              </div>
+            ))}
+          </details>
+        )}
         <div className="row">
           <h2>Test cases</h2>
           <span className="spacer" />
@@ -252,7 +287,24 @@ function checkPrecision(_key: string, value: unknown) {
   return value;
 }
 
-function Verify() {
+type RunSummary = {
+  ID: string;
+  Name: string;
+  Actor: string;
+  Created: string;
+  Approved: boolean | null;
+  Reviewer: string;
+  Reviewed: string;
+  Reason: string;
+  Baseline: string;
+  Violations: number;
+  Changed: number;
+  Coverage: Comparison["Report"]["Coverage"];
+};
+type Saved = RunSummary &
+  Comparison & { Request: { Before: Source; After: Source; Suite: unknown } };
+const runsPath = "/modeler/verify/runs";
+function Verify({ offline }: { offline: boolean }) {
   const { api } = useContext(Session);
   const [migration, toggle] = useState(false);
   const [inputs, set] = useState<Source[]>(
@@ -266,13 +318,82 @@ function Verify() {
   const [analysis, analyze] = useState<Analysis>();
   const [error, fail] = useState(""),
     [busy, wait] = useState(false);
+  const [name, rename] = useState("");
+  const [baseline, pin] = useState("");
+  const [history, list] = useState<RunSummary[]>([]);
+  const [selected, select] = useState<Saved>();
+  const [reason, explain] = useState("");
+  async function action(fn: () => Promise<void>) {
+    wait(true);
+    fail("");
+    try {
+      await fn();
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      wait(false);
+    }
+  }
+  async function refreshHistory() {
+    list((await api<RunSummary[]>(runsPath)) || []);
+  }
+  async function openRun(id: string, useBaseline = false) {
+    const v = await api<Saved>(runsPath + "/" + id);
+    const text = JSON.stringify(v.Request.Suite, checkPrecision, 2);
+    clear();
+    rename(v.Name);
+    if (useBaseline) {
+      pin(id);
+      set([
+        v.Request.After,
+        inputs[1],
+        { Format: ".json", Source: text },
+        inputs[3],
+      ]);
+    } else {
+      select(v);
+      pin(v.Baseline);
+      set([
+        v.Request.Before,
+        v.Request.After,
+        { Format: ".json", Source: text },
+        inputs[3],
+      ]);
+      compare(v);
+    }
+  }
+  async function saveRun() {
+    const id = await api<string>(runsPath, {
+      Name: name,
+      Baseline: baseline,
+      Request: {
+        Before: inputs[0],
+        After: inputs[1],
+        Suite: JSON.parse(inputs[2].Source, checkPrecision),
+      },
+    });
+    await openRun(id);
+    await refreshHistory();
+  }
+  async function review(approved: boolean) {
+    if (!selected) return;
+    await api(runsPath + "/" + selected.ID + "/review", {
+      Approved: approved,
+      Reason: reason,
+    });
+    await openRun(selected.ID);
+    await refreshHistory();
+  }
   function clear() {
+    select(undefined);
+    explain("");
     notify("");
     compare(undefined);
     analyze(undefined);
     fail("");
   }
   function update(k: number, v: Source) {
+    if (k === 0) pin("");
     clear();
     set((old) => old.map((item, i) => (k === i ? v : item)));
   }
@@ -321,7 +442,7 @@ function Verify() {
           await api<Comparison>("/modeler/verify?html=1", {
             Before: inputs[0],
             After: inputs[1],
-            Suite: JSON.parse(inputs[2].Source),
+            Suite: JSON.parse(inputs[2].Source, checkPrecision),
           }),
         );
     } catch (e) {
@@ -444,11 +565,137 @@ function Verify() {
             </button>
             <span className="note" role="status">
               {generation ||
-                "Use the first case as a template and vary one integer at a time."}
+                "Combine integer boundaries and suite domains using the first case as a template."}
             </span>
           </div>
         )}
       </section>
+      {!migration && !offline && (
+        <section>
+          <div className="row">
+            <h2>Team verification</h2>
+            <input
+              placeholder="Suite name"
+              aria-label="Suite name"
+              value={name}
+              disabled={busy}
+              onChange={(e) => {
+                rename(e.target.value);
+                pin("");
+                select(undefined);
+              }}
+            />
+            <button
+              disabled={busy || !name.trim()}
+              onClick={() => action(saveRun)}
+            >
+              Run &amp; save version
+            </button>
+            <button disabled={busy} onClick={() => action(refreshHistory)}>
+              Load history
+            </button>
+          </div>
+          <p className="note">
+            Saving stores both models, the suite and the report in this tenant.{" "}
+            {baseline && "Approved baseline · " + baseline}
+          </p>
+          {!!history.length && (
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {[
+                      "Suite",
+                      "Run by",
+                      "Violations",
+                      "Node coverage",
+                      "Review",
+                      "Actions",
+                    ].map((h) => (
+                      <th key={h}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((v) => (
+                    <tr key={v.ID}>
+                      <td>
+                        {v.Name}
+                        <br />
+                        {timestamp(v.Created)}
+                      </td>
+                      <td>{v.Actor}</td>
+                      <td>{v.Violations}</td>
+                      <td>{v.Coverage.after.Nodes.Percent}%</td>
+                      <td>
+                        {v.Approved === null
+                          ? "Pending"
+                          : v.Approved
+                            ? "Approved"
+                            : "Rejected"}{" "}
+                        {v.Reviewer}
+                      </td>
+                      <td>
+                        <button
+                          disabled={busy}
+                          onClick={() => action(() => openRun(v.ID))}
+                        >
+                          Open
+                        </button>
+                        {v.Approved && (
+                          <button
+                            disabled={busy}
+                            onClick={() => action(() => openRun(v.ID, true))}
+                          >
+                            Use baseline + suite
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {selected && (
+            <>
+              <p>
+                Saved run {selected.ID} · {selected.Actor} ·{" "}
+                {timestamp(selected.Created)}
+              </p>
+              {selected.Approved === null ? (
+                <div className="row">
+                  <input
+                    className="reason"
+                    aria-label="Review reason"
+                    placeholder="Reason for decision"
+                    value={reason}
+                    onChange={(e) => explain(e.target.value)}
+                  />
+                  <button
+                    disabled={busy || !reason.trim() || !!selected.Violations}
+                    onClick={() => action(() => review(true))}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    disabled={busy || !reason.trim()}
+                    onClick={() => action(() => review(false))}
+                  >
+                    Reject
+                  </button>
+                </div>
+              ) : (
+                <p>
+                  {selected.Approved ? "Approved" : "Rejected"} by{" "}
+                  {selected.Reviewer} · {timestamp(selected.Reviewed)} ·{" "}
+                  {selected.Reason}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      )}
       {error && (
         <p role="alert" className="bad">
           {error}
@@ -695,8 +942,16 @@ function Deployments() {
     </>
   );
 }
-export default function ReleaseTools({ verify }: { verify: boolean }) {
+export default function ReleaseTools({
+  verify,
+  offline,
+}: {
+  verify: boolean;
+  offline: boolean;
+}) {
   return (
-    <div className="releaseTools">{verify ? <Verify /> : <Deployments />}</div>
+    <div className="releaseTools">
+      {verify ? <Verify offline={offline} /> : <Deployments />}
+    </div>
   );
 }

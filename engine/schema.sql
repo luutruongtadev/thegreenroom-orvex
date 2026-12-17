@@ -110,3 +110,18 @@ CREATE INDEX IF NOT EXISTS orvex_release_head ON orvex_releases(tenant,process,e
 
 -- Optional sandbox fixtures. Never expose raw handler output in task snapshots.
 ALTER TABLE orvex_history ADD COLUMN IF NOT EXISTS debug_output jsonb;
+
+-- A run freezes the complete suite and both models. Reviews are append-only.
+CREATE TABLE IF NOT EXISTS orvex_verify_runs (
+ tenant text NOT NULL, id text NOT NULL, name text NOT NULL, actor text NOT NULL,
+ created timestamptz NOT NULL DEFAULT clock_timestamp(),
+ baseline text, request jsonb NOT NULL, report jsonb NOT NULL,
+ PRIMARY KEY (tenant,id), FOREIGN KEY (tenant,baseline) REFERENCES orvex_verify_runs(tenant,id)
+);
+CREATE INDEX IF NOT EXISTS orvex_verify_history ON orvex_verify_runs(tenant,created DESC);
+CREATE TABLE IF NOT EXISTS orvex_verify_reviews (
+ tenant text NOT NULL, id text NOT NULL, reviewer text NOT NULL,
+ reviewed timestamptz NOT NULL DEFAULT clock_timestamp(),
+ approved boolean NOT NULL, reason text NOT NULL,
+ PRIMARY KEY (tenant,id), FOREIGN KEY (tenant,id) REFERENCES orvex_verify_runs(tenant,id)
+);

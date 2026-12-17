@@ -77,7 +77,7 @@ func (e *Engine) SaveMember(ctx context.Context, t string, m Member) (Member, er
 		m.Roles = []string{}
 	}
 	for _, r := range m.Roles {
-		if !slices.Contains([]string{"admin", "operator", "approver", "starter", "worker", "publisher", "designer"}, r) {
+		if !slices.Contains([]string{"admin", "operator", "approver", "starter", "worker", "publisher", "designer", "verify-reviewer"}, r) {
 			return m, fmt.Errorf("unknown role %q", r)
 		}
 	}

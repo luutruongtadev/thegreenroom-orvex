@@ -20,6 +20,7 @@ var page = template.Must(template.New("report").Funcs(template.FuncMap{
 body{max-width:1040px;margin:4% auto;padding:0 24px;color:#172941;font:16px/1.5 system-ui;overflow-wrap:anywhere}header{color:#0759ba;font-weight:bold;letter-spacing:.15em}h1{margin:6px 0}table{border-collapse:collapse;width:100%}th,td,summary{padding:12px;text-align:left;border-bottom:1px solid #d6e1ed}th,pre{background:#f1f6fb}summary{cursor:pointer}pre{padding:14px;white-space:pre-wrap;overflow-wrap:anywhere}.bad{color:#ac2031}strong{color:#075b66}details{break-inside:avoid}small{color:#51637a}
 </style><header>ORVEX</header><h1>{{.Title}}</h1>
 {{with .Verify}}<p>{{len .Cases}} cases · {{.Changed}} changed · {{.MappingChanges}} mapping changes · <b class="{{if .Violations}}bad{{end}}">{{.Violations}} violations</b></p>
+<h2>Coverage</h2><pre>{{pretty .Coverage}}</pre><h2>Model differences</h2><pre>{{pretty .Differences}}</pre>
 <small>{{.Scope}}</small>
 {{range .Cases}}<details {{if or .Changed .After.Missing}}open{{end}}><summary><strong>{{.ID}}</strong> {{if .After.Missing}}<b class="bad">Missing {{join .After.Missing ", "}}</b>{{else if .Changed}}Changed{{else}}Unchanged{{end}} {{if .MappingChanged}}· mapping changed{{end}}</summary>
 <p>Before · {{join .Before.Path " → "}}<br>After · {{join .After.Path " → "}}</p>
