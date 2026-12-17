@@ -1,6 +1,11 @@
 package migration
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
 
 func TestReview(t *testing.T) {
 	for _, tc := range []struct{ ns, feature, dialect string }{{c7, "class", "Camunda 7"}, {c8, "taskDefinition", "Camunda 8 / Zeebe"}} {
@@ -15,6 +20,71 @@ func TestReview(t *testing.T) {
 	for _, src := range []string{"<broken", "<definitions/>", ""} {
 		if _, err := Analyze(src, nil); err == nil {
 			t.Fatal(src)
+		}
+	}
+}
+
+func TestCamunda7PublicModels(t *testing.T) {
+	for _, tc := range []struct {
+		file  string
+		notes map[string]string
+	}{
+		{"invoiceApproval.bpmn", map[string]string{"StartEvent_1": "camunda:formKey", "UserTask_1": "camunda:assignee"}},
+		{"loanApproval.bpmn", map[string]string{"ServiceTask_1": "camunda:delegateExpression"}},
+		{"loan-granting.bpmn", map[string]string{
+			"Task_1lvjtd4": "camunda:script", "SubProcess_16kr5xn": "multiInstanceLoopCharacteristics",
+			"SequenceFlow_17zmvol": "JUEL condition", "SequenceFlow_0vpum3q": "JUEL condition",
+			"StartEvent_1": "timerEventDefinition",
+		}},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join("testdata", "camunda7", tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := Analyze(string(src), nil)
+			if err != nil || r.Dialect != "Camunda 7" || r.CompileError == "" {
+				t.Fatal(r, err)
+			}
+			nodes := map[string]NodeAssessment{}
+			for _, n := range r.Nodes {
+				nodes[n.ID] = n
+				if n.Status == "supported" {
+					t.Fatalf("compiled support claimed on blocked model: %+v", n)
+				}
+				if n.ID == "" {
+					t.Fatal("child metadata should be assessed on its owning node")
+				}
+			}
+			for id, feature := range tc.notes {
+				n := nodes[id]
+				if n.Status != "needs-change" || n.Line < 2 || !slices.ContainsFunc(n.Notes, func(f Finding) bool {
+					return f.Feature == feature && f.Line >= n.Line && f.Action != ""
+				}) {
+					t.Fatalf("%s missing %s: %+v", id, feature, n)
+				}
+			}
+		})
+	}
+}
+
+func TestCamunda7SupportedNodes(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:c="http://camunda.org/schema/1.0/bpmn">
+<process id="P"><startEvent id="S"/>
+<sequenceFlow id="A" sourceRef="S" targetRef="T"/>
+<serviceTask id="T" c:type="external" c:topic="orders"/>
+<sequenceFlow id="B" sourceRef="T" targetRef="E"/><endEvent id="E"/></process></definitions>`
+	r, err := Analyze(src, nil)
+	if err != nil || r.CompileError != "" || len(r.Nodes) != 6 {
+		t.Fatal(r, err)
+	}
+	for _, n := range r.Nodes {
+		want := "supported"
+		if n.ID == "T" {
+			want = "needs-review"
+		}
+		if n.Status != want {
+			t.Fatalf("%s status = %q, want %q", n.ID, n.Status, want)
 		}
 	}
 }

@@ -34,6 +34,14 @@ type Analysis = {
   Inventory: Record<string, number>;
   CompileError: string;
   Findings: { Node: string; Line: number; Feature: string; Action: string }[];
+  Nodes?: {
+    ID: string;
+    Name: string;
+    Kind: string;
+    Line: number;
+    Status: "supported" | "needs-review" | "needs-change" | "unverified";
+    Notes: Analysis["Findings"];
+  }[];
 };
 function download(name: string, text: string) {
   const a = document.createElement("a");
@@ -163,6 +171,50 @@ function Assessment({ value }: { value: Analysis }) {
       <p className="note">
         Static review only. Compare behavior on both engines before migrating.
       </p>
+      {!!value.Nodes?.length && (
+        <div className="scroll">
+          <h3>Node compatibility</h3>
+          <p className="note">
+            Supported requires a successful model compile. Unverified nodes
+            still need a successful compile.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Line</th>
+                <th>Node</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {value.Nodes.map((node, index) => (
+                <tr key={index}>
+                  <td>{node.Line}</td>
+                  <td>
+                    {node.ID}
+                    {node.Name && " · " + node.Name}
+                    <br />
+                    <small>{node.Kind}</small>
+                  </td>
+                  <td className={node.Status === "needs-change" ? "bad" : ""}>
+                    {node.Status}
+                  </td>
+                  <td>
+                    {node.Notes.map((note, i) => (
+                      <p key={i}>
+                        <b>{note.Feature}</b> (line {note.Line})<br />
+                        {note.Action}
+                      </p>
+                    ))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <h3>Feature inventory and review notes</h3>
       <div className="scroll">
         <table>
           <thead>

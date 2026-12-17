@@ -28,6 +28,12 @@ body{max-width:1040px;margin:4% auto;padding:0 24px;color:#172941;font:16px/1.5 
 {{with .Migration}}<p>{{.Dialect}} · {{join .Processes ", "}}</p>
 {{if .CompileError}}<p class="bad">Compilation blocked · {{.CompileError}}</p>{{else}}<strong>Compiled locally</strong>{{end}}
 <p>Static inspection only. Confirm behavior on both engines before migrating.</p>
+{{if .Nodes}}<h2>Node compatibility</h2>
+<p>Supported means the model compiled and this node had no identified caveats. Needs review calls for an integration or behavior check. Needs change identifies a migration issue. Unverified means compilation stopped before support could be established.</p>
+<table><tr><th>Line</th><th>Node</th><th>Status</th><th>Action</th></tr>
+{{range .Nodes}}<tr><td>{{.Line}}</td><td>{{.ID}}{{if .Name}} · {{.Name}}{{end}}<br><small>{{.Kind}}</small></td><td>{{.Status}}</td>
+<td>{{range .Notes}}<p><strong>{{.Feature}}</strong> (line {{.Line}})<br>{{.Action}}</p>{{end}}</td></tr>{{end}}</table>{{end}}
+<h2>Feature inventory and review notes</h2>
 <table><tr><th>Line</th><th>Element</th><th>Feature</th><th>Review action</th></tr>{{range .Findings}}<tr><td>{{.Line}}</td><td>{{.Node}}</td><td>{{.Feature}}</td><td>{{.Action}}</td></tr>{{end}}</table>
 <h2>Element inventory</h2><pre>{{pretty .Inventory}}</pre>{{end}}</html>`))
 
