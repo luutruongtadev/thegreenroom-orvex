@@ -2,6 +2,13 @@
   "dependencies": {
     "@carbon/icons-react": "^11.94.0",
     "@carbon/react": "^1.123.0",
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/highlight": "^1.2.5",
     "bpmn-auto-layout": "^1.3.0",
     "bpmn-js": "18.6.3",
     "react": "^19.3.1",
@@ -19,6 +26,6 @@
   "scripts": {
     "build": "tsc -p frontend && vite build frontend --outDir ../cmd/orvex/web",
     "check": "tsc -p frontend",
-    "test": "node --experimental-strip-types --test frontend/tokens.test.mjs"
+    "test": "node --experimental-strip-types --test frontend/tokens.test.mjs frontend/expression.test.mjs"
   }
 }

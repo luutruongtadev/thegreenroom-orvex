@@ -11,6 +11,19 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
 )
 
+type scopeRequest struct {
+	Format, Source, Step string
+	Types                map[string]string
+}
+
+// evaluation separates compile errors, which the editor underlines, from
+// runtime errors such as a missing sample value.
+type evaluation struct {
+	Stage  string `json:",omitempty"`
+	Error  string `json:",omitempty"`
+	Result *bool  `json:",omitempty"`
+}
+
 type testExpression struct {
 	Language, Source string
 	Types            map[string]string
@@ -32,6 +45,24 @@ func modelerAPI(group *gin.RouterGroup, e *engine.Engine) {
 			return nil, err
 		}
 		return workflow.Native(graph)
+	}))
+	g.POST("/scope", post(func(ctx context.Context, t, _ string, r scopeRequest) ([]verify.Variable, error) {
+		return verify.Scope(verify.Source{Format: r.Format, Source: r.Source}, r.Types, r.Step)
+	}))
+	g.POST("/evaluate", post(func(ctx context.Context, t, _ string, r testExpression) (evaluation, error) {
+		program, err := (expression.Compiler{}).CompileCondition(expression.Expression{Language: r.Language, Source: r.Source}, r.Types)
+		if err != nil {
+			return evaluation{Stage: "compile", Error: err.Error()}, nil
+		}
+		vars, err := verify.Values(r.Variables, r.Types)
+		if err != nil {
+			return evaluation{Stage: "input", Error: err.Error()}, nil
+		}
+		result, err := program.Evaluate(ctx, vars)
+		if err != nil {
+			return evaluation{Stage: "evaluate", Error: err.Error()}, nil
+		}
+		return evaluation{Result: &result}, nil
 	}))
 	g.POST("/expression", post(func(ctx context.Context, t, _ string, r testExpression) (bool, error) {
 		vars, err := verify.Values(r.Variables, r.Types)

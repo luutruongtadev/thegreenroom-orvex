@@ -1,5 +1,7 @@
-import { Mapping, useBinding, writeBinding } from "./Mapping";
-import { useEffect, useRef, useState } from "react";
+import { Mapping, property, useBinding, writeBinding } from "./Mapping";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { OrvexExpressionEditor, type Evaluate } from "./ExpressionEditor";
+import type { Language, Scope, ScopeVar } from "./expression";
 import Modeler from "bpmn-js/lib/Modeler";
 import zeebe from "zeebe-bpmn-moddle/resources/zeebe.json";
 import type Canvas from "diagram-js/lib/core/Canvas";
@@ -21,13 +23,24 @@ type Props = {
   types: string;
   variables: string;
   simulated?: Record<string, unknown>;
+  final?: Record<string, unknown>;
   xml: string;
   attach: (ref: Connection | null) => void;
   onChange: () => void;
   onError: (s: string) => void;
-  test: (source: string, lang: string) => void;
+  scope: (step: string) => Promise<ScopeVar[]>;
+  evaluate: Evaluate;
+  onFocus?: (step?: string) => void;
   active?: string;
 };
+// Variables are resolved where the token waits: before a task, or at the
+// gateway that owns an outgoing condition.
+export function focusOf(node?: Element) {
+  const bo = node?.businessObject;
+  if (!bo || bo.$type === "bpmn:Process") return undefined;
+  if (bo.$type === "bpmn:SequenceFlow") return bo.sourceRef?.id as string;
+  return bo.id as string;
+}
 // Reserve room for the bpmn-js palette and top-right controls.
 function fit(canvas: Canvas) {
   const { inner, outer } = canvas.viewbox();
@@ -51,10 +64,13 @@ export function Editor({
   types,
   variables,
   simulated,
+  final,
   attach,
   onChange,
   onError,
-  test,
+  scope,
+  evaluate,
+  onFocus,
   active,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -89,8 +105,10 @@ export function Editor({
       select(canvas.getRootElement() as Element);
       m.on(
         "selection.changed",
-        ({ newSelection }: { newSelection: Element[] }) =>
-          select(newSelection[0] || (canvas.getRootElement() as Element)),
+        ({ newSelection }: { newSelection: Element[] }) => {
+          select(newSelection[0] || (canvas.getRootElement() as Element));
+          onFocus?.(focusOf(newSelection[0]));
+        },
       );
       m.on("commandStack.changed", () => {
         connection.changed = true;
@@ -159,7 +177,9 @@ export function Editor({
           types={types}
           variables={variables}
           simulated={simulated}
-          test={test}
+          final={final}
+          scope={scope}
+          evaluate={evaluate}
           error={onError}
         />
       )}
@@ -167,22 +187,34 @@ export function Editor({
   );
 }
 
+function json(raw: string) {
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
 function Properties({
   model,
   node,
-  test,
+  scope,
+  evaluate,
   error,
   types,
   variables,
   simulated,
+  final,
 }: {
   model: Modeler;
   node: Element;
-  test: Props["test"];
+  scope: Props["scope"];
+  evaluate: Evaluate;
   error: Props["onError"];
   types: string;
   variables: string;
   simulated?: Record<string, unknown>;
+  final?: Record<string, unknown>;
 }) {
   const bo = node.businessObject;
   const binding = useBinding(bo);
@@ -198,14 +230,60 @@ function Properties({
     (x: { $type: string }) => x.$type === "bpmn:TimerEventDefinition",
   );
   const [expr, setExpr] = useState<string>(bo.conditionExpression?.body || "");
-  const [lang, setLang] = useState<string>(
-    bo.conditionExpression?.language ||
-      model.getDefinitions().expressionLanguage ||
-      (bo.conditionExpression?.body?.trim().startsWith("=") ? "feel" : "cel"),
-  );
+  const [lang, setLang] = useState<Language>(() => {
+    const l = String(
+      bo.conditionExpression?.language ||
+        model.getDefinitions().expressionLanguage ||
+        (bo.conditionExpression?.body?.trim().startsWith("=") ? "feel" : "cel"),
+    ).toLowerCase();
+    return l === "feel" ? "feel" : "cel";
+  });
   const flow =
     bo.$type === "bpmn:SequenceFlow" &&
     bo.sourceRef?.$type === "bpmn:ExclusiveGateway";
+  const [isDefault, setDefault] = useState(
+    () => flow && bo.sourceRef.default === bo,
+  );
+  const at = focusOf(node);
+  const [resolved, setResolved] = useState<ScopeVar[]>();
+  const [scopeError, setScopeError] = useState("");
+  useEffect(() => {
+    if (!at || !(flow || bindable)) return;
+    let live = true;
+    scope(at)
+      .then((v) => live && setResolved(v))
+      .catch((e) => live && setScopeError(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [at]);
+  const context = useMemo((): Scope => {
+    const registry = model.get<{ getAll: () => Element[] }>("elementRegistry");
+    const labels: Record<string, string> = {};
+    for (const e of registry.getAll())
+      if (e.businessObject?.name) labels[e.id] = e.businessObject.name;
+    // Without a resolvable graph, fall back to declarations only.
+    const declared = {
+      ...property(
+        model
+          .getDefinitions()
+          .rootElements?.find(
+            (r: { $type: string }) => r.$type === "bpmn:Process",
+          ) || {},
+        "variables",
+      ),
+      ...json(types),
+    };
+    const vars =
+      resolved ||
+      Object.entries(declared).map(([Path, Type]) => ({
+        Path,
+        Type: String(Type),
+        Status: "available",
+        Sources: ["Process"],
+      }));
+    return { vars, labels, sample: json(variables), simulated: final };
+  }, [resolved, types, variables, final]);
   function apply(form: HTMLFormElement) {
     const data = new FormData(form);
     const modeling = model.get<Modeling>("modeling");
@@ -245,7 +323,6 @@ function Properties({
       props.eventDefinitions = [def];
     }
     if (flow) {
-      const isDefault = data.has("default");
       if (!isDefault && expr.trim()) {
         const condition = moddle.create("bpmn:FormalExpression", {
           body: expr,
@@ -305,9 +382,9 @@ function Properties({
         <Mapping
           node={node}
           b={binding}
-          types={types}
           variables={variables}
           simulated={simulated}
+          scope={context}
         />
       )}
       {timer && bo.$type === "bpmn:IntermediateCatchEvent" && (
@@ -330,25 +407,42 @@ function Properties({
           <label>
             <input
               type="checkbox"
-              name="default"
-              defaultChecked={bo.sourceRef.default === bo}
+              checked={isDefault}
+              onChange={(e) => setDefault(e.target.checked)}
             />{" "}
             Default flow
           </label>
-          <label>
-            Language
-            <select value={lang} onChange={(e) => setLang(e.target.value)}>
-              <option value="cel">CEL</option>
-              <option value="feel">FEEL</option>
-            </select>
-          </label>
-          <label>
-            Condition
-            <textarea value={expr} onChange={(e) => setExpr(e.target.value)} />
-          </label>
-          <button type="button" onClick={() => test(expr, lang)}>
-            Test condition
-          </button>
+          <OrvexExpressionEditor
+            label="Condition"
+            mode="condition"
+            value={expr}
+            onChange={setExpr}
+            language={lang}
+            onLanguage={(l) => {
+              setLang(l);
+              document
+                .querySelector(".properties")
+                ?.setAttribute("data-pending", "true");
+            }}
+            scope={context}
+            evaluate={evaluate}
+            disabled={isDefault}
+            placeholder="amount > 10000000 · Ctrl+Space"
+            note={
+              isDefault ? (
+                <small className="exprNote">
+                  The default flow runs when no other condition matches. Its
+                  condition is ignored on Apply.
+                </small>
+              ) : (
+                scopeError && (
+                  <small className="exprNote">
+                    Showing declared variables only · {scopeError}
+                  </small>
+                )
+              )
+            }
+          />
         </>
       )}
       <button className="cds--btn">Apply properties</button>

@@ -145,3 +145,161 @@
     grid-template-columns: minmax(0, 1fr) 310px;
   }
 }
+
+/* OrvexExpressionEditor */
+.orvexExpr {
+  min-width: 0;
+  color: #14243e;
+}
+.orvexExpr .exprHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.orvexExpr .exprHead select {
+  width: auto;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.orvexExpr .exprHost {
+  background: #fff;
+  border: 1px solid #8d97a8;
+  border-radius: 2px;
+  margin-top: 5px;
+}
+.orvexExpr.condition .exprHost {
+  margin-top: 0;
+}
+.orvexExpr .cm-editor {
+  font:
+    13px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.orvexExpr .cm-editor.cm-focused {
+  outline: 2px solid var(--teal, #0f62fe);
+  outline-offset: -1px;
+}
+.orvexExpr .cm-content {
+  padding: 5px 2px;
+}
+.orvexExpr.condition .cm-content {
+  min-height: 52px;
+}
+.orvexExpr.disabled .exprHost {
+  background: #eef1f5;
+  opacity: 0.6;
+}
+.orvexExpr .cm-lintRange-error {
+  background-image: none;
+  text-decoration: underline wavy #da1e28;
+}
+.orvexExpr .cm-lintRange-warning {
+  background-image: none;
+  text-decoration: underline wavy #b28600;
+}
+.exprNote {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.exprResult {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-left: 3px solid #8d97a8;
+  background: #f2f4f8;
+  font-size: 12px;
+}
+.exprResult.yes {
+  border-color: #24a148;
+  background: #eefbf2;
+}
+.exprResult.yes strong {
+  color: #198038;
+}
+.exprResult.no {
+  border-color: #6f6f6f;
+}
+.exprResult.bad {
+  border-color: #da1e28;
+  background: #fff5f6;
+}
+.exprResult small {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #a2191f;
+  margin-top: 3px;
+}
+.exprResult table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+.exprResult td {
+  padding: 2px 6px 2px 0;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.exprResult td:first-child {
+  font-family: ui-monospace, monospace;
+}
+.exprResult td:nth-child(2),
+.exprResult td:last-child {
+  color: var(--muted);
+}
+.modeler .playground {
+  flex: 1 1 100%;
+  max-width: 720px;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  font:
+    12.5px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  min-width: 300px;
+  max-width: min(440px, 90vw);
+}
+.cm-tooltip-autocomplete ul li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 3px 8px !important;
+}
+.cm-tooltip-autocomplete .cm-completionLabel {
+  flex: 0 1 auto;
+}
+.cm-tooltip-autocomplete .cm-completionDetail {
+  font-style: normal;
+  color: #0072c3;
+  margin-left: 0;
+  min-width: 46px;
+}
+.cm-orvexSource {
+  margin-left: auto;
+  color: #6f6f6f;
+  font-family: system-ui, sans-serif;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.cm-orvexOff {
+  opacity: 0.55;
+}
+.cm-orvexOff .cm-orvexSource {
+  color: #a2191f;
+}
+.cm-orvexPartial .cm-orvexSource {
+  color: #8e6a00;
+}
+.cm-tooltip-autocomplete
+  ul
+  li[aria-selected]
+  :is(.cm-orvexSource, .cm-completionDetail) {
+  color: inherit;
+}

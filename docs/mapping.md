@@ -7,7 +7,7 @@ Mở [Modeler](http://localhost:8788/modeler), chọn **Mapping sample → Visua
 ![Modeler với hai nhánh và bước Review](screenshots/mapping.png)
 
 - Chọn nền sơ đồ để khai báo **Process variables**. Chọn task để sửa **Inputs**, **Result types** hoặc **Form fields**, **Outputs** và **Assignee**. Nhấn **Apply properties** trước khi đổi lựa chọn.
-- Gõ tên biến vào Source để xem gợi ý từ schema và các task trước. Một nhánh có thể bị bỏ qua khi chạy. Gợi ý chỉ cho biết nguồn có thể có. **Input preview** dùng dữ liệu mẫu đang nhập. **Simulated input** phản ánh ca đã chạy, bao gồm output của các bước trước.
+- Gõ tên biến vào Source hoặc nhấn Ctrl + Space để xem gợi ý theo vị trí của task. Xem [Smart Expression Editor](expression.md) để biết ý nghĩa từng trạng thái. **Input preview** dùng dữ liệu mẫu đang nhập. **Simulated input** phản ánh ca đã chạy, bao gồm output của các bước trước.
 - **Validate** trong Modeler kiểm tra cấu trúc, khai báo, kiểu mapping và chính sách tenant. Các lệnh CLI validate và simulate cũ chỉ kiểm tra cấu trúc. Dùng Verify để kiểm tra dữ liệu thực tế của từng ca.
 
 ## Hợp đồng dữ liệu

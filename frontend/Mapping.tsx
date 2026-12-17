@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Element } from "bpmn-js/lib/model/Types";
+import { OrvexExpressionEditor } from "./ExpressionEditor";
+import type { Mode, Scope } from "./expression";
 
 type BO = Element["businessObject"];
 type Pair = [string, string];
 type Rule = { target: string; source: string };
 const extension = (bo: BO, name: string) =>
   bo.extensionElements?.values?.find((e: BO) => e.$type === "zeebe:" + name);
-function property(bo: BO, name: string): Record<string, string> {
+export function property(bo: BO, name: string): Record<string, string> {
   const value = extension(bo, "Properties")?.properties?.find(
     (p: BO) => p.name === "orvex." + name,
   )?.value;
@@ -108,28 +110,22 @@ export function writeBinding(bo: BO, b: Binding, m: Factory, worker?: BO) {
 export function Mapping({
   node,
   b,
-  types,
   variables,
   simulated,
+  scope,
 }: {
   node: Element;
   b: Binding;
-  types: string;
   variables: string;
   simulated?: Record<string, unknown>;
+  scope: Scope;
 }) {
   const bo = node.businessObject;
-  const tips = new Map<string, string>();
-  const seen = new Set<string>();
-  function upstream(n: Element) {
-    if (seen.has(n.id)) return;
-    seen.add(n.id);
-    for (const [k] of rules(n.businessObject, "output")) tips.set(k, n.id);
-    for (const edge of n.incoming || [])
-      if (edge.source) upstream(edge.source as Element);
-  }
-  for (const edge of node.incoming || [])
-    if (edge.source) upstream(edge.source as Element);
+  // Output sources read the task's own result or form fields.
+  const results = useMemo(
+    (): Scope => ({ ...scope, fields: b.schema }),
+    [scope, b.schema],
+  );
   function parse(raw: string) {
     try {
       return JSON.parse(raw) || {};
@@ -138,11 +134,6 @@ export function Mapping({
     }
   }
   const vars = parse(variables);
-  const schema = {
-    ...property(bo.$parent || bo, "variables"),
-    ...parse(types),
-  };
-  const names = [...new Set([...tips.keys(), ...Object.keys(schema)])];
   const preview: Record<string, unknown> = Object.create(null);
   for (const [k, v] of b.inputs) {
     const value = v
@@ -172,7 +163,7 @@ export function Mapping({
     title: string,
     pairs: Pair[],
     set: (p: Pair[]) => void,
-    list?: string,
+    list?: Mode,
   ) => (
     <div className="mappingRows">
       <div>
@@ -195,21 +186,34 @@ export function Mapping({
         return (
           <fieldset key={i}>
             {list && (
-              <input
-                placeholder="Source"
-                aria-label={title + " source"}
-                list={list}
+              <OrvexExpressionEditor
+                label={title + " source"}
+                placeholder={
+                  list === "result" ? "Result field" : "= customer.id"
+                }
+                mode={list}
+                scope={list === "result" ? results : scope}
                 value={v}
-                onChange={(e) => update([k, e.target.value])}
+                onChange={(x) => update([k, x])}
               />
             )}
-            <input
-              placeholder={list ? "Target" : "Field name"}
-              list={list === "results" ? "variables" : undefined}
-              aria-label={title + " target"}
-              value={k}
-              onChange={(e) => update([e.target.value, v])}
-            />
+            {list === "result" ? (
+              <OrvexExpressionEditor
+                label={title + " target"}
+                placeholder="Process variable"
+                mode="target"
+                scope={scope}
+                value={k}
+                onChange={(x) => update([x, v])}
+              />
+            ) : (
+              <input
+                placeholder={list ? "Target" : "Field name"}
+                aria-label={title + " target"}
+                value={k}
+                onChange={(e) => update([e.target.value, v])}
+              />
+            )}
             {!list && (
               <select
                 aria-label="Field type"
@@ -248,31 +252,20 @@ export function Mapping({
     return rows("Process variables", b.schema, b.setSchema);
   return (
     <>
-      <datalist id="variables">
-        {names.map((n) => (
-          <option key={n} value={n}>
-            {tips.get(n) || schema[n]}
-          </option>
-        ))}
-      </datalist>
-      <datalist id="results">
-        {b.schema.map(([k, v], i) => (
-          <option key={i} value={k}>
-            {v}
-          </option>
-        ))}
-      </datalist>
       {b.field === "form" && (
         <label>
           Assignee
-          <input
+          <OrvexExpressionEditor
+            label="Assignee"
             placeholder="Subject or = reviewer"
+            mode="assignee"
+            scope={scope}
             value={b.assignee}
-            onChange={(e) => b.assign(e.target.value)}
+            onChange={b.assign}
           />
         </label>
       )}
-      {rows("Inputs", b.inputs, b.setInputs, "variables")}
+      {rows("Inputs", b.inputs, b.setInputs, "path")}
       <details open>
         <summary>Input preview</summary>
         <pre>{JSON.stringify(b.inputs.length ? preview : vars, null, 2)}</pre>
@@ -288,7 +281,7 @@ export function Mapping({
         b.schema,
         b.setSchema,
       )}
-      {rows("Outputs", b.outputs, b.setOutputs, "results")}
+      {rows("Outputs", b.outputs, b.setOutputs, "result")}
     </>
   );
 }

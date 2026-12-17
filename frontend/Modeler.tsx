@@ -1,8 +1,10 @@
 import review from "../examples/review.yaml?raw";
 import sample from "../examples/review-suite.json";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Session } from "./api";
 import { Editor, type Connection } from "./Canvas";
+import { OrvexExpressionEditor, type Evaluate } from "./ExpressionEditor";
+import type { Language, Scope, ScopeVar } from "./expression";
 import { encodeNative, type Draft, type Format, type Native } from "./convert";
 import invoice from "../examples/payment.bpmn?raw";
 import order from "../examples/verify/before.yaml?raw";
@@ -121,7 +123,10 @@ export default function Modeler({ offline }: { offline: boolean }) {
   }, [revision, panel, draft, tab, key]);
   const [result, report] = useState<Report>();
   const [expression, setExpression] = useState("amount > 10000000"),
-    [language, setLanguage] = useState("cel");
+    [language, setLanguage] = useState<Language>("cel");
+  const [focus, setFocus] = useState<string>();
+  const [focusVars, setFocusVars] = useState<ScopeVar[]>();
+  const [focusError, setFocusError] = useState("");
   const cache = useRef<Partial<Record<Format, string>>>({});
   const storage = "orvex-draft:" + tenant;
   useEffect(() => {
@@ -321,18 +326,60 @@ export default function Modeler({ offline }: { offline: boolean }) {
             " violations",
     );
   }
-  async function test(expr = expression, lang = language) {
-    setExpression(expr);
-    setLanguage(lang);
-    setPanel("Condition");
-    const result = await api<boolean>("/modeler/expression", {
-      Language: lang,
-      Source: expr,
-      Types: object(types),
-      Variables: object(variables),
-    });
-    say("Condition evaluated to " + String(result).toUpperCase());
+  // Serialize without the Apply check so the scope follows the diagram.
+  async function snapshot(): Promise<Draft> {
+    if (tab === "Visual" && canvas.current) {
+      const { xml } = await canvas.current.model.saveXML();
+      if (xml) return { Format: ".bpmn", Source: xml };
+    }
+    return draft;
   }
+  const loose = (raw: string) => {
+    try {
+      return object(raw);
+    } catch {
+      return {};
+    }
+  };
+  async function scopeAt(step: string) {
+    const d = await snapshot();
+    return api<ScopeVar[]>("/modeler/scope", {
+      Format: d.Format,
+      Source: d.Source,
+      Step: step,
+      Types: loose(types),
+    });
+  }
+  const evaluate: Evaluate = (request) => api("/modeler/evaluate", request);
+  const final = result?.Cases.find((c) => c.After.Path === path)?.After
+    .Variables;
+  useEffect(() => {
+    if (panel !== "Condition") return;
+    setFocusVars(undefined);
+    setFocusError("");
+    if (!focus) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      scopeAt(focus)
+        .then((v) => live && setFocusVars(v))
+        .catch((e) => live && setFocusError(String(e)));
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [panel, focus, revision, types, tab, key]);
+  const playground = useMemo((): Scope => {
+    const vars =
+      focusVars ||
+      Object.entries(loose(types)).map(([Path, Type]) => ({
+        Path,
+        Type: String(Type),
+        Status: "available",
+        Sources: ["Process"],
+      }));
+    return { vars, sample: loose(variables), simulated: final };
+  }, [focusVars, types, variables, final]);
   const field = (title: string, value: string, set: (s: string) => void) => (
     <label>
       {title}
@@ -499,12 +546,15 @@ export default function Modeler({ offline }: { offline: boolean }) {
               result?.Cases.find((c) => c.After.Path === path)?.After.Inputs
             }
             variables={variables}
+            final={final}
             xml={draft.Source}
             attach={(v) => (canvas.current = v)}
             onChange={change}
             onError={fail}
             active={path[index]}
-            test={(x, l) => run(() => test(x, l))}
+            scope={scopeAt}
+            evaluate={evaluate}
+            onFocus={setFocus}
           />
         ) : (
           <textarea
@@ -572,18 +622,27 @@ export default function Modeler({ offline }: { offline: boolean }) {
             </>
           )}
           {panel === "Condition" && (
-            <>
-              <select
-                aria-label="Test language"
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-              >
-                <option value="cel">CEL</option>
-                <option value="feel">FEEL</option>
-              </select>
-              {field("Expression", expression, setExpression)}
-              <button onClick={() => run(() => test())}>Evaluate</button>
-            </>
+            <div className="playground">
+              <OrvexExpressionEditor
+                label="Expression playground"
+                mode="condition"
+                value={expression}
+                onChange={setExpression}
+                language={language}
+                onLanguage={setLanguage}
+                scope={playground}
+                evaluate={evaluate}
+                placeholder="amount > 10000000 · Ctrl+Space"
+                note={
+                  <small className="exprNote">
+                    {focus && tab === "Visual"
+                      ? "Variables available at " + focus + "."
+                      : "Select a task or gateway in Visual to check variables at that step. Showing Variable types."}{" "}
+                    {focusError && "Scope unavailable: " + focusError}
+                  </small>
+                }
+              />
+            </div>
           )}
           {panel === "Test suite" && (
             <>

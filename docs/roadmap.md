@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách.
+**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -38,6 +38,7 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.7.6 · Operations | Lineage và diff | Tra task, actor, revision, giá trị cũ và mới |
 | 5.8 · Multi-token | Fork và join trên DAG, lease riêng | Restart, hoàn tất đồng thời, chặn ghi trùng |
 | 5.9 · User Task | Form có kiểu, assignee theo subject hoặc biến | Giới hạn Inbox, xem và duyệt đúng người |
+| 5.10 · Smart Expression Editor | CodeMirror 6 cho Condition, Mapping, Assignee và Playground. Gợi ý biến, thuộc tính và toán tử theo kiểu, phạm vi theo vị trí từ IR, đánh giá trực tiếp | Biến của bước chưa chạy hoặc nhánh khác bị đánh dấu. Default flow khóa Condition. Lỗi CEL được gạch đúng vị trí |
 | 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine
