@@ -83,9 +83,21 @@ func camunda7Action(kind, feature, value string, element bool) (status, action s
 			return "needs-review", "Register an Orvex worker for the literal topic. Verify its input, output, retries and idempotency."
 		}
 		return "needs-change", "Use a literal external-task topic with camunda:type=\"external\" and register the corresponding Orvex worker."
-	case "class", "delegateExpression", "expression", "executionListener", "taskListener", "script":
+	case "class", "delegateExpression":
+		if kind == "serviceTask" && !element {
+			return "needs-change", "Verify can simulate this Java handler with an explicit mock keyed by task ID. Port it to a worker before deployment."
+		}
+		fallthrough
+	case "expression", "executionListener", "taskListener", "script":
 		return "needs-change", "Port the Java or script behavior to an idempotent worker or explicit task. Capture variable writes and verify behavior on staging."
-	case "formKey", "formRef", "formData", "assignee", "candidateGroups", "candidateUsers", "dueDate", "followUpDate", "priority":
+	case "assignee", "candidateGroups", "candidateUsers":
+		if kind == "userTask" && !element && strings.TrimSpace(value) != "" && !strings.ContainsAny(value, "{}=") {
+			return "needs-review", "Literal assignment is supported. Check identities and candidate membership in your tenant."
+		}
+		return "needs-change", "Map the dynamic assignment to a supported identity binding."
+	case "formKey":
+		return "needs-change", "Verify skips static form keys with a warning. Provide form values in the suite and migrate the form before deployment."
+	case "formRef", "formData", "dueDate", "followUpDate", "priority":
 		return "needs-change", "Migrate the form and assignment settings to Orvex form and identity mappings. Test who can see and complete the task."
 	case "inputOutput", "inputParameter", "outputParameter":
 		return "needs-change", "Rewrite the mapping with declared variable types and test the exact worker payload and result."

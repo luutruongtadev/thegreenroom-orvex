@@ -6,11 +6,13 @@
 
 | Mốc | Phạm vi đã triển khai | Giới hạn |
 |---|---|---|
-| 2.1 | [Đối chứng Camunda 7 và Zeebe](verify-compatibility.md), bốn trạng thái kết quả, chạy lại case tự sinh | Quét 154 file, đối chứng trực tiếp 10 file công khai và một quy trình DMN mẫu |
+| 2.1 | [Đối chứng Camunda 7 và Zeebe](verify-compatibility.md), bốn trạng thái kết quả, chạy lại case tự sinh | Thử deploy 154 file, đối chứng thực thi 24 file công khai và một quy trình DMN mẫu |
 | 2.2 | [Soạn case trên Modeler](verify.md#visual-cases-and-regression), chọn điểm đầu và cuối, mock, assertion, nhập và xuất suite | Case phức tạp vẫn dùng JSON |
 | 2.3 | Tô màu thay đổi trên BPMN, liệt kê case liên quan, giải thích khoảng giá trị đổi nhánh | Giải thích tự động cho ngưỡng số nguyên đơn giản |
 
-Ưu tiên tiếp theo là kiểm chứng trên quy trình của đội dùng Camunda và đánh giá nhu cầu phát lại lịch sử đã ẩn dữ liệu nhạy cảm. Phase 6 vẫn tạm hoãn.
+Đã [phân loại 145 file bị chặn](verify-compatibility.md#compatibility-follow-up-on-the-145-blocked-files). 11 file chạy ngay, 18 file cần mock, 70 file còn thiếu tính năng và 46 file bị engine đối chứng từ chối trong cấu hình thử nghiệm.
+
+Trước Verify 2.4 Production Replay, ưu tiên kiểm chứng 70 trường hợp thiếu tính năng trên quy trình khách hàng. Phân biệt compensation (17 file), multi-instance (7 file) và thuộc tính Camunda (6 file) theo lỗi đầu tiên. Không tự động bỏ qua hành vi chưa hỗ trợ để tăng tỷ lệ PASS. Phase 6 vẫn tạm hoãn.
 
 ## Ba sản phẩm dùng chung một lõi
 

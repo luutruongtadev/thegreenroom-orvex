@@ -1,12 +1,16 @@
 package verify
 
 import (
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/bpmn"
 )
 
 const (
@@ -19,6 +23,10 @@ const (
 // Blocked runs never convey a successful verdict. Distinguish unsupported
 // model constructs from incomplete inputs, invalid assertions and timeouts.
 func Blocked(err error) string {
+	var syntax *xml.SyntaxError
+	if errors.As(err, &syntax) || errors.Is(err, ErrMissingMock) || errors.Is(err, bpmn.ErrNoExecutable) {
+		return Inconclusive
+	}
 	text := strings.ToLower(err.Error())
 	for _, word := range []string{"unsupported", "not supported", "not implemented", "only supports", "only a single decision table"} {
 		if strings.Contains(text, word) {
@@ -132,4 +140,30 @@ func (r *Result) verdict(policies []Policy) {
 			mark(id)
 		}
 	}
+}
+
+// Diagnostic describes local evidence only. Compatibility with a given
+// Camunda version requires an independent deployment check.
+type Diagnostic struct {
+	Status  string
+	Reason  string
+	Hint    string
+	Message string `json:"error"`
+}
+
+func Diagnose(err error) Diagnostic {
+	d := Diagnostic{Status: Blocked(err), Reason: "REVIEW", Hint: "Check the model, inputs and suite against the diagnostic.", Message: err.Error()}
+	var syntax *xml.SyntaxError
+	switch {
+	case errors.As(err, &syntax):
+		d.Status = Inconclusive
+		d.Reason, d.Hint = "INVALID_XML", "Fix the XML syntax before testing workflow behavior."
+	case errors.Is(err, bpmn.ErrNoExecutable):
+		d.Reason, d.Hint = "NO_EXECUTABLE", "Select a model with an executable process."
+	case errors.Is(err, ErrMissingMock):
+		d.Reason, d.Hint = "NEEDS_MOCK", "Supply an explicit mock for the indicated task or message with representative outputs."
+	case d.Status == Unsupported:
+		d.Reason, d.Hint = "UNSUPPORTED_FEATURE", "Check the Verify profile and validate deployment separately on the target engine."
+	}
+	return d
 }

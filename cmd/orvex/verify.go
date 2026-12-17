@@ -173,9 +173,10 @@ func verifyCLI(args []string) (result error) {
 	r, err := verify.Compare(context.Background(), req)
 	if err != nil {
 		if !*summary && !*html {
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"Status": r.Status, "error": err.Error()})
+			_ = json.NewEncoder(os.Stdout).Encode(verify.Diagnose(err))
 		}
-		return fmt.Errorf("%s: %w", r.Status, err)
+		d := verify.Diagnose(err)
+		return fmt.Errorf("%s [%s]: %w. %s", d.Status, d.Reason, err, d.Hint)
 	}
 	if reportStatus := r.Metrics; r.Violations == 0 && (reportStatus.Branch.Total > 0 && reportStatus.Branch.Percent < *branch || reportStatus.Node.Total > 0 && reportStatus.Node.Percent < *node || reportStatus.Flow.Total > 0 && reportStatus.Flow.Percent < *flow) {
 		r.Status = verify.Fail
@@ -189,6 +190,12 @@ func verifyCLI(args []string) (result error) {
 			}
 		}
 		for _, c := range r.Cases {
+			for _, warning := range c.Before.Warnings {
+				fmt.Println(c.ID, "before warning:", warning)
+			}
+			for _, warning := range c.After.Warnings {
+				fmt.Println(c.ID, "after warning:", warning)
+			}
 			for _, a := range c.Asserts {
 				fmt.Printf("%s %s %s = %s\n", c.ID, a.Version, a.Expr, a.Actual)
 			}
@@ -229,7 +236,7 @@ func verifyCLI(args []string) (result error) {
 func verifyHTTP(c *gin.Context) {
 	var req verify.Request
 	if err := decode(http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20), &req); err != nil {
-		c.JSON(400, gin.H{"error": err.Error(), "Status": verify.Blocked(err)})
+		c.JSON(400, verify.Diagnose(err))
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
@@ -242,7 +249,7 @@ func verifyHTTP(c *gin.Context) {
 	if c.Query("generate") == "1" {
 		suite, err := verify.Generate(ctx, req)
 		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error(), "Status": verify.Blocked(err)})
+			c.JSON(400, verify.Diagnose(err))
 			return
 		}
 		c.JSON(200, suite)
@@ -250,7 +257,7 @@ func verifyHTTP(c *gin.Context) {
 	}
 	report, err := verify.Compare(ctx, req)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error(), "Status": verify.Blocked(err)})
+		c.JSON(400, verify.Diagnose(err))
 		return
 	}
 	if c.Query("html") == "1" {

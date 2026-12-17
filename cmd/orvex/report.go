@@ -23,6 +23,7 @@ body{max-width:1040px;margin:4% auto;padding:0 24px;color:#172941;font:16px/1.5 
 <h2>Coverage</h2><pre>{{.Summary}}</pre><h2>Model differences</h2>{{range .Impacts}}{{if .Explanation}}<p>{{.Explanation}} {{join .Cases ", "}}</p>{{end}}{{end}}<pre>{{pretty .Differences}}</pre>
 <small>{{.Scope}}</small>
 {{range .Cases}}<details {{if or .Changed .After.Missing}}open{{end}}><summary><strong>{{.ID}}</strong> {{if .After.Missing}}<b class="bad">Missing {{join .After.Missing ", "}}</b>{{else if .Changed}}Changed{{else}}Unchanged{{end}} {{if .MappingChanged}}· mapping changed{{end}}</summary>
+{{range .Before.Warnings}}<p>Before warning · {{.}}</p>{{end}}{{range .After.Warnings}}<p>After warning · {{.}}</p>{{end}}
 {{range .Asserts}}<p>{{.Version}} · {{if .Pass}}PASS{{else}}<b class="bad">FAIL</b>{{end}} · <code>{{.Expr}}</code> · {{.Actual}}</p>{{end}}<p>Before · {{join .Before.Path " → "}}<br>After · {{join .After.Path " → "}}</p>
 <details><summary>Variables, decisions and task payloads</summary><pre>{{pretty .}}</pre></details></details>{{end}}
 <h2>Untested routes</h2><pre>{{pretty .Untested}}</pre><h2>Static findings</h2><pre>{{pretty .Findings}}</pre>{{end}}

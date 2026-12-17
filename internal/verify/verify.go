@@ -3,6 +3,7 @@ package verify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -14,6 +15,8 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
 )
+
+var ErrMissingMock = errors.New("missing mock")
 
 type Source struct {
 	Format, Source string
@@ -126,7 +129,8 @@ type route struct {
 	test expression.Condition
 }
 type Program struct {
-	scenario Case
+	previewWarnings []string
+	scenario        Case
 
 	captureVisits bool
 	checkpoints   map[string][]Policy
@@ -153,7 +157,14 @@ func Compile(src Source, types map[string]string) (Program, error) {
 }
 
 func compile(src Source, types map[string]string, simulateCycles bool) (Program, error) {
-	g, err := workflow.ParseWith(strings.NewReader(src.Source), src.Format, src.Decisions, types)
+	var warnings []string
+	var g *ir.Workflow
+	var err error
+	if simulateCycles {
+		g, err = workflow.ParseForVerify(strings.NewReader(src.Source), src.Format, src.Decisions, types, &warnings)
+	} else {
+		g, err = workflow.ParseWith(strings.NewReader(src.Source), src.Format, src.Decisions, types)
+	}
 	if err != nil {
 		return Program{}, err
 	}
@@ -178,7 +189,7 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 		return Program{}, err
 	}
 	types = schema
-	m := Program{plan: p, routes: map[string][]route{}, rules: map[string][]route{}, Types: types, Degree: map[string]int{}}
+	m := Program{previewWarnings: warnings, plan: p, routes: map[string][]route{}, rules: map[string][]route{}, Types: types, Degree: map[string]int{}}
 	m.scopeMap, m.events, m.opens, m.closes, m.trigger = map[string]ir.Scope{}, map[string][]*ir.Step{}, map[string]string{}, map[string]string{}, map[string]*ir.Step{}
 	for _, sc := range p.Scopes {
 		m.scopeMap[sc.ID] = sc
@@ -341,7 +352,7 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 const cyclicStepLimit = 1000
 
 func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
-	t := Trace{Now: now, Outputs: map[string]map[string]any{}, Inputs: map[string]map[string]any{}}
+	t := Trace{Warnings: slices.Clone(m.previewWarnings), Now: now, Outputs: map[string]map[string]any{}, Inputs: map[string]map[string]any{}}
 	vars = maps.Clone(vars)
 	delete(vars, "now")
 	branches := Branches{}
@@ -431,13 +442,13 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			case "serviceTask":
 				key = s.Worker
 				if _, ok := mocks[key]; !ok && !m.hasMock(s.ID) && !m.nodeDefault(s.ID, mocks) || key == "" {
-					return t, fmt.Errorf("%s: missing mock for %q", s.ID, s.Worker)
+					return t, fmt.Errorf("%s: %w for %q", s.ID, ErrMissingMock, s.Worker)
 				}
 			case "message":
 				// A message mock says when it arrives and what it carries.
 				key = s.Message
 				if _, ok := mocks[key]; !ok {
-					return t, fmt.Errorf("%s: missing mock for message %q", s.ID, s.Message)
+					return t, fmt.Errorf("%s: %w for message %q", s.ID, ErrMissingMock, s.Message)
 				}
 			}
 			mock := mocks[key]

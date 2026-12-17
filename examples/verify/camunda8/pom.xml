@@ -2,6 +2,8 @@
  <modelVersion>4.0.0</modelVersion>
  <groupId>org.orvex.examples</groupId><artifactId>zeebe-reference</artifactId><version>1</version>
  <dependencies>
+   <!-- Match zeebe-bpmn-model. Maven otherwise selects 7.19 and validation crashes. -->
+   <dependency><groupId>org.camunda.bpm.model</groupId><artifactId>camunda-xml-model</artifactId><version>7.22.0</version></dependency>
    <dependency><groupId>io.camunda</groupId><artifactId>zeebe-process-test-extension</artifactId><version>8.7.0</version></dependency>
  </dependencies>
 </project>

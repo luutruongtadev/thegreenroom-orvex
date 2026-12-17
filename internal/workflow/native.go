@@ -29,6 +29,9 @@ func Compile(r io.Reader, format string) (*ir.Plan, error) {
 }
 
 func Parse(r io.Reader, format string) (*ir.Workflow, error) {
+	return parseSource(r, format, nil)
+}
+func parseSource(r io.Reader, format string, warnings *[]string) (*ir.Workflow, error) {
 	switch strings.ToLower(format) {
 	case ".yaml", ".yml", "application/yaml", "application/x-yaml", "text/yaml":
 	case ".json", "application/json":
@@ -41,6 +44,9 @@ func Parse(r io.Reader, format string) (*ir.Workflow, error) {
 		}
 		r = bytes.NewReader(data)
 	default:
+		if warnings != nil {
+			return bpmn.ParseForVerify(r, warnings)
+		}
 		return bpmn.Parse(r)
 	}
 	return parseNative(r)
@@ -350,7 +356,14 @@ func declarations(n *yaml.Node) (map[string]string, error) {
 // ParseWith parses a workflow and links the decisions it calls from the
 // given DMN documents. types adds declarations made outside the workflow.
 func ParseWith(r io.Reader, format string, decisions []string, types map[string]string) (*ir.Workflow, error) {
-	g, err := Parse(r, format)
+	return parseLinked(r, format, decisions, types, nil)
+}
+
+func ParseForVerify(r io.Reader, format string, decisions []string, types map[string]string, warnings *[]string) (*ir.Workflow, error) {
+	return parseLinked(r, format, decisions, types, warnings)
+}
+func parseLinked(r io.Reader, format string, decisions []string, types map[string]string, warnings *[]string) (*ir.Workflow, error) {
+	g, err := parseSource(r, format, warnings)
 	if err != nil {
 		return nil, err
 	}

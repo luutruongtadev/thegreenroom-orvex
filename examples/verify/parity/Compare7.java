@@ -35,12 +35,18 @@ class Compare7 {
         var def=repo.createProcessDefinitionQuery().deploymentId(dep.getId()).singleResult();
         var id=engine.getRuntimeService().startProcessInstanceById(def.getId()).getId();
         var tasks=engine.getTaskService();
-        tasks.complete(tasks.createTaskQuery().processInstanceId(id).singleResult().getId());
+        var assignees = new ArrayList<String>();
+        for (int i = 0; i < 2; i++) {
+          var task = tasks.createTaskQuery().processInstanceId(id).singleResult();
+          if (task == null) break;
+          assignees.add(Objects.toString(task.getAssignee(), "-"));
+          tasks.complete(task.getId());
+        }
         var history=engine.getHistoryService();
         var path=history.createHistoricActivityInstanceQuery().processInstanceId(id).orderPartiallyByOccurrence().asc().list()
            .stream().map(a->a.getActivityId()).toList();
         var done=history.createHistoricProcessInstanceQuery().processInstanceId(id).finished().count()==1;
-        System.out.println("PUBLIC "+Path.of(file).getFileName()+" "+String.join(",",path)+" 0 "+done);
+        System.out.println("PUBLIC "+Path.of(file).getFileName()+" "+String.join(",",path)+" 0 "+done+" "+String.join(",",assignees));
       }
     } finally {ClockUtil.reset();engine.close();}
   }

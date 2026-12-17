@@ -7,7 +7,7 @@ def reference(engine, cp):
     files=[]
     if len(sys.argv)>4:
         manifest=Path("../../../scripts/verify/models.txt").read_text().splitlines()
-        for i in ([10,27,46,47,53] if engine=="7" else [56,60,62,146,149]):
+        for i in ([10,15,16,20,27,39,46,47,48,52,53] if engine=="7" else [56,57,60,61,62,78,88,132,143,145,146,149,152,153]):
             model=Path(sys.argv[4])/f"{i:03}.bpmn"
             if hashlib.sha256(model.read_bytes()).hexdigest()!=manifest[i].split()[0]:
                 raise ValueError(model)
@@ -30,10 +30,17 @@ def reference(engine, cp):
                     raise SystemExit("Invalid BPMNPlane incorrectly accepted")
                 print("Both rejected invalid diagram")
                 continue
+            workers = {"057.bpmn":["benchmark-task"], "061.bpmn":["benchmark-task"],
+                       "152.bpmn":["task"], "153.bpmn":["collect-money","fetch-items","ship-parcel"]}
+            mocks = {k:{} for k in workers.get(Path(file).name, [])}
+            suite.write_text(json.dumps({"cases":[{"id":"empty-input"}], "mocks":mocks}))
             candidate=json.loads(subprocess.check_output([binary,"verify",file,file,suite]))["Cases"][0]["After"]
             ended = (not candidate["Waiting"] and not candidate.get("Incident")
                      and candidate["Executions"][-1]["Kind"] == "endEvent")
             expected=[",".join(candidate["Path"]),str(candidate["Now"]),json.dumps(ended)]
+            if engine == "7":
+                expected.append(",".join(step["Assignee"] or "-" for step in candidate["Executions"]
+                                         if step["Kind"] == "userTask"))
             actual=public[Path(file).name]
             if expected!=actual:
                 raise SystemExit(f"Mismatch {file}: {expected} vs {actual}")

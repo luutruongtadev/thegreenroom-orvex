@@ -13,25 +13,50 @@ Read the top-level JSON `Status` and the diagnostic together. A completed case h
 
 Blocked status uses diagnostic text and may classify unfamiliar unsupported features as inconclusive. Both block the run. CLI argument and file errors before comparison can exit without JSON. Verify uses simulated workers and virtual time. It does not run Java delegates. An interrupted timer no longer satisfies `timerFired`.
 
-## Public BPMN smoke run
+## Compatibility follow-up on the 145 blocked files
 
-The [manifest](../scripts/verify/models.txt) pins raw GitHub paths and SHA-256 for 154 files (146 unique contents). This convenience sample mixes examples and engine test resources, including intentionally invalid files. [Per-file results](verify-corpus.csv) record one cold CLI process per file with the same source on both sides, empty input and no mocks or assertions. PASS here means only that this scenario ran. These counts cannot estimate customer model compatibility.
+[Current evidence by file](verify-triage.csv) · [Original smoke results at 67e25db](verify-corpus.csv) · [SHA-256 manifest](../scripts/verify/models.txt)
 
-| Source | Files | PASS | FAIL | UNSUPPORTED | INCONCLUSIVE |
-|---|---:|---:|---:|---:|---:|
-| camunda/camunda-bpm-examples | 54 | 5 | 0 | 45 | 4 |
-| camunda/camunda, Zeebe fixtures | 100 | 4 | 0 | 59 | 37 |
-| Total | 154 | 9 | 0 | 104 | 41 |
+We submitted **all 154 files** to their corresponding embedded engines for deployment, one resource per deployment. Camunda 7.24.0 with H2 accepted 53 of 54 and Zeebe 8.7.0 accepted 55 of 100. The Camunda 7 job executor was disabled. Deployment does not exercise delegates, services or business outcomes. Files include negative test fixtures and duplicates (146 distinct contents). Counts refer to files and do not predict adoption or production compatibility.
 
-Linux amd64, Go 1.24.6, sequential wall time including process startup and JSON output, excluding downloads. Nearest-rank p50 **13.08 ms**, p95 **24.63 ms** across all 154 attempts. Early rejections dominate. No load, throughput, memory or production claim follows from these times. The first diagnostics include 24 unsupported compensation definitions and 20 files where Verify expected one process with an ID.
+The original nine passing files still pass. Here is the disposition of the other 145.
+
+| Classification | C7 | C8 | How to act |
+|---|---:|---:|---|
+| EMPTY_PASS | 6 | 5 | Re-run with realistic business assertions. These eleven now run with empty input. |
+| NEEDS_MOCK | 14 | 4 | All eighteen passed a separate run with explicit empty task mocks. Supply realistic worker results. |
+| FEATURE_GAP | 28 | 42 | Deployment succeeded but Verify reported unsupported semantics. Extend Verify or migrate that element. |
+| XML_SCHEMA | 0 | 3 | Fix schema violations reported by the Camunda XML validator. |
+| NO_EXECUTABLE | 0 | 13 | Zeebe found no executable process. Check whether this was intended as a diagram only. |
+| PLUGIN_REQUIRED | 1 | 0 | 031 uses a connector. Recheck with the Camunda Connect plugin, absent in the embedded setup. |
+| ENGINE_REJECTED | 0 | 29 | Inspect the deployment diagnostic for the target engine version. These are not necessarily XML defects. |
+| **Total** | **49** | **96** | |
+
+The categories use a single primary blocker. An engine rejection takes precedence over an Orvex error. Schema diagnostics take priority over missing executable processes. A reference rejection applies only to the specified engine and configuration. For example, the connector model has not been retested with the plugin. The CSV stores the number of deployed definitions for accepted files and up to 600 characters of reference diagnostics for rejected files.
+
+Of the 70 confirmed feature gaps, the first Orvex diagnostic identifies 17 compensation boundary events, 7 multi-instance constructs and 6 Camunda properties containers. Addressing one diagnostic can expose another. Before implementing compensation, prioritize validation against customer models because many Zeebe fixtures deliberately exercise this feature.
+
+### Reading a local failure
+
+The CLI and HTTP comparison error payloads retain `Status` and `error` and add `Reason` and `Hint`. Local reasons are `INVALID_XML` for malformed XML, `NO_EXECUTABLE`, `NEEDS_MOCK`, `UNSUPPORTED_FEATURE` and `REVIEW`. Local Verify does not contact Camunda. Confirm target engine acceptance separately before classifying an unsupported feature as a compatibility gap.
+
+Verify simulates literal Camunda 7 assignments and candidates. Check tenant identities before deploying. Static `formKey` values produce warnings. Supply form data in the suite. Java `class` and `delegateExpression` bindings require explicit mocks when reached. For example, after downloading the corpus, use the following suite for 004.
+
+```json
+{"mocks":{"ServiceTask_1":{"seconds":2}},"cases":[{"id":"handler","assert":["isNodeExecuted('ServiceTask_1')","totalDuration() == duration('PT2S')"]}]}
+```
+
+Java code never runs inside Verify. Orvex runtime compilation continues to reject Java delegates and form keys. For preview, passive pools, lanes, unused error declarations and explicitly non-executable companion processes carry warnings. Multiple executable processes, message flows between pools, dynamic assignment, execution listeners and error handlers remain blocked. Lanes do not convey access rights.
 
 ## Differential execution
 
-We selected the ten initially successful smoke files for engine checks. IDs below are zero-based manifest positions. Only these ten public files were submitted to reference engines.
+Manifest positions start at zero. The parity harness starts only reviewed fixtures after verifying their hashes.
 
-- Camunda 7.24.0 embedded with H2 ran 010, 027, 046, 047, 053. The harness completes the single human task immediately. These five paths have no timer.
-- Zeebe 8.7.0 embedded ran 056, 060, 062 and 149. File 062 includes a one-second timer. All nine completed paths, modeled delays and terminal outcomes agreed with Verify.
-- Zeebe rejected 146 because its BPMNPlane had unqualified `stroke`. Verify initially ignored this invalid layout attribute. The parser now rejects unqualified stroke/fill on BPMN DI children and accepts namespaced colors. Both reject 146. This check covers a specific defect, not full XML schema validation.
+- Camunda 7 runs 010, 015, 016, 020, 027, 039, 046, 047, 048, 052 and 053. The harness completes one or two human tasks immediately and compares assignees as well as the completed paths. These fixtures have no timers.
+- Zeebe runs 056, 060, 062, 078, 088, 132, 143, 145 and 149. It also runs 057, 061, 152 and 153 with completed jobs and empty outputs. Case 061 has ten worker steps and two 20-minute timers.
+- All 24 matched on completed paths, modeled delays and completion. Java-backed cases tested with mocks only are excluded. Both engines in the 146 comparison (Zeebe and Orvex) rejected the unqualified BPMNPlane stroke attribute. This was a false acceptance before 67e25db.
+
+The original smoke timings in verify-corpus.csv describe one cold process per file on Linux amd64 with Go 1.24.6, identical versions, no mocks or assertions. Nearest-rank p50 was 13.08 ms and p95 was 24.63 ms including startup. These historical measurements include early rejections and do not measure current throughput.
 
 The [order fixture](../examples/verify/parity/) uses equivalent Camunda 7 and 8 bindings. Both reference engines matched all three Orvex results below. The harness checks ordered completed activity IDs, the DMN output variable, timer due interval in seconds and process completion. Actual scheduler latency, concurrency and the full variable history are outside this test.
 
@@ -45,7 +70,7 @@ The suggestion generator replays minimized proposals and checks their stops and 
 
 ## Reproduce locally
 
-From the repository root with Go, Node, Python 3, JDK 21 and Maven. The first run downloads public BPMNs and Maven dependencies. Use an isolated development machine. Only reviewed, hash-checked fixture IDs are deployed by the Java harness.
+From the repository root with Go, Node, Python 3, JDK 21 and Maven. The first run downloads public BPMNs and Maven dependencies. Use an isolated development machine. The deployment sweep submits all pinned files locally. The separate parity harness starts a reviewed subset.
 
 ```sh
 set -eu
@@ -59,7 +84,9 @@ for version in 7 8; do
   mvn -f "examples/verify/camunda$version/pom.xml" dependency:build-classpath \
     -Dmdep.outputFile="$tmp/cp$version"
 done
+python3 scripts/verify/deploy.py "$tmp/models" "$tmp/cp7" "$tmp/cp8" "$tmp/deploy.csv"
+python3 scripts/verify/triage.py "$tmp/orvex" "$tmp/models" "$tmp/results.csv" "$tmp/deploy.csv" "$tmp/triage.csv"
 (cd examples/verify/parity && python3 compare.py "$tmp/orvex" "$tmp/cp7" "$tmp/cp8" "$tmp/models")
 ```
 
-Omit the last argument to compare.py for just the three order cases. The CSV contains the Orvex smoke run only. The reference harness prints matches and exits nonzero on a mismatch.
+Omit the last argument to compare.py for just the three order cases. Use Python 3.10 or later. Rebuild the Maven classpath to pick up camunda-xml-model 7.22.0. An older transitive version can crash Zeebe validation. Timeouts abort the sweep. No timeout is counted as a rejection. The reference harness prints matches and exits nonzero on a mismatch.
