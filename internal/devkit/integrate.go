@@ -18,6 +18,10 @@ func (r *Runner) merge(cfg *Config, run, into string, names []string) (string, e
 	if err != nil {
 		return "", err
 	}
+	names, err = r.expand(dir, run, into, names)
+	if err != nil {
+		return "", err
+	}
 	for _, name := range names {
 		branch := "orvex/" + branchName(run, name)
 		if _, err := git(dir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
@@ -52,4 +56,28 @@ func (r *Runner) promote(run, name string) error {
 		return fmt.Errorf("cannot fast-forward the main branch to %s (it moved or has local changes): %s", branch, out)
 	}
 	return nil
+}
+
+// expand replaces "*" by every other named worktree of the run that has a
+// branch, in name order, so a diagram can gain a fourth agent without any
+// change to the merge step.
+func (r *Runner) expand(dir, run, into string, names []string) ([]string, error) {
+	var out []string
+	for _, n := range names {
+		if n != "*" {
+			out = append(out, n)
+			continue
+		}
+		prefix := "orvex/" + branchName(run, "") + "-"
+		list, err := git(dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+prefix+"*")
+		if err != nil {
+			return nil, fmt.Errorf("git for-each-ref: %s", list)
+		}
+		for _, ref := range strings.Fields(list) {
+			if name := strings.TrimPrefix(ref, prefix); name != into {
+				out = append(out, name)
+			}
+		}
+	}
+	return out, nil
 }

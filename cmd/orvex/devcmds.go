@@ -75,21 +75,28 @@ func (c *devClient) do(method, path string, in, out any) error {
 }
 
 func devInit(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("dev init", flag.ContinueOnError)
+	yaml := flags.Bool("yaml", false, "write a YAML flow with its commands in flows/FLOW.dev.yaml, instead of a BPMN file")
+	usage := fmt.Errorf("usage: orvex dev init [-yaml] [%s]", strings.Join(devkit.Flows(), "|"))
+	if err := flags.Parse(args); err != nil || flags.NArg() > 1 {
+		return usage
+	}
 	flow := "solo"
-	if len(args) > 1 {
-		return fmt.Errorf("usage: orvex dev init [%s]", strings.Join(devkit.Flows(), "|"))
+	if flags.NArg() == 1 {
+		flow = flags.Arg(0)
 	}
-	if len(args) == 1 {
-		flow = args[0]
-	}
-	files, err := devkit.Init(".", flow)
+	files, err := devkit.Init(".", flow, *yaml)
 	if err != nil {
 		return err
 	}
 	for _, f := range files {
 		fmt.Fprintln(out, "wrote", f)
 	}
-	fmt.Fprintf(out, "next: orvex dev up   (in one terminal)\n      orvex dev import flows/%s.yaml\n      %s\n", flow, devkit.RunHint(flow))
+	ext := ".bpmn"
+	if *yaml {
+		ext = ".yaml"
+	}
+	fmt.Fprintf(out, "next: orvex dev up   (in one terminal)\n      orvex dev import flows/%s%s\n      %s\n", flow, ext, devkit.RunHint(flow))
 	return nil
 }
 

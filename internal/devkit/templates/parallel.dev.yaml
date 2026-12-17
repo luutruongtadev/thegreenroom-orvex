@@ -26,7 +26,7 @@ steps:
     ok: ok
   Integrate:
     worktree: integration
-    merge: [feature, fix, tests]
+    merge: ["*"]   # every other worktree of the run; or list them
     # The full check, on the combined result.
     until: test -s feature.txt && test -s fix.txt && test -s tests.txt
     ok: merged

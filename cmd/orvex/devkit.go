@@ -129,9 +129,9 @@ func devUp(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	tenant := "dev"
+	tenant, workers := "dev", []string{devkit.Worker}
 	if cfg, err := devkit.Load(root); err == nil {
-		tenant = cfg.Tenant
+		tenant, workers = cfg.Tenant, cfg.Workers
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -161,7 +161,7 @@ func devUp(args []string, out io.Writer) error {
 	gin.SetMode(gin.ReleaseMode)
 	failed := make(chan error, 1)
 	go func() { failed <- serveEngine() }()
-	workers, stopWorkers := context.WithCancel(context.Background())
+	workersCtx, stopWorkers := context.WithCancel(context.Background())
 	defer stopWorkers()
 	go func() {
 		// Wait for the engine to listen, so the worker does not start by retrying.
@@ -171,7 +171,7 @@ func devUp(args []string, out io.Writer) error {
 				break
 			}
 		}
-		if err := runCommandWorker(workers, root, *grpc, tenant, func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }); err != nil {
+		if err := runCommandWorker(workersCtx, root, *grpc, tenant, workers, func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }); err != nil {
 			failed <- err
 		}
 	}()

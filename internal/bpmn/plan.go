@@ -375,6 +375,9 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 						if err := json.Unmarshal([]byte(x.Value), &current.Results); err != nil {
 							return nil, err
 						}
+					case depth == 4 && current != nil && current.Kind == "serviceTask" && x.Name == "orvex.dev":
+						// What the developer kit runs for this step. The engine
+						// does not read it; "orvex dev" does, from the file.
 					default:
 						return nil, fmt.Errorf("unsupported or duplicate property %s", x.Name)
 					}

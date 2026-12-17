@@ -128,19 +128,85 @@ func TestEachRunGetsItsOwnWorktree(t *testing.T) {
 	}
 }
 
-func TestInitNeverOverwrites(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := Init(dir, "solo"); err != nil {
-		t.Fatal(err)
+func TestInitNeverOverwritesAndLoads(t *testing.T) {
+	for _, yaml := range []bool{false, true} {
+		dir := t.TempDir()
+		for _, flow := range Flows() {
+			if _, err := Init(dir, flow, yaml); err != nil {
+				t.Fatal(flow, err)
+			}
+			if _, err := Init(dir, flow, yaml); err == nil || !strings.Contains(err.Error(), "already exists") {
+				t.Fatal("second init of", flow, err)
+			}
+		}
+		cfg, err := Load(dir)
+		if err != nil {
+			t.Fatal("the shipped configuration must load:", err)
+		}
+		for _, step := range []string{"Plan", "Code", "Feature", "Fix", "Tests", "Integrate", "Promote"} {
+			if _, ok := cfg.Steps[step]; !ok {
+				t.Fatalf("step %s missing (yaml=%v)", step, yaml)
+			}
+		}
+		if cfg.Steps["Integrate"].Merge[0] != "*" || cfg.Steps["Feature"].Worktree != "feature" {
+			t.Fatalf("drawn steps must carry their settings: %+v", cfg.Steps["Integrate"])
+		}
 	}
-	if _, err := Init(dir, "solo"); err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Fatal(err)
-	}
-	if _, err := Init(t.TempDir(), "nope"); err == nil {
+	if _, err := Init(t.TempDir(), "nope", false); err == nil {
 		t.Fatal("unknown flow")
 	}
-	if _, err := Load(dir); err != nil {
-		t.Fatal("the shipped configuration must load:", err)
+}
+
+// Whatever way a team draws the diagram, the commands come from the file: any
+// task id, and extra workers named in the file.
+func TestDrawnCommandsFromAnyDiagram(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "flows"), 0o755)
+	os.WriteFile(filepath.Join(dir, ConfigFile), []byte("workers: [claude, codex]\n"), 0o600)
+	bpmn := func(steps string) string {
+		return `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"><process id="P">` + steps + `</process></definitions>`
+	}
+	os.WriteFile(filepath.Join(dir, "flows", "a.bpmn"), []byte(bpmn(`
+<serviceTask id="Activity_0x1"><extensionElements><zeebe:taskDefinition type="claude"/>
+<zeebe:properties><zeebe:property name="orvex.dev" value='{"run":"claude -p hi","worktree":"backend","timeout":"10m"}'/></zeebe:properties></extensionElements></serviceTask>`)), 0o600)
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := cfg.Steps["Activity_0x1"]; s.Run != "claude -p hi" || s.Worktree != "backend" || s.Timeout != 10*time.Minute {
+		t.Fatalf("%+v", s)
+	}
+	if len(cfg.Workers) != 2 || cfg.Workers[0] != "claude" {
+		t.Fatal(cfg.Workers)
+	}
+	os.WriteFile(filepath.Join(dir, "flows", "b.bpmn"), []byte(bpmn(`<serviceTask id="Activity_0x1"><extensionElements><zeebe:properties><zeebe:property name="orvex.dev" value='{"run":"x"}'/></zeebe:properties></extensionElements></serviceTask>`)), 0o600)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "already defined") {
+		t.Fatal("a step id may be defined once", err)
+	}
+	os.WriteFile(filepath.Join(dir, "flows", "b.bpmn"), []byte(bpmn(`<serviceTask id="X"><extensionElements><zeebe:properties><zeebe:property name="orvex.dev" value='{"run":"x","bogus":1}'/></zeebe:properties></extensionElements></serviceTask>`)), 0o600)
+	if _, err := Load(dir); err == nil {
+		t.Fatal("unknown keys in orvex.dev must be refused")
+	}
+}
+
+// A merge step with "*" takes every other branch of the run, so a team can draw
+// four agents, or two, without touching the merge step.
+func TestMergeAllBranchesOfTheRun(t *testing.T) {
+	r := project(t, `steps:
+  A: {worktree: a, run: "echo a > a.txt"}
+  B: {worktree: b, run: "echo b > b.txt"}
+  C: {worktree: c, run: "echo c > c.txt"}
+  D: {worktree: d, run: "echo d > d.txt"}
+  Gate: {worktree: gate, merge: ["*"], until: "test -f a.txt && test -f b.txt && test -f c.txt && test -f d.txt", ok: merged}
+`, true)
+	ctx := context.Background()
+	for _, step := range []string{"A", "B", "C", "D"} {
+		if _, err := r.Handle(ctx, job(t, step, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := r.Handle(ctx, job(t, "Gate", nil)); err != nil || out["merged"] != true {
+		t.Fatal(out, err)
 	}
 }
 

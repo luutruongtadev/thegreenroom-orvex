@@ -15,44 +15,63 @@ var templates embed.FS
 // Flows lists the flows that Init can write.
 func Flows() []string {
 	entries, _ := templates.ReadDir("templates")
+	seen := map[string]bool{}
 	var names []string
 	for _, e := range entries {
-		if n := e.Name(); n != ConfigFile && !strings.HasSuffix(n, ".dev.yaml") {
-			names = append(names, strings.TrimSuffix(n, filepath.Ext(n)))
+		n := e.Name()
+		if n == ConfigFile || strings.HasSuffix(n, ".dev.yaml") {
+			continue
+		}
+		if name := strings.TrimSuffix(n, filepath.Ext(n)); !seen[name] {
+			seen[name] = true
+			names = append(names, name)
 		}
 	}
 	sort.Strings(names)
 	return names
 }
 
-// Init writes a flow and the configuration for it into dir, and returns the
-// files it wrote. It never overwrites a file.
-func Init(dir, flow string) ([]string, error) {
-	body, err := templates.ReadFile("templates/" + flow + ".yaml")
-	if err != nil {
-		return nil, fmt.Errorf("unknown flow %q (have: %s)", flow, strings.Join(Flows(), ", "))
-	}
-	steps, _ := templates.ReadFile("templates/" + flow + ".dev.yaml")
+// Init writes a flow and what it needs into dir, and returns the files it
+// wrote. The flow is a BPMN file with its commands drawn in, or with yaml set
+// a YAML flow with its commands in flows/<flow>.dev.yaml. It never overwrites
+// a file.
+func Init(dir, flow string, yaml bool) ([]string, error) {
 	config, _ := templates.ReadFile("templates/" + ConfigFile)
-	files := []struct {
+	type file struct {
 		path string
 		data []byte
-	}{
-		{filepath.Join(dir, "flows", flow+".yaml"), body},
-		{filepath.Join(dir, "flows", flow+".dev.yaml"), steps},
-		{filepath.Join(dir, ConfigFile), config},
+		// shared files may exist already: several flows use them
+		shared bool
 	}
-	for i, f := range files {
+	var files []file
+	if yaml {
+		body, err := templates.ReadFile("templates/" + flow + ".yaml")
+		if err != nil {
+			return nil, fmt.Errorf("unknown flow %q (have: %s)", flow, strings.Join(Flows(), ", "))
+		}
+		steps, _ := templates.ReadFile("templates/" + flow + ".dev.yaml")
+		files = append(files, file{path: filepath.Join(dir, "flows", flow+".yaml"), data: body},
+			file{path: filepath.Join(dir, "flows", flow+".dev.yaml"), data: steps})
+	} else {
+		body, err := templates.ReadFile("templates/" + flow + ".bpmn")
+		if err != nil {
+			return nil, fmt.Errorf("unknown flow %q (have: %s)", flow, strings.Join(Flows(), ", "))
+		}
+		files = append(files, file{path: filepath.Join(dir, "flows", flow+".bpmn"), data: body})
+	}
+	files = append(files, file{path: filepath.Join(dir, ConfigFile), data: config, shared: true})
+	var write []file
+	for _, f := range files {
 		if _, err := os.Stat(f.path); err == nil {
-			if i == 2 { // the settings may be shared by several flows
-				files = files[:2]
-				break
+			if f.shared {
+				continue
 			}
 			return nil, fmt.Errorf("%s already exists", f.path)
 		}
+		write = append(write, f)
 	}
 	var written []string
-	for _, f := range files {
+	for _, f := range write {
 		if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
 			return written, err
 		}

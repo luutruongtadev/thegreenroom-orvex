@@ -23,18 +23,30 @@ Engine ở chế độ dev: chỉ nghe localhost, không đăng nhập, không n
 
 ```bash
 cd my-project                       # một git repo có ít nhất một commit
-orvex dev init solo                 # tạo flows/solo.yaml, flows/solo.dev.yaml và orvex.dev.yaml
+orvex dev init solo                 # tạo flows/solo.bpmn và orvex.dev.yaml (thêm -yaml nếu muốn flow YAML)
 orvex dev up                        # terminal 1: engine, database và bộ chạy bước (giữ mở)
-orvex dev import flows/solo.yaml    # terminal 2
+orvex dev import flows/solo.bpmn    # terminal 2
 orvex dev run -f -task "thêm cờ --version" Solo
 orvex dev approve RUN               # khi flow dừng ở bước Approve (hoặc: reject)
 ```
 
 Flow `Solo`: `Plan → Code (kèm test, tối đa 3 vòng) → Review → Approve → Commit`. Các bước `job` dùng worker `agent-cmd`; **lệnh chạy cho từng bước nằm cạnh flow, trong `flows/<flow>.dev.yaml`** (và `orvex.dev.yaml` giữ cài đặt chung như `tenant`), không nằm trong flow. Nhờ vậy cùng một flow BPMN chạy được với Claude Code, Codex hay script bất kỳ. Mẫu mặc định dùng lệnh giả để chạy trọn vòng mà không cần agent; thay bằng lệnh thật (ví dụ `claude -p "$ORVEX_VAR_TASK"`).
 
-### flows/<flow>.dev.yaml
+### Vẽ flow bằng BPMN
 
-Mọi file `flows/*.dev.yaml` được gộp lại, tên bước chỉ được khai báo một lần. `orvex.dev.yaml` cũng có thể chứa `steps`.
+Flow là file BPMN thường, mở và sửa được trong Camunda Modeler hay modeler của Orvex; mỗi đội vẽ theo cách của mình (thêm agent, thêm người duyệt, bỏ bước). Bộ chạy không phụ thuộc hình dạng flow, chỉ cần mỗi service task biết **chạy gì**:
+
+1. Service task có **Type** (task definition) là `agent-cmd`, hoặc tên worker bất kỳ liệt kê trong `workers:` của `orvex.dev.yaml` (ví dụ `workers: [claude, codex]`).
+2. Lệnh chạy gắn ngay trên task, trong **Extension properties** (zeebe:properties) với tên `orvex.dev` và giá trị JSON hoặc YAML, ví dụ `{"run": "claude -p \"$ORVEX_VAR_GOAL\"", "worktree": "backend", "until": "npm test", "rounds": 3, "ok": "ok"}`. Nhờ vậy file `.bpmn` tự chứa đủ để chạy, và id task do Modeler sinh (`Activity_0x1`) không thành vấn đề. Các khóa giống bảng dưới.
+3. Input/Output mapping và `orvex.results` khai báo biến vào/ra như mọi service task của Orvex (xem [mapping](mapping.md)).
+
+![Flow parallel vẽ bằng BPMN](screenshots/dev-parallel-bpmn.png)
+
+`orvex dev init parallel` và `orvex dev init solo` ghi hai flow mẫu như trên vào `flows/`. Task không có `orvex.dev` có thể nhận lệnh từ `flows/*.dev.yaml` (khóa là id task) hoặc `orvex.dev.yaml`; cùng một id không được khai báo hai nơi.
+
+### Lệnh cho bước trong YAML: flows/<flow>.dev.yaml
+
+Mọi file `flows/*.dev.yaml` được gộp với `orvex.dev.yaml` và các `orvex.dev` trong BPMN; tên bước chỉ được khai báo một lần.
 
 | Khóa của bước     | Ý nghĩa                                                                                                                                                                                                                                   |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -56,17 +68,18 @@ Không có `ok` mà lệnh thoát khác 0 thì job lỗi và engine thử lại 
 ### Flow song song với cổng merge (`parallel`)
 
 ```bash
-orvex dev init parallel
+orvex dev init parallel             # flows/parallel.bpmn
+orvex dev import flows/parallel.bpmn
 orvex dev run -f -var feature="thêm --version" -var fix="sửa lỗi input rỗng" -var tests="phủ parser" Parallel
 ```
 
 Ba agent (Feature, Fix, Tests) chạy cùng lúc, mỗi agent một worktree và một nhánh. Lỗi kiểm tra quay lại đúng agent đó kèm output lỗi (tối đa `rounds` lần). Sau đó cổng merge gộp từng nhánh vào một worktree tích hợp, chạy bộ kiểm tra đầy đủ trên kết quả gộp, và **nhánh chính chỉ nhúc nhích sau khi bạn duyệt**: `Join → Integrate → (Resolve) → Approve → Promote`.
 
-| Khóa            | Ý nghĩa                                                                                                                                                                                                                                                                                             |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `worktree: tên` | Bước làm việc trong worktree `.orvex/worktrees/<run>-<tên>` trên nhánh `orvex/<run>-<tên>`, cắt từ HEAD của dự án. Khi bước xong, mọi thay đổi trong worktree có tên được tự commit để nhánh mang công việc đó. Worktree mặc định của run thì do lệnh của bạn commit (bước `Commit` của flow solo). |
-| `merge: [a, b]` | Trước khi chạy gì, gộp lần lượt các nhánh `a`, `b` vào worktree của bước. Xung đột **không phải lỗi**: gộp bị hủy sạch, `ok` trả `false` và `capture` nhận tên các file xung đột, để flow đưa người vào xử lý. Hai agent sửa cùng một file thì lộ ra ở đây, không ai ghi đè ai.                     |
-| `promote: tên`  | Fast-forward nhánh đang checkout ở thư mục dự án tới nhánh của worktree `tên`. Từ chối nếu nhánh chính đã di chuyển hoặc có thay đổi cục bộ, nên không bao giờ ghi đè. Các lần promote xếp hàng nối tiếp trong một tiến trình.                                                                      |
+| Khóa            | Ý nghĩa                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `worktree: tên` | Bước làm việc trong worktree `.orvex/worktrees/<run>-<tên>` trên nhánh `orvex/<run>-<tên>`, cắt từ HEAD của dự án. Khi bước xong, mọi thay đổi trong worktree có tên được tự commit để nhánh mang công việc đó. Worktree mặc định của run thì do lệnh của bạn commit (bước `Commit` của flow solo).                                                                                                    |
+| `merge: [a, b]` | Trước khi chạy gì, gộp lần lượt các nhánh `a`, `b` vào worktree của bước. `merge: ["*"]` gộp mọi worktree có tên khác của run, nên thêm hay bớt một agent trong sơ đồ không phải sửa bước merge. Xung đột **không phải lỗi**: gộp bị hủy sạch, `ok` trả `false` và `capture` nhận tên các file xung đột, để flow đưa người vào xử lý. Hai agent sửa cùng một file thì lộ ra ở đây, không ai ghi đè ai. |
+| `promote: tên`  | Fast-forward nhánh đang checkout ở thư mục dự án tới nhánh của worktree `tên`. Từ chối nếu nhánh chính đã di chuyển hoặc có thay đổi cục bộ, nên không bao giờ ghi đè. Các lần promote xếp hàng nối tiếp trong một tiến trình.                                                                                                                                                                         |
 
 `run` có thể bỏ trống ở bước chỉ có `merge` hoặc `promote`; `until` vẫn chạy để kiểm tra kết quả gộp.
 

@@ -22,7 +22,7 @@ import (
 
 // devFlow starts a flow of "orvex dev init" in a fresh git project, with a
 // worker running its commands, and returns what a test needs to drive it.
-func devFlow(t *testing.T, flow string, vars map[string]any) (ctx context.Context, e *engine.Engine, tenant, id, root string) {
+func devFlow(t *testing.T, flow, format string, vars map[string]any) (ctx context.Context, e *engine.Engine, tenant, id, root string) {
 	t.Helper()
 	url := os.Getenv("ORVEX_TEST_DB")
 	if url == "" {
@@ -34,10 +34,10 @@ func devFlow(t *testing.T, flow string, vars map[string]any) (ctx context.Contex
 			t.Fatal(string(out))
 		}
 	}
-	if _, err := devkit.Init(root, flow); err != nil {
+	if _, err := devkit.Init(root, flow, format == ".yaml"); err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile(filepath.Join(root, "flows", flow+".yaml"))
+	source, err := os.ReadFile(filepath.Join(root, "flows", flow+format))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func devFlow(t *testing.T, flow string, vars map[string]any) (ctx context.Contex
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	dep, err := e.Deploy(ctx, tenant, engine.Definition{Format: ".yaml", Source: string(source)})
+	dep, err := e.Deploy(ctx, tenant, engine.Definition{Format: format, Source: string(source)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,41 +118,50 @@ func gitOut(t *testing.T, root string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// The solo flow that "orvex dev init" writes runs from plan to commit in a
-// worktree of its own, stops for the person, and leaves the main branch alone.
+// The solo flow that "orvex dev init" writes, drawn as BPMN or written as YAML,
+// runs from plan to commit in a worktree of its own, stops for the person, and
+// leaves the main branch alone.
 func TestSoloFlowRunsEndToEnd(t *testing.T) {
-	ctx, e, tenant, id, root := devFlow(t, "solo", map[string]any{"task": "add a flag"})
-	vars := approveAt(t, ctx, e, tenant, id, "Approve")
-	if vars["tested"] != true || !strings.Contains(vars["plan"].(string), "add a flag") {
-		t.Fatalf("results of the agent steps missing: %v", vars)
-	}
-	completed(t, ctx, e, tenant, id)
-	if log := gitOut(t, root, "log", "--format=%s", "orvex/"+id[:8]); !strings.HasPrefix(log, "add a flag") {
-		t.Fatalf("the commit must land on the run's branch: %q", log)
-	}
-	if main := gitOut(t, root, "log", "--format=%s", "-1"); main != "init" {
-		t.Fatalf("the main checkout must be untouched: %q", main)
-	}
-	if _, err := os.Stat(devkit.LogPath(root, id, "Code")); err != nil {
-		t.Fatal("step log missing:", err)
+	for _, format := range []string{".bpmn", ".yaml"} {
+		t.Run(format, func(t *testing.T) {
+			ctx, e, tenant, id, root := devFlow(t, "solo", format, map[string]any{"task": "add a flag"})
+			vars := approveAt(t, ctx, e, tenant, id, "Approve")
+			if vars["tested"] != true || !strings.Contains(vars["plan"].(string), "add a flag") {
+				t.Fatalf("results of the agent steps missing: %v", vars)
+			}
+			completed(t, ctx, e, tenant, id)
+			if log := gitOut(t, root, "log", "--format=%s", "orvex/"+id[:8]); !strings.HasPrefix(log, "add a flag") {
+				t.Fatalf("the commit must land on the run's branch: %q", log)
+			}
+			if main := gitOut(t, root, "log", "--format=%s", "-1"); main != "init" {
+				t.Fatalf("the main checkout must be untouched: %q", main)
+			}
+			if _, err := os.Stat(devkit.LogPath(root, id, "Code")); err != nil {
+				t.Fatal("step log missing:", err)
+			}
+		})
 	}
 }
 
 // Three agents work in parallel worktrees, the merge gate joins them, and the
 // main branch moves only after the approval.
 func TestParallelFlowMergesBehindTheGate(t *testing.T) {
-	ctx, e, tenant, id, root := devFlow(t, "parallel", map[string]any{"feature": "f", "fix": "x", "tests": "t"})
-	vars := approveAt(t, ctx, e, tenant, id, "Approve")
-	if vars["integrated"] != true || vars["featureOk"] != true || vars["fixOk"] != true || vars["testsOk"] != true {
-		t.Fatalf("the branches must all pass and merge: %v", vars)
-	}
-	if _, err := os.Stat(filepath.Join(root, "feature.txt")); err == nil {
-		t.Fatal("the main branch must not move before the approval")
-	}
-	completed(t, ctx, e, tenant, id)
-	for _, f := range []string{"feature.txt", "fix.txt", "tests.txt"} {
-		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
-			t.Fatal("the approved result must reach the main branch:", f, err)
-		}
+	for _, format := range []string{".bpmn", ".yaml"} {
+		t.Run(format, func(t *testing.T) {
+			ctx, e, tenant, id, root := devFlow(t, "parallel", format, map[string]any{"feature": "f", "fix": "x", "tests": "t"})
+			vars := approveAt(t, ctx, e, tenant, id, "Approve")
+			if vars["integrated"] != true || vars["featureOk"] != true || vars["fixOk"] != true || vars["testsOk"] != true {
+				t.Fatalf("the branches must all pass and merge: %v", vars)
+			}
+			if _, err := os.Stat(filepath.Join(root, "feature.txt")); err == nil {
+				t.Fatal("the main branch must not move before the approval")
+			}
+			completed(t, ctx, e, tenant, id)
+			for _, f := range []string{"feature.txt", "fix.txt", "tests.txt"} {
+				if _, err := os.Stat(filepath.Join(root, f)); err != nil {
+					t.Fatal("the approved result must reach the main branch:", f, err)
+				}
+			}
+		})
 	}
 }

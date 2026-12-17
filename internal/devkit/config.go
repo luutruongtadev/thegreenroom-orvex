@@ -4,11 +4,14 @@
 package devkit
 
 import (
+	"bytes"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -24,6 +27,9 @@ const Worker = "agent-cmd"
 type Config struct {
 	// Tenant is the engine workspace; "dev" when empty.
 	Tenant string `yaml:"tenant"`
+	// Workers are the worker names (the Type of a service task) this kit runs.
+	// Default: agent-cmd.
+	Workers []string `yaml:"workers"`
 	// Worktree gives every run its own git worktree and branch. It defaults
 	// to true inside a git repository.
 	Worktree *bool `yaml:"worktree"`
@@ -73,7 +79,8 @@ type Step struct {
 var validWorktree = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
 // Load reads orvex.dev.yaml in dir, and adds the steps of every
-// flows/*.dev.yaml next to it. A step name may be defined once.
+// flows/*.dev.yaml next to it and those drawn into flows/*.bpmn as an orvex.dev
+// property. A step name may be defined once.
 func Load(dir string) (*Config, error) {
 	c, err := readConfig(filepath.Join(dir, ConfigFile))
 	if err != nil {
@@ -95,8 +102,27 @@ func Load(dir string) (*Config, error) {
 			c.Steps[name] = step
 		}
 	}
+	drawn, _ := filepath.Glob(filepath.Join(dir, "flows", "*.bpmn"))
+	for _, path := range drawn {
+		more, err := bpmnSteps(path)
+		if err != nil {
+			return nil, err
+		}
+		for name, step := range more {
+			if _, dup := c.Steps[name]; dup {
+				return nil, fmt.Errorf("%s: step %s is already defined", path, name)
+			}
+			if c.Steps == nil {
+				c.Steps = map[string]Step{}
+			}
+			c.Steps[name] = step
+		}
+	}
 	if c.Tenant == "" {
 		c.Tenant = "dev"
+	}
+	if len(c.Workers) == 0 {
+		c.Workers = []string{Worker}
 	}
 	return c, nil
 }
@@ -112,21 +138,94 @@ func readConfig(path string) (*Config, error) {
 	if err := dec.Decode(&c); err != nil && err != io.EOF {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	for name, s := range c.Steps {
-		if s.Run == "" && len(s.Merge) == 0 && s.Promote == "" {
-			return nil, fmt.Errorf("%s: step %s has no run", path, name)
-		}
-		for _, w := range append([]string{s.Worktree, s.Promote}, s.Merge...) {
-			if w != "" && !validWorktree.MatchString(w) {
-				return nil, fmt.Errorf("%s: step %s: worktree names use a-z, 0-9 and -, got %q", path, name, w)
-			}
-		}
-		if len(s.Merge) > 0 && s.Worktree == "" {
-			return nil, fmt.Errorf("%s: step %s: merge needs a worktree of its own to merge into", path, name)
-		}
-		if s.Rounds < 0 || s.Rounds > 20 || (s.Rounds > 1 && s.Until == "") {
-			return nil, fmt.Errorf("%s: step %s: rounds needs until and must be 1 to 20", path, name)
+	for name, step := range c.Steps {
+		if err := validateStep(path, name, step); err != nil {
+			return nil, err
 		}
 	}
 	return &c, nil
+}
+
+func validateStep(where, name string, s Step) error {
+	if s.Run == "" && len(s.Merge) == 0 && s.Promote == "" {
+		return fmt.Errorf("%s: step %s has no run", where, name)
+	}
+	for _, w := range append([]string{s.Worktree, s.Promote}, s.Merge...) {
+		if w != "" && w != "*" && !validWorktree.MatchString(w) {
+			return fmt.Errorf("%s: step %s: worktree names use a-z, 0-9 and -, got %q", where, name, w)
+		}
+	}
+	if s.Promote == "*" {
+		return fmt.Errorf("%s: step %s: promote needs one worktree name", where, name)
+	}
+	if len(s.Merge) > 0 && s.Worktree == "" {
+		return fmt.Errorf("%s: step %s: merge needs a worktree of its own to merge into", where, name)
+	}
+	if s.Rounds < 0 || s.Rounds > 20 || (s.Rounds > 1 && s.Until == "") {
+		return fmt.Errorf("%s: step %s: rounds needs until and must be 1 to 20", where, name)
+	}
+	return nil
+}
+
+// bpmnSteps reads the commands drawn into a BPMN file: the property
+// orvex.dev on a service task holds its Step, as YAML or JSON.
+func bpmnSteps(path string) (map[string]Step, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	steps := map[string]Step{}
+	d := xml.NewDecoder(bytes.NewReader(data))
+	task := ""
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			return steps, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "serviceTask":
+				task = ""
+				for _, a := range t.Attr {
+					if a.Name.Local == "id" {
+						task = a.Value
+					}
+				}
+			case "property":
+				var name, value string
+				for _, a := range t.Attr {
+					switch a.Name.Local {
+					case "name":
+						name = a.Value
+					case "value":
+						value = a.Value
+					}
+				}
+				if name != "orvex.dev" || task == "" {
+					continue
+				}
+				var step Step
+				dec := yaml.NewDecoder(strings.NewReader(value))
+				dec.KnownFields(true)
+				if err := dec.Decode(&step); err != nil {
+					return nil, fmt.Errorf("%s: step %s: orvex.dev: %w", path, task, err)
+				}
+				if err := validateStep(path, task, step); err != nil {
+					return nil, err
+				}
+				if _, dup := steps[task]; dup {
+					return nil, fmt.Errorf("%s: step %s has two orvex.dev properties", path, task)
+				}
+				steps[task] = step
+			}
+		case xml.EndElement:
+			if t.Name.Local == "serviceTask" {
+				task = ""
+			}
+		}
+	}
 }
