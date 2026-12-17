@@ -224,7 +224,7 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				switch key {
 				case "sequenceFlow":
 					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway":
+				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "eventBasedGateway":
 					current, err = newStep(t, id)
 					if err != nil {
 						return nil, err

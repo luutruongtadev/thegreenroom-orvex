@@ -132,6 +132,15 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 			valid = verify && in > 0 && out > 0
 		case "parallelGateway":
 			valid = in > 0 && out > 0
+		case "eventBasedGateway":
+			// The first catch event to fire wins and the others are dropped.
+			valid = in > 0 && out > 1
+			for _, id := range n.Next {
+				// A target with one incoming flow cannot also be a duplicate.
+				if t := nodes[id]; t.Kind != "timer" && t.Kind != "message" || incoming[id] != 1 {
+					return nil, fmt.Errorf("%s: event gateway targets must be timer or message steps with no other incoming flow", n.ID)
+				}
+			}
 		default:
 			return nil, fmt.Errorf("%s: unsupported kind %q", n.ID, n.Kind)
 		}

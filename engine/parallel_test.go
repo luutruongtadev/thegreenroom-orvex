@@ -142,6 +142,10 @@ func TestUpgradeLegacyLease(t *testing.T) {
  jsonb_build_object('ID','old','Version',$2::bigint,'Process','Invoice','BusinessKey','legacy','Variables','{}'::jsonb,'Revision',1,'Step','Check','Worker','check-invoice','Status','job'),
  'held',now()+interval '1 hour')`, tenant, dep.Version)
 	check(err)
+	// Binaries before the schema digest never recorded one, so the next
+	// start migrates. A second start with the same digest skips the DDL.
+	_, err = e.db.Exec(ctx, "DELETE FROM orvex_schema")
+	check(err)
 	for range 2 {
 		upgraded, err := Open(ctx, db)
 		check(err)

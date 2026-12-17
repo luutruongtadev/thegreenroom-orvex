@@ -19,8 +19,8 @@ Payment:
   type: message
   message: payment-received
   correlation: "= orderId"
-  results: {amount: int}
-  outputs: {paid: amount}
+  results: { amount: int }
+  outputs: { paid: amount }
   next: Join
 ```
 
@@ -56,13 +56,36 @@ curl -X POST http://127.0.0.1:8788/api/v1/tenants/demo/messages \
 - `GET /messages` với quyền operator liệt kê tối đa 100 message còn hạn: tên, khóa, ID, lỗi và thời hạn, không kèm payload.
 - Mỗi tenant giữ tối đa 10000 message còn hạn. Vượt giới hạn trả 429. `Tick` xóa message hết hạn.
 
+## Event-based gateway · 5.16
+
+Chờ nhiều sự kiện cùng lúc và đi theo sự kiện đến trước, ví dụ chờ thanh toán tối đa 1 giờ rồi hủy đơn:
+
+```yaml
+Wait: { type: event, next: [Paid, Expired] }
+Paid:
+  type: message
+  message: payment-received
+  correlation: "= orderId"
+  results: { amount: int }
+  outputs: { paid: amount }
+  next: Merge
+Expired: { type: timer, seconds: 3600, next: Cancel }
+Cancel: { type: human, next: Merge }
+Merge: { type: choice, next: Done }
+```
+
+- Mỗi nhánh sau gateway phải là bước `message` hoặc `timer`, và không có luồng nào khác đi vào bước đó. Cần ít nhất hai nhánh. BPMN dùng `eventBasedGateway` nối tới các `intermediateCatchEvent`.
+- Engine tạo tất cả wait cùng lúc. Sự kiện đầu tiên xảy ra sẽ thắng, các wait còn lại bị xóa trong cùng transaction. Message đến sau khi timer đã thắng nhận 404, hoặc vào bộ đệm nếu có `TimeToLive`. Message đã nằm trong bộ đệm thắng ngay khi instance tới gateway.
+- Verify chọn sự kiện sớm nhất: timer sau `seconds`, message sau `seconds` của mock. Message không có mock thì không bao giờ đến. Hai sự kiện cùng lúc thì nhánh khai báo trước thắng. Nhánh chưa được ca nào chạy hiện trong `Untested` giống route của `choice`.
+- Timeline và Decisions ghi lại flow đã thắng, ví dụ `Wait.next[0]`. Các nhánh phải gộp lại bằng `choice` trước parallel join.
+
 ## Boundary timer · 5.13
 
 ```yaml
 Approve:
   type: human
-  form: {approved: bool}
-  timeout: {seconds: 86400, next: Escalate}
+  form: { approved: bool }
+  timeout: { seconds: 86400, next: Escalate }
   next: Approved
 ```
 
@@ -72,7 +95,7 @@ Approve:
 - Engine lưu deadline tuyệt đối trong `orvex_waits.deadline`. `Tick` xử lý timer quá hạn, kể cả timer bị lỡ trong lúc dịch vụ dừng. Timeline ghi thao tác `timeout`.
 - Nhánh bình thường và nhánh timer phải gộp lại bằng `choice` trước parallel join. Nếu nhánh timer đi thẳng vào join, Validate báo `unmatched join`.
 
-Chưa hỗ trợ timer non-interrupting, timer gắn vào message event, receive task và event-based gateway. Các phần này nên làm theo mẫu từ pilot thực tế.
+Chưa hỗ trợ timer non-interrupting, timer gắn vào message event và receive task. Các phần này nên làm theo mẫu từ pilot thực tế.
 
 ## Nâng cấp
 

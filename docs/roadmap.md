@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC.
+**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC. [Phase 5.15–5.16](events.md) thêm lưu đệm message và event-based gateway.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -43,6 +43,8 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.12 · Message | Message catch event, khóa correlation, payload có kiểu, POST /messages | Ghép đúng instance, không tiêu thụ hai lần, Verify dùng mock theo tên message |
 | 5.13 · Boundary timer | Timer interrupting trên job và human, deadline bền, Tick sau restart | Thu hồi lease job, từ chối kết quả muộn, Replay khớp lịch sử |
 | 5.14 · Worker gRPC | Service gRPC ActivateJobs, Heartbeat, CompleteJob, FailJob, HTTP long-polling, client Go và worker mẫu | Job retry giữ idempotency key, lease mất thì hủy handler, token sai tenant bị từ chối |
+| 5.15 · Lưu đệm message | TimeToLive, MessageID, giao khi wait xuất hiện, Tick dự phòng | Message đến trước start vẫn được ghép đúng một lần, payload sai kiểu không chặn wait |
+| 5.16 · Event-based gateway | Chờ message hoặc timer, sự kiện đầu tiên thắng | Wait thua bị xóa cùng transaction, Verify và Engine chọn cùng nhánh |
 | 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine

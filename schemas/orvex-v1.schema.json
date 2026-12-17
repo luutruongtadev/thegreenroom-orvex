@@ -45,7 +45,7 @@
       "additionalProperties": false,
       "required": ["type"],
       "properties": {
-        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "timer", "message", "end"]},
+        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "event", "timer", "message", "end"]},
         "name": {"$ref": "#/$defs/text"},
         "inputs": {"$ref":"#/$defs/mapping"},
         "outputs": {"$ref":"#/$defs/mapping"},

@@ -1,6 +1,6 @@
 # Orvex Engine — Phase 3
 
-Local development runtime for acyclic workflows with structured parallel execution. Use a dedicated PostgreSQL database and a role allowed to create the Orvex tables and indexes. The server creates missing tables on startup. It binds to loopback. Tenant names scope queries and keys. See [authentication and roles](platform.md). The following local demo enables unrestricted development mode. Keep this API private.
+Local development runtime for acyclic workflows with structured parallel execution. Use a dedicated PostgreSQL database and a role allowed to create the Orvex tables and indexes. The server creates missing tables on startup and records a digest of the schema in orvex_schema. Later starts with the same schema skip the DDL, so a new replica does not lock tables in use. It binds to loopback. Tenant names scope queries and keys. See [authentication and roles](platform.md). The following local demo enables unrestricted development mode. Keep this API private.
 
 ```sh
 export DATABASE_URL='postgres://user:password@localhost:5432/orvex'

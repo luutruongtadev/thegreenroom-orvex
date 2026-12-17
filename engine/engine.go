@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -58,6 +59,7 @@ type Instance struct {
 	Claimed               bool       `json:",omitempty"`
 	Correlation           string     `json:",omitempty"`
 	Deadline              *time.Time `json:",omitempty"`
+	Race                  string     `json:",omitempty"`
 	Input                 map[string]any
 	Form                  map[string]string
 	Actor                 string
@@ -88,13 +90,34 @@ func Open(ctx context.Context, url string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = db.Exec(ctx, schema); err != nil {
+	if err := migrate(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return &Engine{db: db}, nil
 }
 func (e *Engine) Close() { e.db.Close() }
+
+// migrate applies schema.sql when the database records a different digest.
+// The DDL includes ALTER TABLE, which takes exclusive table locks even when
+// nothing changes, so a replica starting next to a running one skips it.
+func migrate(ctx context.Context, db *pgxpool.Pool) error {
+	sum := sha256.Sum256([]byte(schema))
+	digest := hex.EncodeToString(sum[:])
+	var current string
+	err := db.QueryRow(ctx, "SELECT digest FROM orvex_schema").Scan(&current)
+	if err == nil && current == digest {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, schema); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS orvex_schema (one boolean PRIMARY KEY DEFAULT true CHECK (one), digest text NOT NULL);
+INSERT INTO orvex_schema(digest) VALUES('`+digest+`') ON CONFLICT (one) DO UPDATE SET digest=excluded.digest`)
+		return err
+	})
+}
 
 func (d Definition) program() (verify.Program, error) {
 	types := map[string]string{"now": "int"}
@@ -343,6 +366,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			i.Assignee = ""
 			i.CandidateGroups, i.CandidateUsers, i.Claimed, i.Correlation = nil, nil, false, ""
 			i.Deadline = nil
+			i.Race = ""
 			i.Input = nil
 			i.Status = "cancelled"
 			i.Worker = ""

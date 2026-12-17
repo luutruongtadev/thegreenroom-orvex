@@ -149,3 +149,39 @@ func TestBoundaryBPMN(t *testing.T) {
 		}
 	}
 }
+
+func TestEventGatewayBPMN(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="x">
+<message id="M1" name="payment-received"><extensionElements><zeebe:subscription correlationKey="= orderId"/></extensionElements></message>
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="G"/>
+<eventBasedGateway id="G"/><sequenceFlow id="b" sourceRef="G" targetRef="W"/><sequenceFlow id="c" sourceRef="G" targetRef="T"/>
+<intermediateCatchEvent id="W"><messageEventDefinition messageRef="M1"/></intermediateCatchEvent>
+<intermediateCatchEvent id="T"><timerEventDefinition><timeDuration>PT60S</timeDuration></timerEventDefinition></intermediateCatchEvent>
+<sequenceFlow id="d" sourceRef="W" targetRef="E"/><sequenceFlow id="e" sourceRef="T" targetRef="X"/><endEvent id="E"/><endEvent id="X"/></process></definitions>`
+	g, err := Parse(strings.NewReader(src), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := Native(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(model)
+	if !strings.Contains(string(data), `"G":{"next":["W","T"],"type":"event"}`) {
+		t.Fatal(string(data))
+	}
+	back, err := Parse(bytes.NewReader(data), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := back.Topology(); err != nil {
+		t.Fatal(err)
+	}
+	// A task cannot follow an event-based gateway.
+	bad := strings.Replace(src, `<intermediateCatchEvent id="T"><timerEventDefinition><timeDuration>PT60S</timeDuration></timerEventDefinition></intermediateCatchEvent>`, `<userTask id="T"/>`, 1)
+	if g, err := Parse(strings.NewReader(bad), ".bpmn"); err == nil {
+		if _, err := g.Topology(); err == nil {
+			t.Fatal("accepted a task after an event gateway")
+		}
+	}
+}

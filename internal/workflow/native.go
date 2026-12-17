@@ -137,7 +137,7 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message", "event": "eventBasedGateway"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout")
@@ -272,8 +272,8 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 	}
 	targets := []*yaml.Node{next}
 	if next.Kind == yaml.SequenceNode {
-		if step.Kind != "parallelGateway" || len(next.Content) == 0 {
-			return fmt.Errorf("expected one next step or nonempty parallel list")
+		if step.Kind != "parallelGateway" && step.Kind != "eventBasedGateway" || len(next.Content) == 0 {
+			return fmt.Errorf("expected one next step, or a list for parallel and event")
 		}
 		targets = next.Content
 	}

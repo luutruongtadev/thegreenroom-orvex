@@ -44,6 +44,7 @@ const kinds: Record<string, string> = {
   task: "task",
   parallel: "parallelGateway",
   choice: "exclusiveGateway",
+  event: "eventBasedGateway",
   timer: "intermediateCatchEvent",
   message: "intermediateCatchEvent",
   boundary: "boundaryEvent",

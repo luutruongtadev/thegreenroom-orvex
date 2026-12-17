@@ -216,6 +216,14 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 		}
 		at += duration
 		t.Now = max(at, t.Now)
+		if s.Kind == "eventBasedGateway" {
+			winner, err := m.race(s, mocks)
+			if err != nil {
+				return t, err
+			}
+			t.Decisions = append(t.Decisions, m.Route(s.ID, winner))
+			targets = []string{winner}
+		}
 		if s.Kind == "exclusiveGateway" {
 			local = maps.Clone(local)
 			local["now"] = at
@@ -239,6 +247,31 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 	return t, nil
 }
 
+// race picks the event that fires first after an event-based gateway: a
+// timer after its seconds, a message after its mock's seconds. A message
+// without a mock never arrives. Ties go to the earlier outgoing flow.
+func (m Program) race(s *ir.Step, mocks map[string]Mock) (string, error) {
+	winner, best := "", int64(math.MaxInt64)
+	for _, id := range s.Next {
+		e := m.nodes[id]
+		at := e.Seconds
+		if e.Kind == "message" {
+			mock, ok := mocks[e.Message]
+			if !ok {
+				continue
+			}
+			at = mock.Seconds
+		}
+		if at < best {
+			winner, best = id, at
+		}
+	}
+	if winner == "" {
+		return "", fmt.Errorf("%s: no event can fire; add a timer or a message mock", s.ID)
+	}
+	return winner, nil
+}
+
 func (m Program) untested(cases []Result, after bool) []string {
 	covered := map[string]bool{}
 	for _, c := range cases {
@@ -253,7 +286,7 @@ func (m Program) untested(cases []Result, after bool) []string {
 	missing := []string{}
 	for _, s := range m.plan.Steps {
 		rs := m.routes[s.ID]
-		if s.Kind == "exclusiveGateway" && len(rs) > 1 {
+		if (s.Kind == "exclusiveGateway" || s.Kind == "eventBasedGateway") && len(rs) > 1 {
 			for _, r := range rs {
 				if !covered[r.ID] {
 					missing = append(missing, r.ID)
@@ -385,3 +418,13 @@ func (m Program) Next(ctx context.Context, id string, vars map[string]any) (stri
 	return "", "", nil
 }
 func (m Program) Plan() *ir.Plan { return m.plan }
+
+// Route returns the ID of the flow from one step to another.
+func (m Program) Route(from, to string) string {
+	for _, r := range m.routes[from] {
+		if r.Target == to {
+			return r.ID
+		}
+	}
+	return ""
+}

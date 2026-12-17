@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -201,5 +202,66 @@ func TestBoundaryTimerVerify(t *testing.T) {
 	}
 	if _, err := Compile(Source{".yaml", strings.Replace(escalation, "Escalate: {type: human", "Escalate: {type: human, timeout: {seconds: 1, next: Review}", 1)}, nil); err == nil {
 		t.Fatal("accepted a cycle through a timer")
+	}
+}
+
+const eventRace = `apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Race}
+spec:
+  variables: {orderId: string, paid: int}
+  start: Wait
+  steps:
+    Wait: {type: event, next: [Paid, Expired]}
+    Paid: {type: message, message: payment-received, correlation: orderId, results: {amount: int}, outputs: {paid: amount}, next: Merge}
+    Expired: {type: timer, seconds: 3600, next: Merge}
+    Merge: {type: choice, next: Done}
+    Done: {type: end}
+`
+
+func TestEventGatewayVerify(t *testing.T) {
+	src := Source{".yaml", eventRace}
+	run := func(mocks map[string]Mock) (Trace, Report, error) {
+		suite := Suite{Mocks: mocks, Cases: []Case{{ID: "a", Variables: map[string]any{"orderId": "O"}}}}
+		r, err := Compare(context.Background(), Request{src, src, suite})
+		if err != nil {
+			return Trace{}, r, err
+		}
+		return r.Cases[0].After, r, nil
+	}
+	// The message arrives before the timer.
+	c, r, err := run(map[string]Mock{"payment-received": {Seconds: 60, Output: map[string]any{"amount": int64(7)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Now != 60 || c.Variables["paid"] != int64(7) || !slices.Equal(c.Path, []string{"__start", "Wait", "Paid", "Merge", "Done"}) || !slices.Equal(c.Decisions, []string{"Wait.next[0]"}) {
+		t.Fatal(c)
+	}
+	if !slices.Contains(r.Untested["after"], "Wait.next[1]") {
+		t.Fatal("timer branch not reported untested", r.Untested)
+	}
+	// The timer fires first, and without a mock the message never arrives.
+	for _, mocks := range []map[string]Mock{{"payment-received": {Seconds: 7200}}, nil} {
+		c, _, err = run(mocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Now != 3600 || c.Variables["paid"] != nil || !slices.Equal(c.Path, []string{"__start", "Wait", "Expired", "Merge", "Done"}) {
+			t.Fatal(c)
+		}
+	}
+	// A tie goes to the first outgoing flow.
+	if c, _, _ = run(map[string]Mock{"payment-received": {Seconds: 3600, Output: map[string]any{"amount": int64(1)}}}); c.Variables["paid"] != int64(1) {
+		t.Fatal(c)
+	}
+	// Targets must be catch events that only the gateway reaches.
+	for _, bad := range []string{
+		"Wait: {type: event, next: [Paid]}",
+		"Wait: {type: event, next: [Paid, Merge]}",
+	} {
+		s := strings.Replace(eventRace, "Wait: {type: event, next: [Paid, Expired]}", bad, 1)
+		if _, err := Compile(Source{".yaml", s}, nil); err == nil {
+			t.Fatal("accepted", bad)
+		}
 	}
 }
