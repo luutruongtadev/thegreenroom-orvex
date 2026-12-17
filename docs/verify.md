@@ -191,9 +191,43 @@ Under `/api/v1/tenants/:tenant/modeler/verify/runs`:
 
 - `POST` with `{Name, Baseline?, Request:{Before,After,Suite}}` requires `designer` and recomputes results. The response is the ID.
 - `GET` with optional `?name=...` lists summaries. `GET /:id` retrieves the snapshot and HTML. Designers and `verify-reviewer` can read.
-- `POST /:id/review` with `{"approved":true,"reason":"Reviewed the routing change"}` requires `verify-reviewer`. Admins can perform either role. A distinct actor is mandatory even for admins. Dev mode has a single identity. Use separate OIDC identities for review. Failed runs can only be rejected. Decisions are final through this API and record actor, reason and time. Re-run to revise. Review does not automatically authorize deployment or Git merges.
+- `POST /:id/review` with `{"approved":true,"reason":"Reviewed the routing change"}` requires `verify-reviewer`. Admins can perform either role. A distinct actor is mandatory even for admins. Dev mode has a single identity. Use separate OIDC identities for review. Failed runs can only be rejected. Decisions are final through this API and record actor, reason and time. Re-run to revise. Review does not authorize Git merges. It can gate production releases, see below.
 
 Saved inputs and reports persist in PostgreSQL. Use sanitized fixtures, restrict access and plan retention. The CLI and ordinary comparison endpoint do not save history.
+
+## Production gate
+
+Set `ORVEX_REQUIRE_VERIFY=1` on the engine. Publishing to `production` then requires an approved run, saved above, that meets all of these:
+
+- Its After model is exactly the version being promoted.
+- Its Before model is exactly the version production runs now. A run of the candidate against itself or against an older baseline does not count. The first production release has no baseline, so only After is matched.
+- It has zero violations and was approved by a reviewer other than the author.
+
+Without one, the release request returns 409. Rollbacks are exempt because they restore a version that already shipped. The flag affects only `production`. Matching compares workflow source and format, not DMN tables or suite contents, so the reviewer remains responsible for the suite being meaningful.
+
+## Production replay
+
+Replay turns completed instances into regression cases, so nobody writes the suite by hand. Start the engine with `ORVEX_CAPTURE_OUTPUT=1` before the runs you want to replay. Instances recorded without it lack worker output and are skipped with the reason listed.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  "$ORVEX/api/v1/tenants/$TENANT/replay?process=Order&limit=200&since=2026-12-01T00:00:00Z" > replay.json
+```
+
+Parameters: `process` (required), `version` (default: newest version with completed instances), `since` (RFC 3339, by completion time) and `limit` (default 100, maximum 500). Operators only. The response holds `Version`, `Suite` and `Skipped`. Save `Suite` as `suite.json`, then compare the production version (Before) with the candidate (After):
+
+```sh
+./orvex verify production.yaml candidate.yaml suite.json
+```
+
+Each case replays one instance's start variables and worker outputs. It expects the path, decisions, final variables and duration production produced. A case fails when the candidate would have handled that real instance differently. Because the expectation comes from the recorded run, a deliberate change also fails for the cases it affects, so read the failed cases as a list of who is affected.
+
+Limits:
+
+- Only completed instances of one version. Running and failed instances are not replayed.
+- Suites expose real variables and worker output to every operator of the tenant. They are not anonymized. Mask them before storing in Git or sharing.
+- Worker errors, retries and message timing are not reproduced beyond what Fixture already covers.
+- The suite uses the types of the chosen version. A candidate that adds variables needs those added to the suite by hand.
 
 ## Camunda 7 reference run
 

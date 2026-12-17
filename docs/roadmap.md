@@ -26,6 +26,10 @@ Không mở rộng Verify để sao chép thêm tính năng của Camunda. 70 tr
 | Intermediate Throw Event | 4 | Báo `UNSUPPORTED`. |
 | Expression, Async và extension khác | | Báo `UNSUPPORTED`. |
 
+### Verify 2.4
+
+Đã có [Production Replay](verify.md#production-replay) từ lịch sử Orvex Engine và [cổng Verify khi phát hành production](verify.md#production-gate). Chưa nhập ca từ Camunda và chưa ẩn danh dữ liệu tự động.
+
 ## Ba sản phẩm dùng chung một lõi
 
 | Sản phẩm dự kiến | Ai dùng và để làm gì | Cách thử kinh doanh |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -93,6 +94,11 @@ func (e *Engine) Publish(ctx context.Context, t, env string, r ReleaseRequest) (
 		if _, err = e.Validate(t, d); err != nil {
 			return err
 		}
+		if env == "production" && !r.Rollback && os.Getenv("ORVEX_REQUIRE_VERIFY") == "1" {
+			if err := requireVerification(ctx, tx, t, r.Process, d, h.Version); err != nil {
+				return err
+			}
+		}
 		actor, _ := Caller(ctx)
 		out = Release{Environment: env, Version: r.Version, Previous: h.Version, Actor: actor, Reason: strings.TrimSpace(r.Reason), Rollback: r.Rollback}
 		return tx.QueryRow(ctx, `INSERT INTO orvex_releases(tenant,process,environment,version,previous,actor,reason,rollback)
@@ -120,6 +126,35 @@ func (e *Engine) Ready(ctx context.Context) error {
 	}
 	if !ok {
 		return errors.New("database unavailable for writes")
+	}
+	return nil
+}
+
+// requireVerification blocks a production release that no second person has
+// approved in Verify. The approved run must compare the exact candidate
+// (After) against the definition production runs now (Before). A run against
+// any other baseline says nothing about this change. The first production
+// release has no baseline, so only the candidate is matched. Rollbacks are
+// exempt: they restore a version that already shipped.
+func requireVerification(ctx context.Context, tx pgx.Tx, t, process string, candidate Definition, current int64) error {
+	var baseline *string
+	if current != 0 {
+		var d Definition
+		if err := tx.QueryRow(ctx, "SELECT definition FROM orvex_definitions WHERE tenant=$1 AND process=$2 AND version=$3", t, process, current).Scan(&d); err != nil {
+			return err
+		}
+		baseline = &d.Source
+	}
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM orvex_verify_runs r JOIN orvex_verify_reviews v USING(tenant,id)
+ WHERE r.tenant=$1 AND v.approved AND (r.report->>'Violations')::int=0
+ AND r.request->'After'->>'Format'=$2 AND r.request->'After'->>'Source'=$3
+ AND ($4::text IS NULL OR r.request->'Before'->>'Source'=$4))`, t, candidate.Format, candidate.Source, baseline).Scan(&ok)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: production needs an approved Verify run comparing this version with the one now in production", ErrConflict)
 	}
 	return nil
 }

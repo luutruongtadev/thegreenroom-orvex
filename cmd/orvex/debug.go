@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,21 @@ func debugRoutes(g *gin.RouterGroup, e *engine.Engine) {
 	op.GET("/instances/:id/fixture", func(c *gin.Context) {
 		f, err := e.Fixture(c.Request.Context(), c.Param("tenant"), c.Param("id"))
 		respond(c, f, err)
+	})
+	// Production Replay: a Verify suite built from completed instances.
+	op.GET("/replay", func(c *gin.Context) {
+		q := engine.ReplayQuery{Process: c.Query("process")}
+		q.Version, _ = strconv.ParseInt(c.Query("version"), 10, 64)
+		q.Limit, _ = strconv.Atoi(c.Query("limit"))
+		if v := c.Query("since"); v != "" {
+			var err error
+			if q.Since, err = time.Parse(time.RFC3339, v); err != nil {
+				respond(c, nil, fmt.Errorf("since must be RFC 3339"))
+				return
+			}
+		}
+		r, err := e.ProductionReplay(c.Request.Context(), c.Param("tenant"), q)
+		respond(c, r, err)
 	})
 	op.GET("/metrics", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
