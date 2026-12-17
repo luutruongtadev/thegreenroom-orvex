@@ -29,6 +29,7 @@ const (
 	Worker_ReportActivity_FullMethodName = "/orvex.worker.v1.Worker/ReportActivity"
 	Worker_RequestAction_FullMethodName  = "/orvex.worker.v1.Worker/RequestAction"
 	Worker_WaitAction_FullMethodName     = "/orvex.worker.v1.Worker/WaitAction"
+	Worker_ParkJob_FullMethodName        = "/orvex.worker.v1.Worker/ParkJob"
 )
 
 // WorkerClient is the client API for Worker service.
@@ -65,6 +66,13 @@ type WorkerClient interface {
 	// after wait_seconds (at most 30) with the action still pending. Keep
 	// heartbeating the job while waiting.
 	WaitAction(ctx context.Context, in *WaitActionRequest, opts ...grpc.CallOption) (*ActionResult, error)
+	// ParkJob releases the job of an agent whose action is still pending, so
+	// no worker is held while people decide. The lease ends, the attempt is
+	// not a failure, and the job becomes claimable again once the action is
+	// decided; the agent then runs afresh and finds its decision under the
+	// same key. ABORTED means the action was decided meanwhile (call
+	// WaitAction) or the lease is lost. Stop the work after a successful call.
+	ParkJob(ctx context.Context, in *ParkJobRequest, opts ...grpc.CallOption) (*ParkJobResponse, error)
 }
 
 type workerClient struct {
@@ -145,6 +153,16 @@ func (c *workerClient) WaitAction(ctx context.Context, in *WaitActionRequest, op
 	return out, nil
 }
 
+func (c *workerClient) ParkJob(ctx context.Context, in *ParkJobRequest, opts ...grpc.CallOption) (*ParkJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ParkJobResponse)
+	err := c.cc.Invoke(ctx, Worker_ParkJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkerServer is the server API for Worker service.
 // All implementations must embed UnimplementedWorkerServer
 // for forward compatibility.
@@ -179,6 +197,13 @@ type WorkerServer interface {
 	// after wait_seconds (at most 30) with the action still pending. Keep
 	// heartbeating the job while waiting.
 	WaitAction(context.Context, *WaitActionRequest) (*ActionResult, error)
+	// ParkJob releases the job of an agent whose action is still pending, so
+	// no worker is held while people decide. The lease ends, the attempt is
+	// not a failure, and the job becomes claimable again once the action is
+	// decided; the agent then runs afresh and finds its decision under the
+	// same key. ABORTED means the action was decided meanwhile (call
+	// WaitAction) or the lease is lost. Stop the work after a successful call.
+	ParkJob(context.Context, *ParkJobRequest) (*ParkJobResponse, error)
 	mustEmbedUnimplementedWorkerServer()
 }
 
@@ -209,6 +234,9 @@ func (UnimplementedWorkerServer) RequestAction(context.Context, *RequestActionRe
 }
 func (UnimplementedWorkerServer) WaitAction(context.Context, *WaitActionRequest) (*ActionResult, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method WaitAction not implemented")
+}
+func (UnimplementedWorkerServer) ParkJob(context.Context, *ParkJobRequest) (*ParkJobResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ParkJob not implemented")
 }
 func (UnimplementedWorkerServer) mustEmbedUnimplementedWorkerServer() {}
 func (UnimplementedWorkerServer) testEmbeddedByValue()                {}
@@ -357,6 +385,24 @@ func _Worker_WaitAction_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Worker_ParkJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ParkJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServer).ParkJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Worker_ParkJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServer).ParkJob(ctx, req.(*ParkJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Worker_ServiceDesc is the grpc.ServiceDesc for Worker service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -391,6 +437,10 @@ var Worker_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "WaitAction",
 			Handler:    _Worker_WaitAction_Handler,
+		},
+		{
+			MethodName: "ParkJob",
+			Handler:    _Worker_ParkJob_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -128,6 +128,7 @@ class Reporter:
         self.lock = threading.RLock()
         self.next, self.pending, self.disabled = 0, [], False
         self.lost = threading.Event()
+        self.release = None  # gives the concurrency slot back while a person decides
 
     def start(self, parent, kind, name):
         with self.lock:

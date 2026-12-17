@@ -133,6 +133,27 @@ Replay chỉ dùng được cho các hành động ghi sau khi có tính năng n
 
 Với `ORVEX_REQUIRE_VERIFY=1`, khi luật của bản đưa lên production khác luật production đang chạy (hoặc đây là bản đầu tiên và có luật), run Verify được duyệt phải có ít nhất một action case. Một run chỉ chạy workflow sẽ không đủ. Như mọi run, nó phải do người khác duyệt và không có violation.
 
+## Chờ duyệt mà không giữ worker
+
+Mặc định, khi `Gate` đang chờ người duyệt, SDK **trả lại slot concurrency** của worker, nên các job đang chờ không chiếm chỗ của job khác.
+
+Với việc chờ lâu (hàng giờ, hàng ngày), dùng `park`:
+
+```go
+d, err := worker.Gate(ctx, "transfer_money", args, worker.Park())
+if errors.Is(err, worker.ErrParked) { return nil, err } // handler dừng, job được nhả
+```
+
+```python
+ow.gate("transfer_money", args, park=True)  # ném Parked, SDK tự thoát handler
+```
+
+- Worker gọi `ParkJob`: lease kết thúc, job chuyển sang trạng thái `retry` với `Parked=<key>`, **không tính là lỗi** và không tốn lần thử.
+- Khi người duyệt quyết định, `DecideAction` mở job lại; `Tick` quét bù nếu lỡ. Hạn chờ tối đa 30 ngày.
+- Job được chạy lại từ đầu handler; `Gate` với cùng tool và args trả ngay quyết định đã lưu. Vì vậy agent phải chạy lại được đến điểm đó.
+- Ngân sách tính theo từng lần chạy, nên lần chạy lại có ngân sách mới.
+- Nếu quyết định đến đúng lúc đang park, engine trả ABORTED và SDK quay về chờ bình thường.
+
 ## Giới hạn
 
 - Trong lúc chờ duyệt, job vẫn giữ lease và một slot của worker. SDK vẫn gửi heartbeat. Nếu thời gian duyệt có thể kéo dài nhiều giờ, hãy tách hành động ra một bước `human` riêng của workflow.

@@ -39,6 +39,13 @@ service Worker {
   // after wait_seconds (at most 30) with the action still pending. Keep
   // heartbeating the job while waiting.
   rpc WaitAction(WaitActionRequest) returns (ActionResult);
+  // ParkJob releases the job of an agent whose action is still pending, so
+  // no worker is held while people decide. The lease ends, the attempt is
+  // not a failure, and the job becomes claimable again once the action is
+  // decided; the agent then runs afresh and finds its decision under the
+  // same key. ABORTED means the action was decided meanwhile (call
+  // WaitAction) or the lease is lost. Stop the work after a successful call.
+  rpc ParkJob(ParkJobRequest) returns (ParkJobResponse);
 }
 
 message ActivateJobsRequest {
@@ -184,3 +191,11 @@ message ActionResult {
   string decider = 7;
   string note = 8;
 }
+
+message ParkJobRequest {
+  JobKey job = 1;
+  // Key of the pending action to wait for.
+  string key = 2;
+}
+
+message ParkJobResponse {}

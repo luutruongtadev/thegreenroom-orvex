@@ -130,6 +130,9 @@ type reporter struct {
 	// lost stops the job's handler: ABORTED means the engine took the job
 	// back, for a lost lease or because the step went over its budget.
 	lost func()
+	// release gives back the job's concurrency slot while it waits for a
+	// person. Safe to call more than once.
+	release func()
 }
 
 const maxPending = 2000

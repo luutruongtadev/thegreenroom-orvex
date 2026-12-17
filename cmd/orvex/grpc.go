@@ -289,6 +289,21 @@ func (w *workerServer) WaitAction(ctx context.Context, r *workerpb.WaitActionReq
 	return actionResult(a, err)
 }
 
+func (w *workerServer) ParkJob(ctx context.Context, r *workerpb.ParkJobRequest) (*workerpb.ParkJobResponse, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.e.ParkJob(ctx, r.Job.Tenant, r.Job.InstanceId, c, r.Key); err != nil {
+		return nil, grpcError(err)
+	}
+	return &workerpb.ParkJobResponse{}, nil
+}
+
 func actionResult(a engine.Action, err error) (*workerpb.ActionResult, error) {
 	if err != nil {
 		return nil, grpcError(err)

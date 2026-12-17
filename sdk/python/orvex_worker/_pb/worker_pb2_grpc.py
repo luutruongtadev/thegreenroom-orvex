@@ -71,6 +71,11 @@ class WorkerStub:
                 request_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.WaitActionRequest.SerializeToString,
                 response_deserializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ActionResult.FromString,
                 _registered_method=True)
+        self.ParkJob = channel.unary_unary(
+                '/orvex.worker.v1.Worker/ParkJob',
+                request_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ParkJobRequest.SerializeToString,
+                response_deserializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ParkJobResponse.FromString,
+                _registered_method=True)
 
 
 class WorkerServicer:
@@ -140,6 +145,18 @@ class WorkerServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ParkJob(self, request, context):
+        """ParkJob releases the job of an agent whose action is still pending, so
+        no worker is held while people decide. The lease ends, the attempt is
+        not a failure, and the job becomes claimable again once the action is
+        decided; the agent then runs afresh and finds its decision under the
+        same key. ABORTED means the action was decided meanwhile (call
+        WaitAction) or the lease is lost. Stop the work after a successful call.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WorkerServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -177,6 +194,11 @@ def add_WorkerServicer_to_server(servicer, server):
                     servicer.WaitAction,
                     request_deserializer=orvex_dot_worker_dot_v1_dot_worker__pb2.WaitActionRequest.FromString,
                     response_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ActionResult.SerializeToString,
+            ),
+            'ParkJob': grpc.unary_unary_rpc_method_handler(
+                    servicer.ParkJob,
+                    request_deserializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ParkJobRequest.FromString,
+                    response_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ParkJobResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -370,6 +392,33 @@ class Worker:
             '/orvex.worker.v1.Worker/WaitAction',
             orvex_dot_worker_dot_v1_dot_worker__pb2.WaitActionRequest.SerializeToString,
             orvex_dot_worker_dot_v1_dot_worker__pb2.ActionResult.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ParkJob(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/orvex.worker.v1.Worker/ParkJob',
+            orvex_dot_worker_dot_v1_dot_worker__pb2.ParkJobRequest.SerializeToString,
+            orvex_dot_worker_dot_v1_dot_worker__pb2.ParkJobResponse.FromString,
             options,
             channel_credentials,
             insecure,

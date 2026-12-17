@@ -1127,6 +1127,95 @@ func (x *ActionResult) GetNote() string {
 	return ""
 }
 
+type ParkJobRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Job   *JobKey                `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	// Key of the pending action to wait for.
+	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ParkJobRequest) Reset() {
+	*x = ParkJobRequest{}
+	mi := &file_orvex_worker_v1_worker_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ParkJobRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ParkJobRequest) ProtoMessage() {}
+
+func (x *ParkJobRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orvex_worker_v1_worker_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ParkJobRequest.ProtoReflect.Descriptor instead.
+func (*ParkJobRequest) Descriptor() ([]byte, []int) {
+	return file_orvex_worker_v1_worker_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ParkJobRequest) GetJob() *JobKey {
+	if x != nil {
+		return x.Job
+	}
+	return nil
+}
+
+func (x *ParkJobRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+type ParkJobResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ParkJobResponse) Reset() {
+	*x = ParkJobResponse{}
+	mi := &file_orvex_worker_v1_worker_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ParkJobResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ParkJobResponse) ProtoMessage() {}
+
+func (x *ParkJobResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_orvex_worker_v1_worker_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ParkJobResponse.ProtoReflect.Descriptor instead.
+func (*ParkJobResponse) Descriptor() ([]byte, []int) {
+	return file_orvex_worker_v1_worker_proto_rawDescGZIP(), []int{16}
+}
+
 var File_orvex_worker_v1_worker_proto protoreflect.FileDescriptor
 
 const file_orvex_worker_v1_worker_proto_rawDesc = "" +
@@ -1222,7 +1311,11 @@ const file_orvex_worker_v1_worker_proto_rawDesc = "" +
 	"\x10candidate_groups\x18\x05 \x03(\tR\x0fcandidateGroups\x12'\n" +
 	"\x0fcandidate_users\x18\x06 \x03(\tR\x0ecandidateUsers\x12\x18\n" +
 	"\adecider\x18\a \x01(\tR\adecider\x12\x12\n" +
-	"\x04note\x18\b \x01(\tR\x04note2\xdc\x04\n" +
+	"\x04note\x18\b \x01(\tR\x04note\"M\n" +
+	"\x0eParkJobRequest\x12)\n" +
+	"\x03job\x18\x01 \x01(\v2\x17.orvex.worker.v1.JobKeyR\x03job\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\x11\n" +
+	"\x0fParkJobResponse2\xaa\x05\n" +
 	"\x06Worker\x12[\n" +
 	"\fActivateJobs\x12$.orvex.worker.v1.ActivateJobsRequest\x1a%.orvex.worker.v1.ActivateJobsResponse\x12R\n" +
 	"\tHeartbeat\x12!.orvex.worker.v1.HeartbeatRequest\x1a\".orvex.worker.v1.HeartbeatResponse\x12N\n" +
@@ -1231,7 +1324,8 @@ const file_orvex_worker_v1_worker_proto_rawDesc = "" +
 	"\x0eReportActivity\x12&.orvex.worker.v1.ReportActivityRequest\x1a'.orvex.worker.v1.ReportActivityResponse\x12U\n" +
 	"\rRequestAction\x12%.orvex.worker.v1.RequestActionRequest\x1a\x1d.orvex.worker.v1.ActionResult\x12O\n" +
 	"\n" +
-	"WaitAction\x12\".orvex.worker.v1.WaitActionRequest\x1a\x1d.orvex.worker.v1.ActionResultBDZBgithub.com/luutruongtadev/thegreenroom-orvex/api/workerpb;workerpbb\x06proto3"
+	"WaitAction\x12\".orvex.worker.v1.WaitActionRequest\x1a\x1d.orvex.worker.v1.ActionResult\x12L\n" +
+	"\aParkJob\x12\x1f.orvex.worker.v1.ParkJobRequest\x1a .orvex.worker.v1.ParkJobResponseBDZBgithub.com/luutruongtadev/thegreenroom-orvex/api/workerpb;workerpbb\x06proto3"
 
 var (
 	file_orvex_worker_v1_worker_proto_rawDescOnce sync.Once
@@ -1245,7 +1339,7 @@ func file_orvex_worker_v1_worker_proto_rawDescGZIP() []byte {
 	return file_orvex_worker_v1_worker_proto_rawDescData
 }
 
-var file_orvex_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_orvex_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_orvex_worker_v1_worker_proto_goTypes = []any{
 	(*ActivateJobsRequest)(nil),    // 0: orvex.worker.v1.ActivateJobsRequest
 	(*ActivateJobsResponse)(nil),   // 1: orvex.worker.v1.ActivateJobsResponse
@@ -1262,48 +1356,53 @@ var file_orvex_worker_v1_worker_proto_goTypes = []any{
 	(*RequestActionRequest)(nil),   // 12: orvex.worker.v1.RequestActionRequest
 	(*WaitActionRequest)(nil),      // 13: orvex.worker.v1.WaitActionRequest
 	(*ActionResult)(nil),           // 14: orvex.worker.v1.ActionResult
-	(*timestamppb.Timestamp)(nil),  // 15: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),        // 16: google.protobuf.Struct
-	(*structpb.Value)(nil),         // 17: google.protobuf.Value
+	(*ParkJobRequest)(nil),         // 15: orvex.worker.v1.ParkJobRequest
+	(*ParkJobResponse)(nil),        // 16: orvex.worker.v1.ParkJobResponse
+	(*timestamppb.Timestamp)(nil),  // 17: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),        // 18: google.protobuf.Struct
+	(*structpb.Value)(nil),         // 19: google.protobuf.Value
 }
 var file_orvex_worker_v1_worker_proto_depIdxs = []int32{
 	2,  // 0: orvex.worker.v1.ActivateJobsResponse.jobs:type_name -> orvex.worker.v1.Job
-	15, // 1: orvex.worker.v1.Job.expires:type_name -> google.protobuf.Timestamp
-	16, // 2: orvex.worker.v1.Job.variables:type_name -> google.protobuf.Struct
+	17, // 1: orvex.worker.v1.Job.expires:type_name -> google.protobuf.Timestamp
+	18, // 2: orvex.worker.v1.Job.variables:type_name -> google.protobuf.Struct
 	3,  // 3: orvex.worker.v1.HeartbeatRequest.job:type_name -> orvex.worker.v1.JobKey
-	15, // 4: orvex.worker.v1.HeartbeatResponse.expires:type_name -> google.protobuf.Timestamp
+	17, // 4: orvex.worker.v1.HeartbeatResponse.expires:type_name -> google.protobuf.Timestamp
 	3,  // 5: orvex.worker.v1.CompleteJobRequest.job:type_name -> orvex.worker.v1.JobKey
-	16, // 6: orvex.worker.v1.CompleteJobRequest.output:type_name -> google.protobuf.Struct
+	18, // 6: orvex.worker.v1.CompleteJobRequest.output:type_name -> google.protobuf.Struct
 	3,  // 7: orvex.worker.v1.FailJobRequest.job:type_name -> orvex.worker.v1.JobKey
-	15, // 8: orvex.worker.v1.Activity.started:type_name -> google.protobuf.Timestamp
-	15, // 9: orvex.worker.v1.Activity.finished:type_name -> google.protobuf.Timestamp
-	16, // 10: orvex.worker.v1.Activity.attributes:type_name -> google.protobuf.Struct
-	17, // 11: orvex.worker.v1.Activity.input:type_name -> google.protobuf.Value
-	17, // 12: orvex.worker.v1.Activity.output:type_name -> google.protobuf.Value
+	17, // 8: orvex.worker.v1.Activity.started:type_name -> google.protobuf.Timestamp
+	17, // 9: orvex.worker.v1.Activity.finished:type_name -> google.protobuf.Timestamp
+	18, // 10: orvex.worker.v1.Activity.attributes:type_name -> google.protobuf.Struct
+	19, // 11: orvex.worker.v1.Activity.input:type_name -> google.protobuf.Value
+	19, // 12: orvex.worker.v1.Activity.output:type_name -> google.protobuf.Value
 	3,  // 13: orvex.worker.v1.ReportActivityRequest.job:type_name -> orvex.worker.v1.JobKey
 	9,  // 14: orvex.worker.v1.ReportActivityRequest.activities:type_name -> orvex.worker.v1.Activity
 	3,  // 15: orvex.worker.v1.RequestActionRequest.job:type_name -> orvex.worker.v1.JobKey
-	16, // 16: orvex.worker.v1.RequestActionRequest.args:type_name -> google.protobuf.Struct
+	18, // 16: orvex.worker.v1.RequestActionRequest.args:type_name -> google.protobuf.Struct
 	3,  // 17: orvex.worker.v1.WaitActionRequest.job:type_name -> orvex.worker.v1.JobKey
-	0,  // 18: orvex.worker.v1.Worker.ActivateJobs:input_type -> orvex.worker.v1.ActivateJobsRequest
-	4,  // 19: orvex.worker.v1.Worker.Heartbeat:input_type -> orvex.worker.v1.HeartbeatRequest
-	6,  // 20: orvex.worker.v1.Worker.CompleteJob:input_type -> orvex.worker.v1.CompleteJobRequest
-	7,  // 21: orvex.worker.v1.Worker.FailJob:input_type -> orvex.worker.v1.FailJobRequest
-	10, // 22: orvex.worker.v1.Worker.ReportActivity:input_type -> orvex.worker.v1.ReportActivityRequest
-	12, // 23: orvex.worker.v1.Worker.RequestAction:input_type -> orvex.worker.v1.RequestActionRequest
-	13, // 24: orvex.worker.v1.Worker.WaitAction:input_type -> orvex.worker.v1.WaitActionRequest
-	1,  // 25: orvex.worker.v1.Worker.ActivateJobs:output_type -> orvex.worker.v1.ActivateJobsResponse
-	5,  // 26: orvex.worker.v1.Worker.Heartbeat:output_type -> orvex.worker.v1.HeartbeatResponse
-	8,  // 27: orvex.worker.v1.Worker.CompleteJob:output_type -> orvex.worker.v1.JobResult
-	8,  // 28: orvex.worker.v1.Worker.FailJob:output_type -> orvex.worker.v1.JobResult
-	11, // 29: orvex.worker.v1.Worker.ReportActivity:output_type -> orvex.worker.v1.ReportActivityResponse
-	14, // 30: orvex.worker.v1.Worker.RequestAction:output_type -> orvex.worker.v1.ActionResult
-	14, // 31: orvex.worker.v1.Worker.WaitAction:output_type -> orvex.worker.v1.ActionResult
-	25, // [25:32] is the sub-list for method output_type
-	18, // [18:25] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	3,  // 18: orvex.worker.v1.ParkJobRequest.job:type_name -> orvex.worker.v1.JobKey
+	0,  // 19: orvex.worker.v1.Worker.ActivateJobs:input_type -> orvex.worker.v1.ActivateJobsRequest
+	4,  // 20: orvex.worker.v1.Worker.Heartbeat:input_type -> orvex.worker.v1.HeartbeatRequest
+	6,  // 21: orvex.worker.v1.Worker.CompleteJob:input_type -> orvex.worker.v1.CompleteJobRequest
+	7,  // 22: orvex.worker.v1.Worker.FailJob:input_type -> orvex.worker.v1.FailJobRequest
+	10, // 23: orvex.worker.v1.Worker.ReportActivity:input_type -> orvex.worker.v1.ReportActivityRequest
+	12, // 24: orvex.worker.v1.Worker.RequestAction:input_type -> orvex.worker.v1.RequestActionRequest
+	13, // 25: orvex.worker.v1.Worker.WaitAction:input_type -> orvex.worker.v1.WaitActionRequest
+	15, // 26: orvex.worker.v1.Worker.ParkJob:input_type -> orvex.worker.v1.ParkJobRequest
+	1,  // 27: orvex.worker.v1.Worker.ActivateJobs:output_type -> orvex.worker.v1.ActivateJobsResponse
+	5,  // 28: orvex.worker.v1.Worker.Heartbeat:output_type -> orvex.worker.v1.HeartbeatResponse
+	8,  // 29: orvex.worker.v1.Worker.CompleteJob:output_type -> orvex.worker.v1.JobResult
+	8,  // 30: orvex.worker.v1.Worker.FailJob:output_type -> orvex.worker.v1.JobResult
+	11, // 31: orvex.worker.v1.Worker.ReportActivity:output_type -> orvex.worker.v1.ReportActivityResponse
+	14, // 32: orvex.worker.v1.Worker.RequestAction:output_type -> orvex.worker.v1.ActionResult
+	14, // 33: orvex.worker.v1.Worker.WaitAction:output_type -> orvex.worker.v1.ActionResult
+	16, // 34: orvex.worker.v1.Worker.ParkJob:output_type -> orvex.worker.v1.ParkJobResponse
+	27, // [27:35] is the sub-list for method output_type
+	19, // [19:27] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_orvex_worker_v1_worker_proto_init() }
@@ -1317,7 +1416,7 @@ func file_orvex_worker_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orvex_worker_v1_worker_proto_rawDesc), len(file_orvex_worker_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

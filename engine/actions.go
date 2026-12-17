@@ -58,6 +58,35 @@ type ActionDecision struct {
 
 const maxActionArgs = 16 << 10
 
+// parkLimit is how long a parked job may wait before it is released anyway,
+// to ask again.
+const parkLimit = 30 * 24 * time.Hour
+
+// ParkJob releases the job of an agent that asked for an action still
+// awaiting approval, so that no worker is held while people decide. The
+// lease ends and the attempt is not a failure. When the action is decided
+// the job becomes claimable again, and the agent, run afresh, finds its
+// decision under the same key. It is a conflict when the action was
+// decided already: ask again with WaitAction.
+func (e *Engine) ParkJob(ctx context.Context, t, id string, c Command, key string) error {
+	if c.Step == "" || c.Lease == "" || key == "" {
+		return fmt.Errorf("step, revision, lease and key required")
+	}
+	c.ParkKey = key
+	_, err := e.change(ctx, t, Instance{ID: id}, "park", c)
+	return err
+}
+
+// unpark makes a parked job claimable once its action has been decided.
+// Decisions call it, and Tick again for any that missed it.
+func (e *Engine) unpark(ctx context.Context, t, id, step string, revision int64) error {
+	_, err := e.change(ctx, t, Instance{ID: id}, "unpark", Command{Step: step, Revision: revision})
+	if errors.Is(err, ErrConflict) {
+		return nil // not parked, or already released
+	}
+	return err
+}
+
 // Final reports whether the agent may stop waiting.
 func (a Action) Final() bool { return a.Status != ActionPending }
 
@@ -243,7 +272,16 @@ func (e *Engine) DecideAction(ctx context.Context, t, id, step, key string, d Ac
 			t, id, step, "gate:"+key, map[bool]string{true: "ok", false: "error"}[*d.Approve], status, actor, d.Reason, errText)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	// A job parked on this action goes back to the workers.
+	if i, err := e.Get(ctx, t, id); err == nil && i.Status == "retry" && i.Parked == key {
+		if err := e.unpark(ctx, t, id, step, i.Revision); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 // PendingActions lists the pending actions the caller may decide.

@@ -44,6 +44,13 @@ class Fake(pb_grpc.WorkerServicer):
             return pb.ActionResult(key=req.key, status="pending")
         return pb.ActionResult(key=req.key, status="approved", decider="ann", note="ok")
 
+    def ParkJob(self, req, ctx):
+        self.parked = getattr(self, "parked", []) + [req.key]
+        if getattr(self, "decided", False):
+            ctx.abort(grpc.StatusCode.ABORTED, "decided")
+        self.finished.set()
+        return pb.ParkJobResponse()
+
     def CompleteJob(self, req, ctx):
         self.done.append(dict(req.output.fields.items()))
         self.finished.set()
@@ -205,3 +212,65 @@ def test_budget_abort_stops_the_agent():
     server.stop(0)
     assert len(calls) < 100
     assert not fake.done and not fake.failed
+
+
+def test_park_releases_the_job_and_reports_nothing():
+    fake = Fake([])
+
+    def handler(j):
+        ow.gate("big", {"amount": 1}, park=True)  # big is pending in the fake
+        return {"unreachable": True}
+
+    run_one(fake, handler)
+    assert len(fake.parked) == 1 and fake.parked[0].startswith("big:")
+    assert not fake.done and not fake.failed
+
+
+def test_park_decided_meanwhile_waits_instead():
+    fake = Fake([])
+    fake.decided = True  # ParkJob answers ABORTED: the action was decided
+
+    def handler(j):
+        d = ow.gate("big", {"amount": 1}, park=True)
+        return {"status": d.status}
+
+    run_one(fake, handler)
+    assert fake.done[0]["status"].string_value == "approved"
+
+
+def test_waiting_for_a_person_frees_the_concurrency_slot():
+    """With concurrency 1, a job waiting for approval must not keep a second
+    job from starting."""
+    fake = Fake([])
+    fake.jobs += [job(), job()]
+    fake.jobs[1].instance_id = "i2"
+    started, release = [], threading.Event()
+    orig_wait = fake.WaitAction
+
+    def slow_wait(req, ctx):
+        release.wait(5)
+        return orig_wait(req, ctx)
+
+    fake.WaitAction = slow_wait
+
+    def handler(j):
+        started.append(j.instance_id)
+        if j.instance_id == "i1":
+            ow.gate("big", {})  # pending, held until released
+        else:
+            release.set()
+        return {}
+
+    server, stub = serve(fake)
+    stop = threading.Event()
+    t = threading.Thread(target=ow.run, args=(stub, ow.Options("t", "w", concurrency=1, wait=0.1, lease=30), handler, stop))
+    t.start()
+    for _ in range(100):
+        if len(fake.done) == 2:
+            break
+        threading.Event().wait(0.1)
+    stop.set()
+    t.join(10)
+    server.stop(0)
+    assert started == ["i1", "i2"], started
+    assert len(fake.done) == 2

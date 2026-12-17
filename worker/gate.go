@@ -20,6 +20,24 @@ import (
 // an action. Do not take the action.
 var ErrDenied = errors.New("orvex: action not permitted")
 
+// ErrParked reports that Gate released the job until a person decides the
+// action (see Park). The attempt is over: return it from the handler,
+// which then reports nothing. The job comes back with a new lease when
+// the action is decided, and Gate then returns that decision at once.
+var ErrParked = errors.New("orvex: job parked until the action is decided")
+
+// GateOption changes how Gate waits for a decision.
+type GateOption func(*gateOptions)
+
+type gateOptions struct{ park bool }
+
+// Park makes Gate release the job when the action has to wait for a
+// person, instead of holding it, and return ErrParked. The handler then
+// runs again from its start once the action is decided, so use it only
+// when the agent can be run again up to this point, for example because
+// its earlier steps are reads or deduplicate with the idempotency key.
+func Park() GateOption { return func(o *gateOptions) { o.park = true } }
+
 // Decision is the outcome of Gate.
 type Decision struct {
 	// Status is allowed, denied, approved or rejected.
@@ -42,9 +60,14 @@ type Decision struct {
 //
 // The decision is keyed by tool and args, so a retried job asking for the
 // same action gets the same decision instead of a second approval. Gate
-// called outside a job handler of Run fails closed with ErrDenied. When
+// called outside a job handler of Run fails closed with ErrDenied. While it
+// waits for a person the job stops counting against Options.Concurrency. When
 // ctx carries a Span from Start, the decision appears beneath it.
-func Gate(ctx context.Context, tool string, args map[string]any) (Decision, error) {
+func Gate(ctx context.Context, tool string, args map[string]any, opts ...GateOption) (Decision, error) {
+	var o gateOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	r, _ := ctx.Value(reporterKey{}).(*reporter)
 	if r == nil {
 		return Decision{Status: "denied", Rule: -1}, fmt.Errorf("%w: Gate needs the context of a job handler", ErrDenied)
@@ -70,6 +93,25 @@ func Gate(ctx context.Context, tool string, args map[string]any) (Decision, erro
 	res, err := retry(ctx, func(call context.Context) (*workerpb.ActionResult, error) {
 		return r.c.RequestAction(call, req)
 	})
+	if err == nil && res.Status == "pending" {
+		if o.park {
+			r.flush(ctx) // report what the agent did before the lease goes
+			_, perr := r.c.ParkJob(ctx, &workerpb.ParkJobRequest{Job: r.key, Key: key})
+			switch {
+			case perr == nil:
+				r.mu.Lock()
+				r.disabled, r.pending = true, nil // the lease is gone
+				r.mu.Unlock()
+				return Decision{Status: "pending"}, ErrParked
+			case status.Code(perr) != codes.Aborted:
+				return Decision{}, perr
+			}
+			// Aborted: decided meanwhile, or the lease is lost. Wait finds out.
+		} else if r.release != nil {
+			// A job waiting for a person does not count against Concurrency.
+			r.release()
+		}
+	}
 	for err == nil && res.Status == "pending" {
 		res, err = retry(ctx, func(call context.Context) (*workerpb.ActionResult, error) {
 			return r.c.WaitAction(call, &workerpb.WaitActionRequest{Job: r.key, Key: key, WaitSeconds: 25})

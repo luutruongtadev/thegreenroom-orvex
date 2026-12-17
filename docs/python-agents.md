@@ -34,7 +34,7 @@ Ví dụ chạy được, dùng LangGraph thật với model giả: [examples/ag
 | `ow.connect(addr, token, tls=True)` | Tạo stub gRPC. `tls=False` chỉ để thử với engine dev. |
 | `ow.span(kind, name)` | Context manager ghi một hoạt động: `MODEL`, `TOOL`, `FILE`, `MEMORY`, `SUBAGENT`, `NOTE`. Có `.set(k, v)`, `.usage(in, out, cost_micros)`, `.record(input, output)`. Lỗi ném ra trong khối được ghi vào span. Span lồng nhau theo cấu trúc `with`. |
 | `@ow.traced(kind)` | Decorator bọc hàm trong một span. |
-| `ow.gate(tool, args)` | Hỏi cổng, chặn đến khi có quyết định. Ném `Denied` nếu bị từ chối hay không được duyệt. |
+| `ow.gate(tool, args, park=False)` | Hỏi cổng, chặn đến khi có quyết định (`park=True`: nhả job, xem docs/action-gate.md). Ném `Denied` nếu bị từ chối hay không được duyệt. |
 | `@ow.gated(tool=None, args=None)` | Decorator: `gate` rồi mới chạy hàm, trong một span loại tool. Mặc định tên tool là tên hàm và args là tham số của hàm. Đặt `args=lambda ...` để chọn phần luật được thấy. |
 | `await ow.agate(...)` | Bản async của `gate`, chờ trong thread để event loop không bị chặn. |
 

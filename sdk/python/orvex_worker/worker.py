@@ -10,6 +10,7 @@ from google.protobuf import json_format, struct_pb2
 
 from . import _context
 from ._pb import worker_pb2 as pb, worker_pb2_grpc as pb_grpc
+from ._errors import Parked
 from .activity import Reporter
 
 _TRANSIENT = {grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED, grpc.StatusCode.RESOURCE_EXHAUSTED,
@@ -113,13 +114,28 @@ def run(stub, o, handler, stop=None):
         t.join()
 
 
+def _once(fn):
+    """fn that runs only the first time it is called."""
+    lock, done = threading.Lock(), []
+
+    def call():
+        with lock:
+            if done:
+                return
+            done.append(1)
+        fn()
+    return call
+
+
 def _handle(stub, o, handler, j, slots):
+    r = None
     try:
         key = pb.JobKey(tenant=o.tenant, instance_id=j.instance_id, step=j.step, revision=j.revision, lease=j.lease)
         job = Job(j.instance_id, j.step, j.process, j.version, j.business_key,
                   _plain(json_format.MessageToDict(j.variables)), j.idempotency_key, j.failures, j.max_attempts)
         r = Reporter(stub, key, o.logf)
         r.lost = job.lost
+        r.release = _once(slots.release)
         done, halt = threading.Event(), threading.Event()
 
         def beat():
@@ -156,7 +172,7 @@ def _handle(stub, o, handler, j, slots):
         threads[1].join()
         done.set()
         threads[0].join()
-        if job.lost.is_set():
+        if job.lost.is_set() or isinstance(err, Parked):
             return
         try:
             if err is not None:
@@ -168,4 +184,4 @@ def _handle(stub, o, handler, j, slots):
         except (grpc.RpcError, ValueError, TypeError) as e:
             o.logf("orvex worker %s: report %s/%s: %s" % (o.worker, j.instance_id, j.step, e))
     finally:
-        slots.release()
+        (r.release if r is not None else slots.release)()

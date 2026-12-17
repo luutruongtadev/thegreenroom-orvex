@@ -7,3 +7,5 @@ node_modules/
 /cmd/orvex/web/index.html
 /cmd/orvex/web/assets/
 /.playground/
+__pycache__/
+*.pyc

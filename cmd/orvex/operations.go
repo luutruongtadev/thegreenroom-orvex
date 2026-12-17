@@ -76,6 +76,12 @@ func operations(g *gin.RouterGroup, e *engine.Engine) {
 	}) (engine.Action, error) {
 		return e.WaitAction(ctx, t, id, r.Command, r.Key, time.Duration(r.WaitSeconds)*time.Second)
 	}))
+	g.POST("/instances/:id/actions/park", role("worker"), post(func(ctx context.Context, t, id string, r struct {
+		engine.Command
+		Key string
+	}) (struct{ Parked bool }, error) {
+		return struct{ Parked bool }{true}, e.ParkJob(ctx, t, id, r.Command, r.Key)
+	}))
 	g.GET("/instances/:id/actions", role("operator"), func(c *gin.Context) {
 		v, err := e.InstanceActions(c.Request.Context(), c.Param("tenant"), c.Param("id"))
 		respond(c, v, err)

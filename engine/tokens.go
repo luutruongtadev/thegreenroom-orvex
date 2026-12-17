@@ -34,6 +34,9 @@ type Wait struct {
 	// Scope names the subprocess, or the process, whose event this wait
 	// listens for. It ends with the scope.
 	Scope string `json:",omitempty"`
+	// Parked is the key of the agent action whose approval a released job
+	// waits for. The job is claimable again once it is decided.
+	Parked string `json:",omitempty"`
 }
 
 func (i *Instance) selectWait(w Wait) {
@@ -41,13 +44,13 @@ func (i *Instance) selectWait(w Wait) {
 	i.Failures, i.MaxAttempts, i.Due = w.Failures, w.MaxAttempts, w.Due
 	i.Assignee, i.Form, i.Input = w.Assignee, w.Form, w.Input
 	i.CandidateGroups, i.CandidateUsers, i.Claimed = w.CandidateGroups, w.CandidateUsers, w.Claimed
-	i.Correlation, i.Deadline, i.Race = w.Correlation, w.Deadline, w.Race
+	i.Correlation, i.Deadline, i.Race, i.Parked = w.Correlation, w.Deadline, w.Race, w.Parked
 }
 func (i Instance) wait() Wait {
 	return Wait{Step: i.Step, Status: i.Status, Worker: i.Worker, Failure: i.Failure, Assignee: i.Assignee,
 		Failures: i.Failures, MaxAttempts: i.MaxAttempts, Due: i.Due, Revision: i.Revision + 1, Input: i.Input, Form: i.Form,
 		CandidateGroups: i.CandidateGroups, CandidateUsers: i.CandidateUsers, Claimed: i.Claimed, Correlation: i.Correlation, Deadline: i.Deadline, Race: i.Race,
-		Scope: i.focused.Scope}
+		Scope: i.focused.Scope, Parked: i.Parked}
 }
 func (i *Instance) focus(step string, revision int64) error {
 	for k, w := range i.Waits {

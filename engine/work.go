@@ -35,6 +35,10 @@ func (e *Engine) Tick(ctx context.Context) error {
 			failures = errors.Join(failures, err)
 		}
 	}
+	// Parked jobs whose action was decided but not yet released.
+	if err := e.unparkDecided(ctx); err != nil {
+		failures = errors.Join(failures, err)
+	}
 	// Buffered messages normally reach a wait when it is created. This
 	// catches the ones published while the wait was being committed.
 	if err := e.deliverAll(ctx, ""); err != nil {
@@ -383,4 +387,26 @@ func truncate(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+func (e *Engine) unparkDecided(ctx context.Context) error {
+	rows, err := e.db.Query(ctx, `SELECT i.tenant,i.id,i.snapshot->>'Step',i.revision FROM orvex_instances i
+ WHERE i.status='retry' AND i.snapshot->>'Parked'<>'' AND i.tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked)
+ AND EXISTS(SELECT 1 FROM orvex_actions a WHERE a.tenant=i.tenant AND a.id=i.id AND a.step=i.snapshot->>'Step' AND a.key=i.snapshot->>'Parked' AND a.status<>'pending') LIMIT 100`)
+	if err != nil {
+		return err
+	}
+	type parked struct {
+		Tenant, ID, Step string
+		Revision         int64
+	}
+	batch, err := pgx.CollectRows(rows, pgx.RowToStructByPos[parked])
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, p := range batch {
+		failures = errors.Join(failures, e.unpark(ctx, p.Tenant, p.ID, p.Step, p.Revision))
+	}
+	return failures
 }

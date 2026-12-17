@@ -67,6 +67,8 @@ type Instance struct {
 	Correlation       string     `json:",omitempty"`
 	Deadline          *time.Time `json:",omitempty"`
 	Race              string     `json:",omitempty"`
+	// Parked is the key of the agent action a released job waits on.
+	Parked string `json:",omitempty"`
 	// Fired counts the firings of each non-interrupting scope event, and
 	// Spawned numbers the side paths of repeated firings.
 	Deferred []string       `json:",omitempty"`
@@ -96,6 +98,8 @@ type Command struct {
 	// Terminal makes a failure open an incident at once, without retries.
 	// Only the engine sets it.
 	Terminal bool `json:"-"`
+	// ParkKey names the action a parked job waits for. Only the engine sets it.
+	ParkKey string `json:"-"`
 	// Buffered consumes a buffered message for a correlate transition.
 	Buffered int64 `json:"-"`
 	Output   map[string]any
@@ -330,7 +334,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		i.Actor, _ = ctx.Value(actorKey{}).(string)
 		i.Action = action
 		i.At = now
-		if action == "expire" || action == "fail" || (action == "complete" && i.Status == "job") {
+		if action == "expire" || action == "fail" || action == "park" || (action == "complete" && i.Status == "job") {
 			if i.Status != "job" {
 				return ErrConflict
 			}
@@ -382,6 +386,24 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			if c.Terminal {
 				i.Status, i.Due = "incident", nil
 			}
+		case "park":
+			// Release the job until a person decides the action it asked
+			// about. Failures do not count: nothing went wrong.
+			var status string
+			err := tx.QueryRow(ctx, "SELECT status FROM orvex_actions WHERE tenant=$1 AND id=$2 AND step=$3 AND key=$4 FOR SHARE", tenant, i.ID, i.Step, c.ParkKey).Scan(&status)
+			if err != nil {
+				return err
+			}
+			if status != ActionPending {
+				return fmt.Errorf("%w: the action was decided meanwhile", ErrConflict)
+			}
+			due := now.Add(parkLimit)
+			i.Status, i.Due, i.Parked = "retry", &due, c.ParkKey
+		case "unpark":
+			if i.Status != "retry" || i.Parked == "" {
+				return ErrConflict
+			}
+			i.Status, i.Due, i.Parked = "job", nil, ""
 		case "claim", "unclaim", "assign":
 			if err := i.reassign(ctx, action, c.Assignee); err != nil {
 				return err
@@ -410,7 +432,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		default:
 			if action == "wake" && i.Status == "retry" && i.Due != nil && !now.Before(*i.Due) {
 				i.Status = "job"
-				i.Due = nil
+				i.Due, i.Parked = nil, ""
 				break
 			}
 			var d Definition

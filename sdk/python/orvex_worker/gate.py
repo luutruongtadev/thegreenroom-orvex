@@ -12,7 +12,7 @@ from google.protobuf import json_format, struct_pb2
 
 from . import _context
 from ._pb import worker_pb2 as pb
-from ._errors import LeaseLost
+from ._errors import LeaseLost, Parked
 from .activity import TOOL, span
 
 
@@ -41,7 +41,7 @@ def _json(v):
     return json.dumps(v, sort_keys=True, separators=(",", ":"), default=str)
 
 
-def gate(tool, args=None, *, timeout=None):
+def gate(tool, args=None, *, timeout=None, park=False):
     """Ask whether the agent may call tool with args, under the action rules
     of the job's step, and wait while a person decides. Call it right before
     an action with side effects and act only when it returns:
@@ -53,6 +53,12 @@ def gate(tool, args=None, *, timeout=None):
     same action gets the same decision instead of a second approval. Outside
     a job handler it fails closed with Denied. timeout (seconds) bounds the
     wait for a person; without it the wait lasts while the lease is held.
+
+    While it waits for a person the job stops counting against
+    Options.concurrency. With park=True it instead releases the job and
+    raises Parked: nothing is held, but the handler runs again from its start
+    once the action is decided, and gate then returns the decision at once.
+    Use it only when the agent can be run again up to this point.
     """
     r = _context.reporter.get()
     if r is None:
@@ -70,6 +76,22 @@ def gate(tool, args=None, *, timeout=None):
         r.flush()  # the decision is placed beneath the span once it exists
     deadline = None if timeout is None else time.monotonic() + timeout
     res = _call(r, lambda: r.stub.RequestAction(req, timeout=40), deadline)
+    if res.status == "pending":
+        if park:
+            r.flush()  # report what the agent did before the lease goes
+            try:
+                r.stub.ParkJob(pb.ParkJobRequest(job=r.key, key=key), timeout=20)
+            except grpc.RpcError as e:
+                # ABORTED: decided meanwhile, or the lease is lost. Waiting finds out.
+                if e.code() != grpc.StatusCode.ABORTED:
+                    raise
+            else:
+                with r.lock:
+                    r.disabled, r.pending = True, []  # the lease is gone
+                r.lost.set()
+                raise Parked("job parked until %s is decided" % tool)
+        elif r.release is not None:
+            r.release()
     while res.status == "pending":
         wait = pb.WaitActionRequest(job=r.key, key=key, wait_seconds=25)
         res = _call(r, lambda: r.stub.WaitAction(wait, timeout=40), deadline)
@@ -99,12 +121,12 @@ def _call(r, fn, deadline):
         backoff = min(backoff * 2, 10)
 
 
-async def agate(tool, args=None, *, timeout=None):
+async def agate(tool, args=None, *, timeout=None, park=False):
     """gate for async code: waits in a thread so the event loop keeps running."""
-    return await asyncio.to_thread(gate, tool, args, timeout=timeout)
+    return await asyncio.to_thread(gate, tool, args, timeout=timeout, park=park)
 
 
-def gated(tool=None, args=None, kind=TOOL):
+def gated(tool=None, args=None, kind=TOOL, park=False):
     """Decorator: ask the gate before the function runs, inside a span.
 
         @gated()                       # tool name = function name, args = its arguments
@@ -133,7 +155,7 @@ def gated(tool=None, args=None, kind=TOOL):
             async def inner(*a, **k):
                 shown = arguments(a, k)
                 with span(kind, name) as sp:
-                    await agate(name, shown)
+                    await agate(name, shown, park=park)
                     result = await fn(*a, **k)
                     sp.record(shown, result)
                     return result
@@ -142,7 +164,7 @@ def gated(tool=None, args=None, kind=TOOL):
             def inner(*a, **k):
                 shown = arguments(a, k)
                 with span(kind, name) as sp:
-                    gate(name, shown)
+                    gate(name, shown, park=park)
                     result = fn(*a, **k)
                     sp.record(shown, result)
                     return result
