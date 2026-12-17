@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · Giai đoạn 1 đã có CLI Go, Studio và API Gin để đọc, sửa và xem trước cấu trúc BPMN. **Tiếp theo** · Giai đoạn 1.1 chuẩn hóa dữ liệu đầu vào để phát hành Orvex Verify trước khi xây runtime.
+**Hiện tại** · Giai đoạn 1.1 đã có compiler dùng chung cho BPMN, YAML và JSON. **Tiếp theo** · Giai đoạn 2 bắt đầu với điều kiện CEL và demo so sánh hai phiên bản duyệt đơn hàng.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -10,7 +10,7 @@
 | **Orvex Engine** | Đội backend chạy quy trình dài hạn, chờ người duyệt và tiếp tục sau khi dịch vụ khởi động lại. | Lõi Apache 2.0 cho phép tự triển khai. Thử bán hỗ trợ tích hợp, nâng cấp và khôi phục. |
 | **Orvex Embedded Platform** | Nhà cung cấp ERP và SaaS nhúng trình thiết kế và hộp việc vào phần mềm. Mỗi khách hàng tự cấu hình trong giới hạn nhà cung cấp cho phép. | Thử bán quản trị nhiều môi trường, hỗ trợ dài hạn và dịch vụ vận hành. |
 
-YAML và JSON là hai định dạng native dự kiến. BPMN 2.0 đi qua adapter. Tất cả chuyển về [Orvex IR](architecture.md#orvex-native-specification), mô hình trung gian dùng chung để kiểm tra và biên dịch. Verify và Engine dùng chung quy tắc chuyển bước. Studio, CLI, Console và Inbox là các giao diện cho ba sản phẩm.
+YAML và JSON là hai định dạng native. BPMN 2.0 đi qua adapter. Tất cả chuyển về [Orvex IR](architecture.md#orvex-native-specification), mô hình trung gian dùng chung để kiểm tra và biên dịch. Verify và Engine dùng chung quy tắc chuyển bước. Studio, CLI, Console và Inbox là các giao diện cho ba sản phẩm.
 
 ## Trình tự phát triển
 
@@ -19,7 +19,7 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | Giai đoạn | Phạm vi | Điều kiện chuyển tiếp |
 |---|---|---|
 | 1 · Đọc và chỉnh sửa, đã triển khai | Go CLI, Gin, bpmn-js, mô phỏng cấu trúc | Đổi tên task, xuất và nhập lại Invoice giữ worker và retry. Từ chối reference hỏng. Parallel join xuất hiện đúng một lần |
-| 1.1 · Nền tảng, tháng 1–2 | Schema v1, parser YAML/JSON, adapter BPMN và compiler cho CLI và Gin | Ba bản [Invoice](../examples/payment.bpmn) tạo cùng đồ thị IR, worker, retry và thứ tự mô phỏng. Báo lỗi khi gặp phiên bản lạ, ID trùng hoặc bước đích thiếu |
+| 1.1 · Nền tảng, đã triển khai | Schema v1, parser YAML/JSON, adapter BPMN và compiler cho CLI và Gin | Ba bản [Invoice](../examples/payment.bpmn) tạo cùng đồ thị IR, worker, retry và thứ tự mô phỏng. Báo lỗi khi gặp phiên bản lạ, ID trùng hoặc bước đích thiếu |
 | 2 · Verify, tháng 2–3 | Điều kiện rẽ nhánh, FEEL giới hạn, worker giả lập, đồng hồ ảo, kịch bản kiểm thử, so sánh hành vi, báo cáo JSON cho CI | Với cùng dữ liệu, chỉ ra hồ sơ đổi nhánh và vi phạm quy tắc. Ghi rõ biểu thức chưa hỗ trợ và phạm vi chưa kiểm tra |
 | 3 · Engine, tháng 3–5 | PostgreSQL, phiên bản bất biến, phân tách tenant, instance, biến, token, lịch sử, user task, hủy, timer và worker Go. Thêm gRPC khi worker chạy ngoài tiến trình | Instance chờ duyệt vẫn tiếp tục đúng phiên bản sau restart. Hai yêu cầu hoàn thành đồng thời chỉ tạo một chuyển trạng thái. Kết quả khớp Verify trên cùng kịch bản |
 | 4 · Phục hồi và vận hành, tháng 5–7 | Lease, heartbeat, retry, incident, outbox, replay, Console, audit, OpenTelemetry, Docker Compose và backup/restore | Dừng worker trước và sau commit. Giao lại job khi cần, từ chối kết quả từ lease cũ. Đối soát tác dụng phụ qua mock có khóa idempotency. Khôi phục sang DB sạch và đối chiếu instance, job, timer |
@@ -28,7 +28,7 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 
 ## Orvex Expression Engine
 
-- **1.1 · IR** — Lưu ngôn ngữ, biểu thức gốc và vị trí nguồn. Mặc định CEL cho native, giữ FEEL khi nhập từ Camunda 8. Xác định [hợp đồng provider](architecture.md#orvex-expression-engine).
+- **1.1 · IR đã triển khai** — Lưu ngôn ngữ, biểu thức gốc và vị trí nguồn. Mặc định CEL cho native, giữ FEEL khi nhập từ Camunda 8. Xác định [hợp đồng provider](architecture.md#orvex-expression-engine).
 - **2 · Verify** — Tích hợp CEL trước, sau đó hỗ trợ tập con FEEL có đối chứng. Với quy tắc chọn nhánh đúng đầu tiên, đặt `amount > 10000000` trước `amount > 50000000`. Verify phải chỉ ra nhánh thứ hai bị che và sinh ca thử ngay dưới, tại và trên mỗi ngưỡng.
 - **3 · Engine** — Dùng chung chương trình đã biên dịch với simulator. Kiểm tra cùng dữ liệu cho cùng quyết định, thay đổi schema làm mất hiệu lực cache cũ và vượt ngân sách đánh giá trả lỗi có thể truy vết.
 

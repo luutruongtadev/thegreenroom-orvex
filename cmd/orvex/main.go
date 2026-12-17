@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/luutruongtadev/thegreenroom-orvex/internal/bpmn"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
 )
 
 func main() {
@@ -23,14 +24,14 @@ func run(args []string) error {
 		return studio()
 	}
 	if len(args) != 2 || (args[0] != "validate" && args[0] != "simulate") {
-		return fmt.Errorf("usage: orvex studio | orvex <validate|simulate> FILE.bpmn")
+		return fmt.Errorf("usage: orvex studio | orvex <validate|simulate> FILE.{bpmn,yaml,json}")
 	}
 	file, err := os.Open(args[1])
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	plan, err := bpmn.Compile(file)
+	plan, err := workflow.Compile(file, filepath.Ext(args[1]))
 	if err != nil {
 		return err
 	}
@@ -56,16 +57,18 @@ func studio() error {
 	router.StaticFile("/", "studio/index.html")
 	router.StaticFile("/app.js", "studio/app.js")
 	router.StaticFile("/example.bpmn", "examples/payment.bpmn")
-	router.POST("/api/v1/preview", func(c *gin.Context) {
-		body := http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
-		plan, err := bpmn.Compile(body)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, plan)
-	})
+	router.POST("/api/v1/preview", preview)
 	server := http.Server{Addr: "127.0.0.1:8787", Handler: router, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
 	fmt.Println("Orvex Studio http://" + server.Addr)
 	return server.ListenAndServe()
+}
+
+func preview(c *gin.Context) {
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
+	plan, err := workflow.Compile(body, c.ContentType())
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, plan)
 }

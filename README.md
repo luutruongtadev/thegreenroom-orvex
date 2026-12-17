@@ -1,6 +1,6 @@
 # Orvex
 
-Bộ công cụ BPMN mã nguồn mở cho developer. Giai đoạn 1 có Studio chạy cục bộ và CLI Go để kiểm tra cấu trúc, xem trước thứ tự các bước trước khi tích hợp worker.
+Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. Studio chỉnh sửa BPMN trên máy cá nhân.
 
 ## Chạy từ thư mục gốc
 
@@ -10,6 +10,8 @@ Dùng Go 1.24.6 và Node.js 22+ với npm. CLI chỉ cần Go.
 go build -o orvex ./cmd/orvex
 ./orvex validate examples/payment.bpmn
 ./orvex simulate examples/payment.bpmn
+./orvex simulate examples/payment.orvex.yaml
+./orvex simulate examples/payment.orvex.json
 go test ./...
 npm ci
 ./orvex studio
@@ -25,12 +27,18 @@ curl -H 'Content-Type: application/xml' --data-binary @examples/payment.bpmn htt
 
 HTTP 200 trả Process và Steps với ID, Kind, Name, Worker, Retries, Next. HTTP 400 trả trường error. CLI trả mã khác 0 khi gặp lỗi.
 
-## Phạm vi 0.1
+## Workflow native v1
+
+So sánh [YAML](examples/payment.orvex.yaml) và [JSON](examples/payment.orvex.json) với [BPMN](examples/payment.bpmn). Cả ba cho cùng kết quả `Received → Check → Approve → Done`. Với HTTP, gửi nội dung file trực tiếp và chọn `application/yaml` hoặc `application/json`.
+
+Gắn [JSON Schema v1](schemas/orvex-v1.schema.json) với file native trong editor để kiểm tra các trường. Dùng `orvex validate` để kiểm tra thêm liên kết, chu trình và phạm vi preview.
+
+## Phạm vi preview
 
 - Studio chỉnh sửa được nhiều dạng sơ đồ hơn bộ mô phỏng. CLI đọc cả file thiếu DI.
 - Preview hỗ trợ một process không chu trình, một start thường, end thường, task, serviceTask, userTask, parallelGateway và sequenceFlow. Tách/nhập nhánh dùng gateway tường minh. Mỗi bước được coi là thành công tức thì. Thứ tự giữa các nhánh độc lập chỉ là một cách sắp xếp hợp lệ.
 - Đọc metadata zeebe:taskDefinition (type, retries) và topic của external service task Camunda 7 / Flowable. Các thuộc tính khác có thể bị bỏ qua. Kiểm tra dùng sourceRef/targetRef làm chuẩn, không xác thực toàn bộ XSD hoặc khả năng chạy trên engine khác.
-- Preview từ chối các phần tử điều kiện, vòng lặp, timer, message, subprocess và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. CLI và API chỉ phân tích XML, chưa có instance lưu bền, kết nối worker hoặc gọi dịch vụ ngoài.
+- Preview từ chối các phần tử điều kiện, vòng lặp, timer, message, subprocess và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. Orvex chưa có instance lưu bền, kết nối worker hoặc gọi dịch vụ ngoài.
 
 ## Tài liệu dự án
 

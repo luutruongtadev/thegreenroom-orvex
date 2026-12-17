@@ -1,0 +1,100 @@
+package ir
+
+import (
+	"fmt"
+
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
+)
+
+type Step struct {
+	ID      string
+	Kind    string
+	Name    string
+	Worker  string
+	Retries string
+	Next    []string
+}
+
+type Plan struct {
+	Process string
+	Steps   []*Step
+}
+
+type Workflow struct {
+	Process string
+	Nodes   []Step
+	Edges   []Edge
+}
+type Edge struct {
+	ID, Source, Target string
+	Condition          *expression.Expression
+}
+
+// A topological pass simulates one token per edge. Only parallel gateways
+// may fork or join, so a node becomes ready after all inputs arrive.
+func (g *Workflow) Compile() (*Plan, error) {
+	nodes := make(map[string]*Step)
+	start := ""
+	for _, n := range g.Nodes {
+		if n.ID == "" || nodes[n.ID] != nil {
+			return nil, fmt.Errorf("empty or duplicate id %q", n.ID)
+		}
+		if n.Kind == "startEvent" {
+			if start != "" {
+				return nil, fmt.Errorf("multiple starts")
+			}
+			start = n.ID
+		}
+		n.Next = nil
+		nodes[n.ID] = &n
+	}
+
+	if start == "" {
+		return nil, fmt.Errorf("missing startEvent")
+	}
+	incoming := map[string]int{}
+	for _, e := range g.Edges {
+		if x := e.Condition; x != nil {
+			return nil, fmt.Errorf("%s at %d:%d: unsupported %s condition", e.Source, x.Line, x.Column, x.Language)
+		}
+
+		src := nodes[e.Source]
+		if src == nil || nodes[e.Target] == nil {
+			return nil, fmt.Errorf("%s: invalid references %q -> %q", e.ID, e.Source, e.Target)
+		}
+		src.Next = append(src.Next, e.Target)
+		incoming[e.Target]++
+	}
+	for _, node := range g.Nodes {
+		n := nodes[node.ID]
+		in, out := incoming[n.ID], len(n.Next)
+		valid := in == 1 && out == 1
+		switch n.Kind {
+		case "startEvent":
+			valid = in == 0 && out == 1
+		case "endEvent":
+			valid = in == 1 && out == 0
+		case "task", "userTask", "serviceTask":
+		case "parallelGateway":
+			valid = in > 0 && out > 0
+		default:
+			return nil, fmt.Errorf("%s: unsupported kind %q", n.ID, n.Kind)
+		}
+		if !valid {
+			return nil, fmt.Errorf("%s: invalid degree (%d in, %d out)", n.ID, in, out)
+		}
+	}
+	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}}
+	for i := 0; i < len(p.Steps); i++ {
+		for _, id := range p.Steps[i].Next {
+			incoming[id]--
+			if incoming[id] == 0 {
+				p.Steps = append(p.Steps, nodes[id])
+			}
+		}
+	}
+	if len(p.Steps) != len(nodes) {
+		return nil, fmt.Errorf("cycle or unreachable nodes")
+	}
+	return p, nil
+}

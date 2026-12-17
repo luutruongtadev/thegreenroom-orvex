@@ -1,0 +1,16 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata:
+  id: Invoice
+spec:
+  start: Received
+  steps:
+    Received: {type: start, next: Check}
+    Check:
+      type: job
+      name: Check invoice
+      worker: check-invoice
+      retries: 3
+      next: Approve
+    Approve: {type: human, name: Approve payment, next: Done}
+    Done: {type: end}

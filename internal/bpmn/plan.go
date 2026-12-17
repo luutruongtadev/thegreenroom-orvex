@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 )
 
 const (
@@ -14,30 +17,6 @@ const (
 	camunda  = "http://camunda.org/schema/1.0/bpmn"
 	flowable = "http://flowable.org/bpmn"
 )
-
-type Step struct {
-	ID      string
-	Kind    string
-	Name    string
-	Worker  string
-	Retries string
-	Next    []string
-}
-
-type Plan struct {
-	Process string
-	Steps   []*Step
-}
-
-type graph struct {
-	nodes   map[string]*Step
-	order   []*Step
-	edges   []edge
-	start   string
-	process string
-}
-
-type edge struct{ id, source, target string }
 
 func attr(tag xml.StartElement, ns, key string) string {
 	for _, a := range tag.Attr {
@@ -48,15 +27,9 @@ func attr(tag xml.StartElement, ns, key string) string {
 	return ""
 }
 
-func (g *graph) newStep(t xml.StartElement, id string) (*Step, error) {
+func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 	key := t.Name.Local
-	if key == "startEvent" {
-		if g.start != "" {
-			return nil, fmt.Errorf("multiple starts")
-		}
-		g.start = id
-	}
-	current := &Step{ID: id, Kind: key, Name: attr(t, "", "name")}
+	current := &ir.Step{ID: id, Kind: key, Name: attr(t, "", "name")}
 	for _, a := range t.Attr {
 		ns := a.Name.Space
 		if ns != camunda && ns != flowable {
@@ -76,14 +49,23 @@ func (g *graph) newStep(t xml.StartElement, id string) (*Step, error) {
 	return current, nil
 }
 
-func Compile(input io.Reader) (*Plan, error) {
+func Compile(input io.Reader) (*ir.Plan, error) {
+	g, err := Parse(input)
+	if err != nil {
+		return nil, err
+	}
+	return g.Compile()
+}
+func Parse(input io.Reader) (*ir.Workflow, error) {
 	d := xml.NewDecoder(input)
-	g := graph{nodes: make(map[string]*Step)}
+	g := &ir.Workflow{}
+	language := "unspecified"
 	ids := map[string]bool{}
 	var stack []xml.Name
-	var current *Step
+	var current *ir.Step
 	root := false
 	for {
+		line, col := d.InputPos()
 		token, err := d.Token()
 		if err == io.EOF {
 			break
@@ -116,33 +98,57 @@ func Compile(input io.Reader) (*Plan, error) {
 					return nil, fmt.Errorf("expected one BPMN 2.0 definitions root")
 				}
 				root = true
+				for _, a := range t.Attr {
+					if a.Name.Space == "xmlns" && a.Value == zeebe {
+						language = "feel"
+					}
+				}
+				if l := attr(t, "", "expressionLanguage"); l != "" {
+					language = l
+				}
 			} else if depth == 1 && t.Name == (xml.Name{Space: "http://www.omg.org/spec/BPMN/20100524/DI", Local: "BPMNDiagram"}) {
 				if err := d.Skip(); err != nil {
 					return nil, err
 				}
 				continue
 			} else if depth == 1 {
-				if key != "process" || t.Name.Space != model || id == "" || g.process != "" {
+				if key != "process" || t.Name.Space != model || id == "" || g.Process != "" {
 					return nil, fmt.Errorf("expected one process with id, found %s %q", key, id)
 				}
-				g.process = id
+				g.Process = id
 			} else if depth == 2 {
 				if t.Name.Space != model || id == "" {
 					return nil, fmt.Errorf("unexpected namespace or missing id on %s", key)
 				}
 				switch key {
 				case "sequenceFlow":
-					g.edges = append(g.edges, edge{id, attr(t, "", "sourceRef"), attr(t, "", "targetRef")})
+					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
 				case "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway":
-					current, err = g.newStep(t, id)
+					current, err = newStep(t, id)
 					if err != nil {
 						return nil, err
 					}
-					g.nodes[id] = current
-					g.order = append(g.order, current)
+
+					g.Nodes = append(g.Nodes, *current)
+					current = &g.Nodes[len(g.Nodes)-1]
 				default:
 					return nil, fmt.Errorf("%s: unsupported element %s", id, key)
 				}
+			} else if depth == 3 && stack[2].Local == "sequenceFlow" && t.Name == (xml.Name{Space: model, Local: "conditionExpression"}) {
+				e := &g.Edges[len(g.Edges)-1]
+				if e.Condition != nil {
+					return nil, fmt.Errorf("%s: duplicate condition", e.ID)
+				}
+				l := attr(t, "", "language")
+				if l == "" {
+					l = language
+				}
+				var source string
+				if err := d.DecodeElement(&source, &t); err != nil {
+					return nil, err
+				}
+				e.Condition = &expression.Expression{Language: l, Source: source, Line: line, Column: col}
+				continue
 			} else if depth == 4 && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "taskDefinition"}) && current != nil && current.Kind == "serviceTask" {
 				worker := attr(t, "", "type")
 				if worker == "" || current.Worker != "" {
@@ -156,50 +162,5 @@ func Compile(input io.Reader) (*Plan, error) {
 			stack = append(stack, t.Name)
 		}
 	}
-	return g.plan()
-}
-
-// A topological pass simulates one token per edge. Only parallel gateways
-// may fork or join, so a node becomes ready after all inputs arrive.
-func (g *graph) plan() (*Plan, error) {
-	if g.start == "" {
-		return nil, fmt.Errorf("missing startEvent")
-	}
-	incoming := map[string]int{}
-	for _, e := range g.edges {
-		src := g.nodes[e.source]
-		if src == nil || g.nodes[e.target] == nil {
-			return nil, fmt.Errorf("%s: invalid references %q -> %q", e.id, e.source, e.target)
-		}
-		src.Next = append(src.Next, e.target)
-		incoming[e.target]++
-	}
-	for _, n := range g.order {
-		in, out := incoming[n.ID], len(n.Next)
-		valid := in == 1 && out == 1
-		switch n.Kind {
-		case "startEvent":
-			valid = in == 0 && out == 1
-		case "endEvent":
-			valid = in == 1 && out == 0
-		case "parallelGateway":
-			valid = in > 0 && out > 0
-		}
-		if !valid {
-			return nil, fmt.Errorf("%s: invalid degree (%d in, %d out)", n.ID, in, out)
-		}
-	}
-	p := &Plan{Process: g.process, Steps: []*Step{g.nodes[g.start]}}
-	for i := 0; i < len(p.Steps); i++ {
-		for _, id := range p.Steps[i].Next {
-			incoming[id]--
-			if incoming[id] == 0 {
-				p.Steps = append(p.Steps, g.nodes[id])
-			}
-		}
-	}
-	if len(p.Steps) != len(g.nodes) {
-		return nil, fmt.Errorf("cycle or unreachable nodes")
-	}
-	return p, nil
+	return g, nil
 }

@@ -1,0 +1,191 @@
+// Package workflow routes supported file formats to the shared preview compiler.
+package workflow
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/bpmn"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
+	"gopkg.in/yaml.v3"
+)
+
+func Compile(r io.Reader, format string) (*ir.Plan, error) {
+	switch strings.ToLower(format) {
+	case ".yaml", ".yml", "application/yaml", "application/x-yaml", "text/yaml":
+	case ".json", "application/json":
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return nil, err
+		}
+		if !json.Valid(data) {
+			return nil, fmt.Errorf("invalid JSON")
+		}
+		r = bytes.NewReader(data)
+	default:
+		return bpmn.Compile(r)
+	}
+	g, err := parseNative(r)
+	if err != nil {
+		return nil, err
+	}
+	return g.Compile()
+}
+
+type fields map[string]*yaml.Node
+
+func mapping(n *yaml.Node, path string, allowed ...string) (fields, error) {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s: expected mapping", path)
+	}
+	f := fields{}
+	for i := 0; i < len(n.Content); i += 2 {
+		k := n.Content[i]
+		if !isString(k) || (len(allowed) > 0 && !slices.Contains(allowed, k.Value)) {
+			return nil, fmt.Errorf("%s line %d: invalid key %q", path, k.Line, k.Value)
+		}
+		if f[k.Value] != nil {
+			return nil, fmt.Errorf("%s line %d: duplicate key %q", path, k.Line, k.Value)
+		}
+		f[k.Value] = n.Content[i+1]
+	}
+	return f, nil
+}
+
+func isString(n *yaml.Node) bool {
+	return n != nil && n.Kind == yaml.ScalarNode && n.Tag == "!!str" && strings.TrimSpace(n.Value) != ""
+}
+
+func parseNative(r io.Reader) (*ir.Workflow, error) {
+	d := yaml.NewDecoder(r)
+	var doc yaml.Node
+	if err := d.Decode(&doc); err != nil {
+		return nil, err
+	}
+	if err := d.Decode(new(yaml.Node)); err != io.EOF {
+		return nil, fmt.Errorf("expected one workflow document")
+	}
+	root, err := mapping(doc.Content[0], "workflow", "apiVersion", "kind", "metadata", "spec")
+	if err != nil {
+		return nil, err
+	}
+	if !isString(root["apiVersion"]) || root["apiVersion"].Value != "orvex/v1" {
+		return nil, fmt.Errorf("apiVersion must be orvex/v1")
+	}
+	if !isString(root["kind"]) || root["kind"].Value != "Workflow" {
+		return nil, fmt.Errorf("kind must be Workflow")
+	}
+	meta, err := mapping(root["metadata"], "metadata", "id")
+	if err != nil {
+		return nil, err
+	}
+	if !isString(meta["id"]) {
+		return nil, fmt.Errorf("metadata.id required")
+	}
+	spec, err := mapping(root["spec"], "spec", "start", "steps", "expressionLanguage")
+	if err != nil {
+		return nil, err
+	}
+	lang := "cel"
+	if l := spec["expressionLanguage"]; l != nil {
+		if !isString(l) || (l.Value != "cel" && l.Value != "feel") {
+			return nil, fmt.Errorf("spec.expressionLanguage must be cel or feel")
+		}
+		lang = l.Value
+	}
+	steps, err := mapping(spec["steps"], "spec.steps")
+	if err != nil {
+		return nil, err
+	}
+	if !isString(spec["start"]) || steps[spec["start"].Value] == nil {
+		return nil, fmt.Errorf("spec.start must reference a step")
+	}
+	start := spec["start"].Value
+	g := &ir.Workflow{Process: meta["id"].Value}
+	for i := 0; i < len(spec["steps"].Content); i += 2 {
+		id := spec["steps"].Content[i].Value
+		if err := addStep(g, id, steps[id], lang); err != nil {
+			return nil, fmt.Errorf("spec.steps.%s: %w", id, err)
+		}
+		step := g.Nodes[len(g.Nodes)-1]
+		if step.Kind == "startEvent" && id != start {
+			return nil, fmt.Errorf("spec.start must reference %q", id)
+		}
+		if id == start && step.Kind != "startEvent" {
+			if steps["__start"] != nil {
+				return nil, fmt.Errorf("__start reserved for implicit start")
+			}
+			g.Nodes = append(g.Nodes, ir.Step{ID: "__start", Kind: "startEvent"})
+			g.Edges = append(g.Edges, ir.Edge{ID: "__start.next", Source: "__start", Target: id})
+		}
+	}
+	return g, nil
+}
+
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway"}
+
+func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when")
+	if err != nil {
+		return err
+	}
+	if !isString(f["type"]) || kinds[f["type"].Value] == "" {
+		return fmt.Errorf("missing or unsupported type")
+	}
+	step := ir.Step{ID: id, Kind: kinds[f["type"].Value]}
+	if name := f["name"]; name != nil {
+		if !isString(name) {
+			return fmt.Errorf("invalid name")
+		}
+		step.Name = name.Value
+	}
+	if step.Kind == "serviceTask" {
+		if !isString(f["worker"]) {
+			return fmt.Errorf("worker required")
+		}
+		step.Worker = f["worker"].Value
+		if v := f["retries"]; v != nil {
+			if _, err := strconv.ParseUint(v.Value, 10, 32); err != nil || v.Tag != "!!int" {
+				return fmt.Errorf("invalid retries")
+			}
+			step.Retries = v.Value
+		}
+	} else if f["worker"] != nil || f["retries"] != nil {
+		return fmt.Errorf("worker and retries require job")
+	}
+	g.Nodes = append(g.Nodes, step)
+	next := f["next"]
+	if step.Kind == "endEvent" && (next != nil || f["when"] != nil) {
+		return fmt.Errorf("end cannot have outgoing flow")
+	}
+	if next == nil {
+		return nil
+	}
+	targets := []*yaml.Node{next}
+	if next.Kind == yaml.SequenceNode {
+		if step.Kind != "parallelGateway" || len(next.Content) == 0 {
+			return fmt.Errorf("expected one next step or nonempty parallel list")
+		}
+		targets = next.Content
+	}
+	for i, t := range targets {
+		if !isString(t) {
+			return fmt.Errorf("invalid next step")
+		}
+		e := ir.Edge{ID: fmt.Sprintf("%s.next[%d]", id, i), Source: id, Target: t.Value}
+		if x := f["when"]; x != nil {
+			if !isString(x) {
+				return fmt.Errorf("invalid condition")
+			}
+			e.Condition = &expression.Expression{Language: lang, Source: x.Value, Line: x.Line, Column: x.Column}
+		}
+		g.Edges = append(g.Edges, e)
+	}
+	return nil
+}
