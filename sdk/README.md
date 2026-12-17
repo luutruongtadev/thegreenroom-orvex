@@ -1,6 +1,6 @@
 # Orvex application SDK · 5.18
 
-Copy source vào ứng dụng. Ba client dùng HTTP cho deploy, versions, releases, publish, start, tasks và complete. Các bản này chưa phát hành lên package registry. Để viết service worker xem [gRPC](../docs/workers.md). Xem [quyền và body](../docs/releases.md#api) trước khi dùng.
+Worker Python cho agent (LangGraph, CrewAI): xem [docs/python-agents.md](../docs/python-agents.md). Copy source vào ứng dụng. Ba client dùng HTTP cho deploy, versions, releases, publish, start, tasks và complete. Các bản này chưa phát hành lên package registry. Để viết service worker xem [gRPC](../docs/workers.md). Xem [quyền và body](../docs/releases.md#api) trước khi dùng.
 
 Cung cấp origin HTTPS, tenant và hàm trả token hiện tại, không kèm tiền tố Bearer. Ví dụ giả định đã phát hành Order và có quyền starter. Mỗi yêu cầu gọi lại hàm token. Client không tự retry khi ghi. Nếu mất kết nối sau khi gửi yêu cầu, đối soát instance trước khi thử lại. Dùng BusinessKey riêng cho từng hồ sơ.
 

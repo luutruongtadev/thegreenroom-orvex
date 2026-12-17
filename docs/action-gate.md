@@ -2,6 +2,8 @@
 
 Agent tự quyết định gọi tool nào. Cổng kiểm soát buộc agent hỏi Orvex trước mỗi tool có tác dụng phụ, như ghi sổ, chuyển tiền hay xóa dữ liệu. Orvex áp luật khai báo trong workflow và trả về một trong ba kết quả: cho phép, từ chối, hoặc chờ người duyệt trong Inbox. Mọi quyết định được ghi lại cùng người duyệt và lý do. Quyết định cũng hiện trong tab **Agent**, ngay dưới lời gọi tool.
 
+Agent viết bằng Python dùng `ow.gate` hoặc `@ow.gated`: xem [Agent Python](python-agents.md).
+
 Luật nằm trong định nghĩa workflow, nên đi qua cùng quy trình với phần còn lại: có phiên bản, được Verify kiểm tra, và đi qua cổng release lên production.
 
 [Ảnh Inbox](screenshots/gate-inbox.png) · [Ảnh lời gọi bị từ chối](screenshots/gate-rejected.png)

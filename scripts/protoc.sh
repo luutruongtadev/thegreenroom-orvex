@@ -10,3 +10,10 @@ $protoc -I proto \
   --go_out=. --go_opt=module=github.com/luutruongtadev/thegreenroom-orvex \
   --go-grpc_out=. --go-grpc_opt=module=github.com/luutruongtadev/thegreenroom-orvex \
   orvex/worker/v1/worker.proto
+
+# Python stubs for sdk/python/orvex_worker. Needs python3 -m pip install grpcio-tools.
+out=$(mktemp -d)
+python3 -m grpc_tools.protoc -I proto --python_out="$out" --grpc_python_out="$out" orvex/worker/v1/worker.proto
+cp "$out"/orvex/worker/v1/worker_pb2.py "$out"/orvex/worker/v1/worker_pb2_grpc.py sdk/python/orvex_worker/_pb/
+sed -i.bak 's/^from orvex.worker.v1 import worker_pb2 as/from . import worker_pb2 as/' sdk/python/orvex_worker/_pb/worker_pb2_grpc.py
+rm -rf "$out" sdk/python/orvex_worker/_pb/worker_pb2_grpc.py.bak
