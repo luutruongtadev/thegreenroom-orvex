@@ -29,6 +29,14 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 		byID[n.ID] = n
 	}
 	for _, n := range p.Steps {
+		// YAML has no subprocesses: their events and called decisions stay
+		// in BPMN.
+		if n.Event() && byID[n.AttachedTo] == nil {
+			return nil, fmt.Errorf("%s: subprocess and event subprocess events can only be edited as BPMN", n.ID)
+		}
+		if n.Decision != "" {
+			return nil, fmt.Errorf("%s: called DMN decisions can only be edited as BPMN", n.ID)
+		}
 		// Boundary timers fold into the task's timeout field.
 		if n.Kind == "boundaryTimer" {
 			continue

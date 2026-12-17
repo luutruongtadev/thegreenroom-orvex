@@ -15,7 +15,11 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
 )
 
-type Source struct{ Format, Source string }
+type Source struct {
+	Format, Source string
+	// Decisions holds the DMN documents the workflow's decisions call.
+	Decisions []string `json:",omitempty"`
+}
 type Request struct {
 	Before, After Source
 	Suite         Suite
@@ -72,10 +76,17 @@ type Program struct {
 	routes map[string][]route
 	// rules holds the compiled rows of each decision table.
 	rules map[string][]route
+	// Subprocess scopes, the events attached to each scope or to the
+	// process, and the steps that enter and leave each subprocess.
+	scopeMap map[string]ir.Scope
+	events   map[string][]*ir.Step
+	opens    map[string]string
+	closes   map[string]string
+	trigger  map[string]*ir.Step
 }
 
 func Compile(src Source, types map[string]string) (Program, error) {
-	g, err := workflow.Parse(strings.NewReader(src.Source), src.Format)
+	g, err := workflow.ParseWith(strings.NewReader(src.Source), src.Format, src.Decisions, types)
 	if err != nil {
 		return Program{}, err
 	}
@@ -96,8 +107,23 @@ func Compile(src Source, types map[string]string) (Program, error) {
 	}
 	types = schema
 	m := Program{plan: p, routes: map[string][]route{}, rules: map[string][]route{}, Types: types, Degree: map[string]int{}}
+	m.scopeMap, m.events, m.opens, m.closes, m.trigger = map[string]ir.Scope{}, map[string][]*ir.Step{}, map[string]string{}, map[string]string{}, map[string]*ir.Step{}
+	for _, sc := range p.Scopes {
+		m.scopeMap[sc.ID] = sc
+		if !sc.Event {
+			m.opens[sc.Entry], m.closes[sc.Exit] = sc.ID, sc.ID
+		}
+	}
 	if err := m.scopes(); err != nil {
 		return Program{}, err
+	}
+	for _, s := range p.Steps {
+		if s.Event() && m.nodes[s.AttachedTo] == nil {
+			m.events[s.AttachedTo] = append(m.events[s.AttachedTo], s)
+			if m.scopeMap[s.Scope].Event {
+				m.trigger[s.Scope] = s
+			}
+		}
 	}
 	for _, e := range g.Edges {
 		r := route{Edge: e}
@@ -158,9 +184,12 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 	branches := Branches{}
 	ready := map[string]int{m.plan.Steps[0].ID: 1}
 	clocks := map[string]int64{m.plan.Steps[0].ID: now}
-	// Steps after a non-interrupting timer see the variables from when the
-	// timer fired. Compile keeps them from writing variables.
+	// Steps after a non-interrupting event see the variables from when the
+	// event fired. Compile keeps them from writing variables.
 	side := map[string]map[string]any{}
+	// Scope events fire at a deadline set when their scope is entered.
+	c := clock{deadline: map[string]int64{}, fired: map[string]bool{}, ready: ready, clocks: clocks, side: side}
+	m.arm(m.plan.Process, now, mocks, c.deadline)
 	for _, s := range m.plan.Steps {
 		if ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
 			continue
@@ -172,22 +201,20 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			local = snapshot
 		}
 		at := clocks[s.ID]
+		if sc := m.opens[s.ID]; sc != "" {
+			m.arm(sc, at, mocks, c.deadline)
+		}
 		duration := s.Seconds
 		targets := s.Next
-		if s.Kind == "boundaryTimer" {
-			// The wait was already counted on the task it interrupts.
+		// output is what the step writes once it completes in time.
+		var output map[string]any
+		writes := false
+		if s.Event() {
+			// The wait was counted on the task or scope it interrupts.
 			duration = 0
-		}
-		if s.Kind == "businessRuleTask" {
-			out, rule, err := m.Decide(ctx, s.ID, local, at)
-			if err != nil {
-				return t, err
+			if s.Kind == "boundaryMessage" && !onSide {
+				output, writes = mocks[s.Message].Output, true
 			}
-			t.Decisions = append(t.Decisions, rule)
-			if vars, err = m.Commit(s, vars, out, branches); err != nil {
-				return t, fmt.Errorf("%s: %w", s.ID, err)
-			}
-			t.Outputs[s.ID] = m.projected(s, vars, out)
 		}
 		if s.Kind == "serviceTask" || s.Kind == "userTask" || s.Kind == "message" {
 			var err error
@@ -230,18 +257,33 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			if b != nil && duration > b.Seconds {
 				duration = b.Seconds
 				targets = []string{b.ID}
-				err = nil
-			} else if onSide {
+			} else if !onSide {
 				// Side steps never write variables.
-			} else if vars, err = m.Commit(s, vars, mock.Output, branches); err == nil {
-				t.Outputs[s.ID] = m.projected(s, vars, mock.Output)
-			}
-			if err != nil {
-				return t, fmt.Errorf("%s: %w", s.ID, err)
+				output, writes = mock.Output, true
 			}
 		}
 		if at > math.MaxInt64-duration {
 			return t, fmt.Errorf("clock overflow")
+		}
+		// A step of a subprocess still running when an interrupting event
+		// of the scope fires is cut short: no output, no next step.
+		if m.cut(s, at+duration, local, c) {
+			continue
+		}
+		if s.Kind == "businessRuleTask" {
+			out, rule, err := m.Decide(ctx, s.ID, local, at)
+			if err != nil {
+				return t, err
+			}
+			t.Decisions = append(t.Decisions, rule)
+			output, writes = out, true
+		}
+		if writes {
+			var err error
+			if vars, err = m.Commit(s, vars, output, branches); err != nil {
+				return t, fmt.Errorf("%s: %w", s.ID, err)
+			}
+			t.Outputs[s.ID] = m.projected(s, vars, output)
 		}
 		at += duration
 		t.Now = max(at, t.Now)
@@ -279,6 +321,99 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 	return t, nil
 }
 
+// clock tracks scope events during a run.
+type clock struct {
+	deadline map[string]int64
+	fired    map[string]bool
+	ready    map[string]int
+	clocks   map[string]int64
+	side     map[string]map[string]any
+}
+
+// arm sets when the events of a scope fire: a timer after its seconds and
+// a message after its mock's seconds. A message without a mock never comes.
+func (m Program) arm(scope string, at int64, mocks map[string]Mock, deadline map[string]int64) {
+	for _, e := range m.events[scope] {
+		delay := e.Seconds
+		if e.Kind == "boundaryMessage" {
+			mock, ok := mocks[e.Message]
+			if !ok {
+				continue
+			}
+			delay = mock.Seconds
+		}
+		if at <= math.MaxInt64-delay {
+			deadline[e.ID] = at + delay
+		}
+	}
+}
+
+// cut applies the events of every scope holding s to a step that would
+// finish at finish. The earliest interrupting event that fires before
+// then cuts the step and starts its own path. Non-interrupting events that
+// fire earlier start their side paths. It reports whether s was cut.
+//
+// A step inside an event subprocess cannot trigger events of the scopes
+// above it, whose events Topology orders before it, but is still cut by
+// an interrupt that has fired. An interrupting event subprocess is never
+// cut by the scope it interrupts.
+func (m Program) cut(s *ir.Step, finish int64, local map[string]any, c clock) bool {
+	var chain []string
+	for sc := s.Scope; sc != ""; sc = m.scopeMap[sc].Parent {
+		chain = append(chain, sc)
+	}
+	chain = append(chain, m.plan.Process)
+	cutBy, cutAt := "", int64(math.MaxInt64)
+	var early []*ir.Step
+	inEvent, skip := false, false
+	for _, a := range chain {
+		mode := "active"
+		if inEvent {
+			mode = "passive"
+		}
+		if skip || s.Event() && s.AttachedTo == a || m.closes[s.ID] == a {
+			mode = "skip"
+		}
+		skip = false
+		if mode != "skip" {
+			for _, e := range m.events[a] {
+				d, ok := c.deadline[e.ID]
+				if !ok || d >= finish {
+					continue
+				}
+				if e.NonInterrupting {
+					if mode == "active" {
+						early = append(early, e)
+					}
+				} else if (mode == "active" || c.fired[e.ID]) && d < cutAt {
+					cutBy, cutAt = e.ID, d
+				}
+			}
+		}
+		if sc := m.scopeMap[a]; sc.Event {
+			inEvent = true
+			skip = !m.trigger[a].NonInterrupting
+		}
+	}
+	for _, e := range early {
+		if d := c.deadline[e.ID]; d < cutAt && !c.fired[e.ID] {
+			c.fired[e.ID] = true
+			c.ready[e.ID]++
+			c.clocks[e.ID] = d
+			c.side[e.ID] = maps.Clone(local)
+		}
+	}
+	if cutBy == "" {
+		return false
+	}
+	if !c.fired[cutBy] {
+		c.fired[cutBy] = true
+		c.ready[cutBy]++
+		c.clocks[cutBy] = cutAt
+	}
+	return true
+}
+
 // projected reports what a step wrote to the process variables.
 func (m Program) projected(s *ir.Step, vars, raw map[string]any) map[string]any {
 	out := map[string]any{}
@@ -304,6 +439,8 @@ func (m Program) Decide(ctx context.Context, step string, vars map[string]any, n
 		vars = map[string]any{}
 	}
 	vars["now"] = now
+	unique := m.nodes[step].Unique
+	match := -1
 	for i, r := range m.rules[step] {
 		if r.test != nil {
 			ok, err := r.test.Evaluate(ctx, vars)
@@ -314,7 +451,17 @@ func (m Program) Decide(ctx context.Context, step string, vars map[string]any, n
 				continue
 			}
 		}
-		return maps.Clone(m.nodes[step].Rules[i].Then), r.ID, nil
+		if !unique {
+			return maps.Clone(m.nodes[step].Rules[i].Then), r.ID, nil
+		}
+		if match >= 0 {
+			// Hit policy UNIQUE: overlapping rules are a modelling error.
+			return nil, "", fmt.Errorf("%s: rules %s and %s both match", step, m.rules[step][match].ID, r.ID)
+		}
+		match = i
+	}
+	if match >= 0 {
+		return maps.Clone(m.nodes[step].Rules[match].Then), m.rules[step][match].ID, nil
 	}
 	return nil, "", fmt.Errorf("%s: no rule matched", step)
 }
@@ -502,4 +649,30 @@ func (m Program) Route(from, to string) string {
 		}
 	}
 	return ""
+}
+
+// Process names the process scope, which process-level events attach to.
+func (m Program) Process() string { return m.plan.Process }
+
+// Events lists the events attached to a subprocess scope or the process.
+func (m Program) Events(scope string) []*ir.Step { return m.events[scope] }
+
+// Opens and Closes name the subprocess a step enters or leaves.
+func (m Program) Opens(step string) string  { return m.opens[step] }
+func (m Program) Closes(step string) string { return m.closes[step] }
+
+// EventScope names the scope an event step belongs to as a trigger, or
+// returns "" for task boundaries and other steps.
+func (m Program) EventScope(step string) string {
+	s := m.nodes[step]
+	if s == nil || !s.Event() || m.nodes[s.AttachedTo] != nil {
+		return ""
+	}
+	return s.AttachedTo
+}
+
+// Within reports whether a step lies inside a scope.
+func (m Program) Within(step, scope string) bool {
+	s := m.nodes[step]
+	return s != nil && ir.Within(m.scopeMap, m.plan.Process, s.Scope, scope)
 }

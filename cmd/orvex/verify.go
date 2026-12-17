@@ -37,6 +37,11 @@ func verifyCLI(args []string) error {
 		src.Source = string(data)
 		src.Format = filepath.Ext(args[i])
 	}
+	decisions, err := readDecisions(args[3:])
+	if err != nil {
+		return err
+	}
+	req.Before.Decisions, req.After.Decisions = decisions, decisions
 	file, err := os.Open(args[2])
 	if err != nil {
 		return err

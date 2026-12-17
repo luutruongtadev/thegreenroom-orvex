@@ -31,6 +31,9 @@ type Wait struct {
 	// Race names the event-based gateway this wait competes under. The
 	// first wait of a race to fire removes the others.
 	Race string `json:",omitempty"`
+	// Scope names the subprocess, or the process, whose event this wait
+	// listens for. It ends with the scope.
+	Scope string `json:",omitempty"`
 }
 
 func (i *Instance) selectWait(w Wait) {
@@ -43,7 +46,8 @@ func (i *Instance) selectWait(w Wait) {
 func (i Instance) wait() Wait {
 	return Wait{Step: i.Step, Status: i.Status, Worker: i.Worker, Failure: i.Failure, Assignee: i.Assignee,
 		Failures: i.Failures, MaxAttempts: i.MaxAttempts, Due: i.Due, Revision: i.Revision + 1, Input: i.Input, Form: i.Form,
-		CandidateGroups: i.CandidateGroups, CandidateUsers: i.CandidateUsers, Claimed: i.Claimed, Correlation: i.Correlation, Deadline: i.Deadline, Race: i.Race}
+		CandidateGroups: i.CandidateGroups, CandidateUsers: i.CandidateUsers, Claimed: i.Claimed, Correlation: i.Correlation, Deadline: i.Deadline, Race: i.Race,
+		Scope: i.focused.Scope}
 }
 func (i *Instance) focus(step string, revision int64) error {
 	for k, w := range i.Waits {
@@ -65,7 +69,13 @@ func (i *Instance) summary() {
 	if len(i.Waits) == 0 {
 		return
 	}
+	// Prefer work over the event subscriptions of scopes.
 	w := i.Waits[0]
+	for _, x := range i.Waits {
+		if w.Scope != "" && x.Scope == "" {
+			w = x
+		}
+	}
 	for _, x := range i.Waits {
 		if x.Status == "incident" {
 			w = x
@@ -117,8 +127,23 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		i.Branches = verify.Branches{}
 	}
 	queue := []string{p.Plan().Steps[0].ID}
+	// open subscribes to the events of a scope as it is entered.
+	open := func(scope string, local map[string]any) error {
+		for _, e := range p.Events(scope) {
+			w, err := newWait(p, e, local, now, i.Revision+1)
+			if err != nil {
+				return err
+			}
+			w.Scope = scope
+			i.Waits = append(i.Waits, w)
+		}
+		return nil
+	}
 	if i.Revision == 0 {
 		i.Variables, err = verify.Values(output, p.Types)
+		if err == nil {
+			err = open(p.Process(), i.Variables)
+		}
 	} else {
 		s := p.Step(i.Step)
 		if s == nil {
@@ -145,6 +170,23 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				w.Deadline = nil
 				i.Waits = append(i.Waits, w)
 				i.kept = w.Step
+			}
+		} else if scope := p.EventScope(s.ID); scope != "" {
+			// A scope event fired. An interrupting one ends everything still
+			// running in the scope, its other events included. One that does
+			// not interrupt fires once per scope, like the side paths of
+			// task timers: a step holds one wait at a time.
+			i.Path = append(i.Path, s.ID)
+			if !s.NonInterrupting {
+				i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool { return w.Scope == scope || p.Within(w.Step, scope) })
+				for id := range i.Arrivals {
+					if p.Within(id, scope) {
+						delete(i.Arrivals, id)
+					}
+				}
+				if i.Status != "timer" && i.Action != "replay" {
+					i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
+				}
 			}
 		} else if i.Status != "timer" && i.Action != "replay" {
 			i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
@@ -181,6 +223,14 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		}
 		local := p.Enter(s, i.Variables, i.Branches)
 		i.Path = append(i.Path, id)
+		if scope := p.Opens(id); scope != "" {
+			if err := open(scope, local); err != nil {
+				return err
+			}
+		}
+		if scope := p.Closes(id); scope != "" {
+			i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool { return w.Scope == scope })
+		}
 		switch s.Kind {
 		case "endEvent":
 			i.Status = "completed"
@@ -232,6 +282,10 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 			queue = append(queue, s.Next...)
 		}
 	}
+	// Subscriptions alone do not keep an instance running.
+	if len(i.Arrivals) == 0 && !slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Scope == "" }) {
+		i.Waits = nil
+	}
 	if len(i.Waits) == 0 && (len(i.Arrivals) > 0 || i.Status != "completed") {
 		return fmt.Errorf("incomplete join or no reachable wait")
 	}
@@ -246,10 +300,10 @@ func newWait(p verify.Program, s *ir.Step, local map[string]any, now time.Time, 
 		w.Deadline = &deadline
 	}
 	switch s.Kind {
-	case "message":
+	case "message", "boundaryMessage":
 		w.Status, w.Worker = "message", s.Message
 		w.Correlation, err = verify.Correlation(s, local)
-	case "timer":
+	case "timer", "boundaryTimer":
 		due := now.Add(time.Duration(s.Seconds) * time.Second)
 		w.Status = "timer"
 		w.Due = &due

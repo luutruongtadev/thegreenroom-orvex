@@ -39,6 +39,9 @@ type Engine struct {
 type Definition struct {
 	Format, Source string
 	Types          map[string]string
+	// Decisions holds the DMN documents deployed with the workflow. They
+	// are bound at deploy time, so a version never changes its tables.
+	Decisions []string `json:",omitempty"`
 }
 type Deployment struct {
 	Process string
@@ -131,7 +134,7 @@ func (d Definition) program() (verify.Program, error) {
 		}
 		types[k] = v
 	}
-	p, err := verify.Compile(verify.Source{Format: d.Format, Source: d.Source}, types)
+	p, err := verify.Compile(verify.Source{Format: d.Format, Source: d.Source, Decisions: d.Decisions}, types)
 	if err != nil {
 		return p, err
 	}

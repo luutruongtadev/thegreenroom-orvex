@@ -71,11 +71,61 @@ func TestEmbeddedSubprocess(t *testing.T) {
 	}
 	for _, bad := range []string{
 		strings.Replace(src, `<endEvent id="SubEnd"/>`, `<endEvent id="SubEnd"/><endEvent id="Extra"/>`, 1),
+		// An event subprocess needs a timer or message start.
 		strings.Replace(src, `<subProcess id="Inner">`, `<subProcess id="Inner" triggeredByEvent="true">`, 1),
+		// A subprocess boundary needs a path of its own.
 		strings.Replace(src, `<endEvent id="E"/>`, `<endEvent id="E"/><boundaryEvent id="B" attachedToRef="Sub"><timerEventDefinition><timeDuration>PT5S</timeDuration></timerEventDefinition></boundaryEvent>`, 1),
 	} {
 		if _, err := Compile(strings.NewReader(bad)); err == nil {
 			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+func TestEventSubprocess(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="x">
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="Sub"/>
+<subProcess id="Sub"><startEvent id="In"/><sequenceFlow id="b" sourceRef="In" targetRef="Work"/><userTask id="Work"/><sequenceFlow id="c" sourceRef="Work" targetRef="Out"/><endEvent id="Out"/>
+<subProcess id="Expire" triggeredByEvent="true"><startEvent id="T"><timerEventDefinition><timeDuration>PT60S</timeDuration></timerEventDefinition></startEvent><sequenceFlow id="d" sourceRef="T" targetRef="TE"/><endEvent id="TE"/></subProcess>
+</subProcess><sequenceFlow id="e" sourceRef="Sub" targetRef="E"/><endEvent id="E"/>
+<subProcess id="Audit" triggeredByEvent="true"><startEvent id="A" isInterrupting="false"><timerEventDefinition><timeDuration>PT30S</timeDuration></timerEventDefinition></startEvent><sequenceFlow id="f" sourceRef="A" targetRef="AE"/><endEvent id="AE"/></subProcess>
+</process></definitions>`
+	g, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := g.Topology()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, s := range p.Steps {
+		kinds[s.ID] = s.Kind + "@" + s.AttachedTo + "/" + s.Scope
+	}
+	// The interrupting end completes Sub through its exit, now a merge.
+	for id, want := range map[string]string{
+		"T": "boundaryTimer@Sub/Expire", "TE": "task@/Expire", "Out": "exclusiveGateway@/Sub",
+		"A": "boundaryTimer@P/Audit", "AE": "endEvent@/Audit",
+	} {
+		if kinds[id] != want {
+			t.Fatal(id, kinds[id])
+		}
+	}
+	if len(p.Scopes) != 3 {
+		t.Fatal(p.Scopes)
+	}
+	for _, bad := range []string{
+		// Message boundaries attach to subprocesses only.
+		strings.Replace(src, `<endEvent id="E"/>`, `<endEvent id="E"/><boundaryEvent id="B" attachedToRef="Work"><messageEventDefinition messageRef="M"/></boundaryEvent>`, 1),
+		// Events cannot attach to an event subprocess.
+		strings.Replace(src, `<endEvent id="E"/>`, `<endEvent id="E"/><boundaryEvent id="B" attachedToRef="Audit"><timerEventDefinition><timeDuration>PT5S</timeDuration></timerEventDefinition></boundaryEvent><sequenceFlow id="x" sourceRef="B" targetRef="BE"/><endEvent id="BE"/>`, 1),
+		// A flow cannot enter an event subprocess.
+		strings.Replace(src, `targetRef="E"/>`, `targetRef="Audit"/>`, 1),
+	} {
+		if g, err := Parse(strings.NewReader(bad)); err == nil {
+			if _, err := g.Topology(); err == nil {
+				t.Fatal("accepted", bad)
+			}
 		}
 	}
 }

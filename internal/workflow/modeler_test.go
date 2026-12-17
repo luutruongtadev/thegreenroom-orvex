@@ -233,9 +233,9 @@ func TestDecisionBPMN(t *testing.T) {
 	if _, err := back.Topology(); err != nil {
 		t.Fatal(err)
 	}
-	// DMN references are not supported yet.
+	// A called decision needs its DMN file.
 	bad := strings.Replace(src, `<zeebe:properties>`, `<zeebe:calledDecision decisionId="x" resultVariable="r"/><zeebe:properties>`, 1)
-	if _, err := Parse(strings.NewReader(bad), ".bpmn"); err == nil {
-		t.Fatal("accepted calledDecision")
+	if _, err := ParseWith(strings.NewReader(bad), ".bpmn", nil, nil); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatal("linked a missing decision", err)
 	}
 }

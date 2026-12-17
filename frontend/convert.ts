@@ -6,6 +6,7 @@ export type Draft = {
   Source: string;
   Format: Format;
   Types?: Record<string, string>;
+  Decisions?: string[];
 };
 type Fields = Record<string, string>;
 type Step = {
@@ -253,6 +254,33 @@ export async function withLayout(source: string) {
   );
   const diagram = generated.getElementsByTagNameNS(di, "BPMNDiagram")[0];
   if (!diagram) throw Error("Unable to generate diagram layout");
-  doc.documentElement.append(doc.importNode(diagram, true));
+  const main = doc.importNode(diagram, true) as Element;
+  doc.documentElement.append(main);
+  // The layout gives each subprocess's content its own coordinates but
+  // writes it to the main plane. Move it to a plane of the subprocess, which
+  // opens as a collapsed subprocess with drill-down.
+  const model = "http://www.omg.org/spec/BPMN/20100524/MODEL";
+  const owner = new Map<string, string>();
+  for (const sub of Array.from(doc.getElementsByTagNameNS(model, "subProcess")))
+    for (const child of Array.from(sub.children))
+      if (child.getAttribute("id"))
+        owner.set(child.getAttribute("id")!, sub.getAttribute("id")!);
+  const planes = new Map<string, Element>();
+  const plane = main.getElementsByTagNameNS(di, "BPMNPlane")[0];
+  for (const shape of Array.from(plane?.children || [])) {
+    const sub = owner.get(shape.getAttribute("bpmnElement") || "");
+    if (!sub) continue;
+    if (!planes.has(sub)) {
+      const d = doc.createElementNS(di, "bpmndi:BPMNDiagram");
+      d.setAttribute("id", "BPMNDiagram_" + sub);
+      const p = doc.createElementNS(di, "bpmndi:BPMNPlane");
+      p.setAttribute("id", "BPMNPlane_" + sub);
+      p.setAttribute("bpmnElement", sub);
+      d.append(p);
+      doc.documentElement.append(d);
+      planes.set(sub, p);
+    }
+    planes.get(sub)!.append(shape);
+  }
   return new XMLSerializer().serializeToString(doc);
 }

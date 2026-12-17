@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/bpmn"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/dmn"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 	"gopkg.in/yaml.v3"
@@ -343,4 +345,86 @@ func declarations(n *yaml.Node) (map[string]string, error) {
 		out[k] = v.Value
 	}
 	return out, nil
+}
+
+// ParseWith parses a workflow and links the decisions it calls from the
+// given DMN documents. types adds declarations made outside the workflow.
+func ParseWith(r io.Reader, format string, decisions []string, types map[string]string) (*ir.Workflow, error) {
+	g, err := Parse(r, format)
+	if err != nil {
+		return nil, err
+	}
+	return g, Link(g, decisions, types)
+}
+
+// Link replaces each called decision with its rule table. The decision's
+// outputs become the step's results, written to the result variable: the
+// value itself for one output, or an object with one field per output.
+// Undeclared result variables are declared from the output types.
+func Link(g *ir.Workflow, sources []string, types map[string]string) error {
+	decisions := map[string]dmn.Decision{}
+	for i, src := range sources {
+		ds, err := dmn.Parse(strings.NewReader(src))
+		if err != nil {
+			return fmt.Errorf("decision file %d: %w", i+1, err)
+		}
+		for id, d := range ds {
+			if _, ok := decisions[id]; ok {
+				return fmt.Errorf("decision %q defined twice", id)
+			}
+			decisions[id] = d
+		}
+	}
+	declare := func(name, kind string) error {
+		if g.Variables == nil {
+			g.Variables = map[string]string{}
+		}
+		if t := g.Variables[name]; t != "" && t != kind {
+			return fmt.Errorf("result variable %s is declared %s, the decision returns %s", name, t, kind)
+		}
+		g.Variables[name] = kind
+		return nil
+	}
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		if n.Decision == "" {
+			continue
+		}
+		d, ok := decisions[n.Decision]
+		if !ok {
+			return fmt.Errorf("%s: decision %q not found; add the DMN file that defines it", n.ID, n.Decision)
+		}
+		if n.Rules != nil || n.Results != nil || n.Outputs != nil || n.Inputs != nil {
+			return fmt.Errorf("%s: a called decision defines its own rules and results", n.ID)
+		}
+		known := maps.Clone(types)
+		if known == nil {
+			known = map[string]string{}
+		}
+		maps.Copy(known, g.Variables)
+		rules, err := d.Table(known)
+		if err != nil {
+			return fmt.Errorf("%s: %w", n.ID, err)
+		}
+		n.Rules, n.Unique = rules, d.Hit == "UNIQUE"
+		n.Results, n.Outputs = map[string]string{}, map[string]string{}
+		rv := n.ResultVariable
+		for _, o := range d.Outputs {
+			n.Results[o.Key()] = o.Type
+			target := rv + "." + o.Key()
+			if len(d.Outputs) == 1 {
+				target = rv
+			}
+			n.Outputs[target] = o.Key()
+			if err := declare(target, o.Type); err != nil {
+				return fmt.Errorf("%s: %w", n.ID, err)
+			}
+		}
+		if len(d.Outputs) > 1 {
+			if err := declare(rv, "object"); err != nil {
+				return fmt.Errorf("%s: %w", n.ID, err)
+			}
+		}
+	}
+	return nil
 }

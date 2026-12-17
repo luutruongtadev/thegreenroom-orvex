@@ -56,7 +56,7 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			}
 		}
 	}
-	writes := s.Kind == "message" || s.Kind == "businessRuleTask"
+	writes := s.Kind == "message" || s.Kind == "businessRuleTask" || s.Kind == "boundaryMessage"
 	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || (!writes && (s.Outputs != nil || s.Results != nil))) {
 		return fmt.Errorf("mapping requires a service or user task")
 	}
@@ -65,7 +65,8 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			return fmt.Errorf("decision requires results")
 		}
 		for i, r := range s.Rules {
-			if (r.When == nil) != (i == len(s.Rules)-1) {
+			// A called DMN table may leave inputs unmatched; Decide reports it.
+			if (r.When == nil) != (i == len(s.Rules)-1) && s.Decision == "" {
 				return fmt.Errorf("rule %d: only the last rule has no condition", i)
 			}
 			if len(r.Then) != len(s.Results) {
@@ -82,7 +83,7 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 	} else if s.Rules != nil {
 		return fmt.Errorf("rules require a decision")
 	}
-	if s.Kind == "message" {
+	if s.Kind == "message" || s.Kind == "boundaryMessage" {
 		if s.Message == "" || len(s.Message) > 256 || strings.TrimSpace(s.Message) != s.Message {
 			return fmt.Errorf("invalid message name")
 		}
@@ -273,7 +274,7 @@ func Input(s *ir.Step, vars map[string]any) (map[string]any, string, error) {
 func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
 	results := s.Results
 	// Message payloads come from outside callers, so only declared results pass.
-	if s.Kind == "message" && results == nil && len(raw) > 0 {
+	if (s.Kind == "message" || s.Kind == "boundaryMessage") && results == nil && len(raw) > 0 {
 		return nil, fmt.Errorf("%s: declare results for the message payload", s.ID)
 	}
 	if s.Form != nil {
@@ -371,7 +372,7 @@ func (p *Program) scopes() error {
 	side := map[string]bool{}
 	for _, s := range p.plan.Steps {
 		p.nodes[s.ID] = s
-		if s.Kind == "boundaryTimer" && s.NonInterrupting {
+		if s.Event() && s.NonInterrupting {
 			side[s.ID] = true
 		}
 		in := scopes[s.ID]
@@ -425,6 +426,17 @@ func (p *Program) scopes() error {
 					}
 				}
 				writes[f.fork][k] = f.branch
+			}
+		}
+		// Events of a subprocess run in the branch that entered it.
+		for _, sc := range p.plan.Scopes {
+			if sc.Entry != s.ID || sc.Event {
+				continue
+			}
+			for _, e := range p.plan.Steps {
+				if e.Event() && e.AttachedTo == sc.ID {
+					scopes[e.ID] = append(scopes[e.ID], path)
+				}
 			}
 		}
 		// A boundary timer leaves the task in the task's own scope.

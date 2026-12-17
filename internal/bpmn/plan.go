@@ -80,14 +80,27 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 	root := false
 	type message struct{ name, key string }
 	messages := map[string]message{}
-	// Embedded subprocesses are flattened: their start and end become
-	// pass-through tasks and the subprocess's flows attach to them.
+	// Subprocesses are flattened. An embedded one's start and end become
+	// pass-through tasks that its flows attach to. An event subprocess's
+	// start becomes an event of the enclosing scope.
 	type scope struct {
-		id    string
-		nodes int
+		id, start    string
+		event, cuts  bool
+		nodes, edges int
 	}
 	var subs []scope
 	entry, exit := map[string]string{}, map[string]string{}
+	// Ends of interrupting event subprocesses flow to the exit of the
+	// subprocess they interrupt, once it is known.
+	pending := map[string][]string{}
+	index := func(id string) *ir.Step {
+		for i := range g.Nodes {
+			if g.Nodes[i].ID == id {
+				return &g.Nodes[i]
+			}
+		}
+		return nil
+	}
 	for {
 		line, col := d.InputPos()
 		token, err := d.Token()
@@ -106,20 +119,49 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 			if len(stack) == 2 && len(subs) > 0 && t.Name == (xml.Name{Space: model, Local: "subProcess"}) {
 				sub := subs[len(subs)-1]
 				subs = subs[:len(subs)-1]
-				var starts, ends []*ir.Step
-				for i := sub.nodes; i < len(g.Nodes); i++ {
-					switch n := &g.Nodes[i]; n.Kind {
-					case "startEvent":
-						starts = append(starts, n)
-					case "endEvent":
-						ends = append(ends, n)
+				parent := ""
+				if len(subs) > 0 {
+					parent = subs[len(subs)-1].id
+				}
+				var starts, ends []string
+				for _, n := range g.Nodes[sub.nodes:] {
+					if n.Scope != sub.id {
+						continue
 					}
+					switch n.Kind {
+					case "startEvent":
+						starts = append(starts, n.ID)
+					case "endEvent":
+						ends = append(ends, n.ID)
+					}
+				}
+				if sub.event {
+					start := index(sub.start)
+					if start == nil || len(starts) > 0 || len(ends) != 1 {
+						return nil, fmt.Errorf("%s: an event subprocess needs one start and one end event", sub.id)
+					}
+					if start.Kind == "boundaryTimer" && start.Seconds == 0 {
+						return nil, fmt.Errorf("%s: an event subprocess starts with a timer or a message", sub.id)
+					}
+					if sub.cuts && parent != "" {
+						pending[parent] = append(pending[parent], ends[0])
+					}
+					g.Scopes = append(g.Scopes, ir.Scope{ID: sub.id, Parent: parent, Event: true})
+					current = nil
+					continue
 				}
 				if len(starts) != 1 || len(ends) != 1 {
 					return nil, fmt.Errorf("%s: an embedded subprocess needs one start and one end event", sub.id)
 				}
-				starts[0].Kind, ends[0].Kind = "task", "task"
-				entry[sub.id], exit[sub.id] = starts[0].ID, ends[0].ID
+				index(starts[0]).Kind, index(ends[0]).Kind = "task", "task"
+				for _, end := range pending[sub.id] {
+					// The interrupting event subprocess completes this one.
+					index(end).Kind = "task"
+					index(ends[0]).Kind = "exclusiveGateway"
+					g.Edges = append(g.Edges, ir.Edge{ID: end + ".done", Source: end, Target: ends[0]})
+				}
+				entry[sub.id], exit[sub.id] = starts[0], ends[0]
+				g.Scopes = append(g.Scopes, ir.Scope{ID: sub.id, Parent: parent, Entry: starts[0], Exit: ends[0]})
 				current = nil
 				continue
 			}
@@ -231,6 +273,12 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				if current.Assignee == "" && current.CandidateGroups == nil && current.CandidateUsers == nil {
 					return nil, fmt.Errorf("assignee or candidates required")
 				}
+			} else if depth == 4 && current != nil && current.Kind == "businessRuleTask" && current.Decision == "" && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "calledDecision"}) {
+				current.Decision = attr(t, "", "decisionId")
+				current.ResultVariable = attr(t, "", "resultVariable")
+				if current.Decision == "" || current.ResultVariable == "" {
+					return nil, fmt.Errorf("%s: calledDecision needs decisionId and resultVariable", current.ID)
+				}
 			} else if depth == 4 && current != nil && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "ioMapping"}) {
 				var io struct {
 					Rules []struct {
@@ -276,15 +324,13 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				}
 				switch key {
 				case "subProcess":
-					if v := attr(t, "", "triggeredByEvent"); v == "true" {
-						return nil, fmt.Errorf("%s: event subprocesses are not supported", id)
-					}
+					event := attr(t, "", "triggeredByEvent") == "true"
 					for _, a := range t.Attr {
 						if a.Name.Local != "id" && a.Name.Local != "name" && a.Name.Local != "triggeredByEvent" && a.Name.Space != "xmlns" && a.Name.Local != "xmlns" {
 							return nil, fmt.Errorf("%s: unsupported %s", id, a.Name.Local)
 						}
 					}
-					subs = append(subs, scope{id, len(g.Nodes)})
+					subs = append(subs, scope{id: id, event: event, nodes: len(g.Nodes)})
 					current = nil
 					continue
 				case "sequenceFlow":
@@ -294,15 +340,33 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					if err != nil {
 						return nil, err
 					}
+					if len(subs) > 0 {
+						sub := &subs[len(subs)-1]
+						current.Scope = sub.id
+						if sub.event && key == "startEvent" {
+							if sub.start != "" {
+								return nil, fmt.Errorf("%s: an event subprocess needs one start", sub.id)
+							}
+							// The trigger is an event of the enclosing scope.
+							sub.start = id
+							sub.cuts = attr(t, "", "isInterrupting") != "false"
+							current.Kind = "boundaryTimer"
+							current.NonInterrupting = !sub.cuts
+							current.AttachedTo = g.Process
+							if len(subs) > 1 {
+								current.AttachedTo = subs[len(subs)-2].id
+							}
+						}
+					}
 
 					g.Nodes = append(g.Nodes, *current)
 					current = &g.Nodes[len(g.Nodes)-1]
 				default:
 					return nil, fmt.Errorf("%s: unsupported element %s", id, key)
 				}
-			} else if depth == 3 && current != nil && current.Kind == "timer" && current.Seconds == 0 && t.Name == (xml.Name{Space: model, Local: "messageEventDefinition"}) {
+			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer") && current.Seconds == 0 && t.Name == (xml.Name{Space: model, Local: "messageEventDefinition"}) {
 				// Resolved against definitions-level messages after parsing.
-				current.Kind = "message"
+				current.Kind = map[string]string{"timer": "message", "boundaryTimer": "boundaryMessage"}[current.Kind]
 				current.Message = "#" + attr(t, "", "messageRef")
 				if err := d.Skip(); err != nil {
 					return nil, err
@@ -364,13 +428,8 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 		}
 	}
 	for i := range g.Nodes {
-		if _, ok := entry[g.Nodes[i].AttachedTo]; ok {
-			return nil, fmt.Errorf("%s: boundary events on subprocesses are not supported", g.Nodes[i].ID)
-		}
-	}
-	for i := range g.Nodes {
 		n := &g.Nodes[i]
-		if n.Kind != "message" {
+		if n.Kind != "message" && n.Kind != "boundaryMessage" {
 			continue
 		}
 		m, ok := messages[strings.TrimPrefix(n.Message, "#")]

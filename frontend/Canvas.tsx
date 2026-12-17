@@ -110,6 +110,13 @@ export function Editor({
           onFocus?.(focusOf(newSelection[0]));
         },
       );
+      // Subprocess planes open framed on their content the first time.
+      const seen = new Set<string>();
+      m.on("root.set", ({ element }: { element: Element }) => {
+        if (seen.has(element.id)) return;
+        seen.add(element.id);
+        setTimeout(() => fit(canvas));
+      });
       m.on("commandStack.changed", () => {
         connection.changed = true;
         onChange();
@@ -221,7 +228,17 @@ function Properties({
   const message = bo.eventDefinitions?.find(
     (x: { $type: string }) => x.$type === "bpmn:MessageEventDefinition",
   );
-  const catcher = bo.$type === "bpmn:IntermediateCatchEvent" && !!message;
+  // Event subprocesses start with a timer or message event of their scope.
+  const triggered =
+    bo.$type === "bpmn:StartEvent" && !!bo.$parent?.triggeredByEvent;
+  const catcher =
+    !!message &&
+    (["bpmn:IntermediateCatchEvent", "bpmn:BoundaryEvent"].includes(bo.$type) ||
+      triggered);
+  const called = bo.extensionElements?.values?.find(
+    (v: { $type: string }) => v.$type === "zeebe:CalledDecision",
+  );
+  const [dmn, setDmn] = useState<boolean>(!!called);
   const subscription = message?.messageRef?.extensionElements?.values?.find(
     (v: { $type: string }) => v.$type === "zeebe:Subscription",
   );
@@ -339,7 +356,38 @@ function Properties({
             retries: data.get("retries") || undefined,
           })
         : undefined;
-      props.extensionElements = writeBinding(bo, binding, moddle, w);
+      if (bo.$type === "bpmn:BusinessRuleTask" && dmn) {
+        const decisionId = String(data.get("decisionId")).trim();
+        const resultVariable = String(data.get("resultVariable")).trim();
+        if (!decisionId || !resultVariable)
+          throw Error("Decision ID and result variable are required");
+        // A called decision brings its own rules and result types.
+        const keep = (bo.extensionElements?.values || []).filter(
+          (v: { $type: string }) =>
+            ![
+              "zeebe:CalledDecision",
+              "zeebe:Properties",
+              "zeebe:IoMapping",
+            ].includes(v.$type),
+        );
+        const call = moddle.create("zeebe:CalledDecision", {
+          decisionId,
+          resultVariable,
+        });
+        const ext = moddle.create("bpmn:ExtensionElements", {
+          values: [...keep, call],
+        });
+        for (const v of ext.values) v.$parent = ext;
+        ext.$parent = bo;
+        props.extensionElements = ext;
+      } else {
+        const ext = writeBinding(bo, binding, moddle, w);
+        if (ext)
+          ext.values = ext.values.filter(
+            (v: { $type: string }) => v.$type !== "zeebe:CalledDecision",
+          );
+        props.extensionElements = ext?.values.length ? ext : undefined;
+      }
     }
     if (catcher) {
       const name = String(data.get("message")).trim();
@@ -379,6 +427,7 @@ function Properties({
     }
     if (bo.$type === "bpmn:BoundaryEvent")
       props.cancelActivity = data.get("interrupting") === "on";
+    if (triggered) props.isInterrupting = data.get("interrupting") === "on";
     if (flow) {
       if (!isDefault && expr.trim()) {
         const condition = moddle.create("bpmn:FormalExpression", {
@@ -435,7 +484,48 @@ function Properties({
           </label>
         </>
       )}
-      {bindable && (
+      {bo.$type === "bpmn:BusinessRuleTask" && (
+        <>
+          <label>
+            Decision source
+            <select
+              value={dmn ? "dmn" : "rules"}
+              onChange={(e) => setDmn(e.target.value === "dmn")}
+            >
+              <option value="rules">Rules in this diagram</option>
+              <option value="dmn">DMN decision</option>
+            </select>
+          </label>
+          {dmn && (
+            <>
+              <label>
+                Decision ID
+                <input
+                  name="decisionId"
+                  required
+                  placeholder="tier"
+                  defaultValue={called?.decisionId || ""}
+                />
+              </label>
+              <label>
+                Result variable
+                <input
+                  name="resultVariable"
+                  required
+                  placeholder="offer"
+                  defaultValue={called?.resultVariable || ""}
+                />
+              </label>
+              <small className="exprNote">
+                Open the .dmn file that defines this decision; it is deployed
+                with the diagram. One output is written to the result variable,
+                several to its fields. Hit policies UNIQUE and FIRST.
+              </small>
+            </>
+          )}
+        </>
+      )}
+      {bindable && !(bo.$type === "bpmn:BusinessRuleTask" && dmn) && (
         <Mapping
           node={node}
           b={binding}
@@ -473,9 +563,10 @@ function Properties({
         </>
       )}
       {timer &&
-        ["bpmn:IntermediateCatchEvent", "bpmn:BoundaryEvent"].includes(
+        (["bpmn:IntermediateCatchEvent", "bpmn:BoundaryEvent"].includes(
           bo.$type,
-        ) && (
+        ) ||
+          triggered) && (
           <label>
             Duration (seconds)
             <input
@@ -490,23 +581,32 @@ function Properties({
             />
           </label>
         )}
-      {timer && bo.$type === "bpmn:BoundaryEvent" && (
-        <>
-          <label>
-            <input
-              type="checkbox"
-              name="interrupting"
-              defaultChecked={bo.cancelActivity !== false}
-            />{" "}
-            Interrupting
-          </label>
-          <small className="exprNote">
-            Interrupting cancels the task and takes the timer path. Otherwise
-            the task keeps running and the timer path runs once beside it; that
-            path must end on its own and cannot write variables.
-          </small>
-        </>
-      )}
+      {(timer || message) &&
+        (bo.$type === "bpmn:BoundaryEvent" || triggered) && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                name="interrupting"
+                defaultChecked={
+                  triggered
+                    ? bo.isInterrupting !== false
+                    : bo.cancelActivity !== false
+                }
+              />{" "}
+              Interrupting
+            </label>
+            <small className="exprNote">
+              Interrupting cancels the{" "}
+              {bo.$type === "bpmn:BoundaryEvent"
+                ? "task or subprocess"
+                : "scope"}{" "}
+              and takes the event path. Otherwise the work keeps running and the
+              event path runs once beside it; that path must end on its own and
+              cannot write variables.
+            </small>
+          </>
+        )}
       {flow && (
         <>
           <label>

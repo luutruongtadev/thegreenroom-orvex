@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14 và 5.18](workers.md) cho worker chạy ngoài tiến trình qua gRPC, với API key và client Node.js. [Phase 5.15–5.17](events.md) thêm lưu đệm message, event-based gateway và timer non-interrupting. [Phase 5.19–5.20](decisions.md) thêm decision table và embedded subprocess.
+**Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14 và 5.18](workers.md) cho worker chạy ngoài tiến trình qua gRPC, với API key và client Node.js. [Phase 5.15–5.17](events.md) thêm lưu đệm message, event-based gateway và timer non-interrupting. [Phase 5.19–5.22](decisions.md) thêm decision table, DMN, embedded subprocess và event của subprocess.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -48,7 +48,9 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.17 · Timer non-interrupting | Nhắc việc không hủy task, nhánh phụ tự kết thúc | Lease và revision của task giữ nguyên, timer chỉ nổ một lần, nhánh phụ không ghi biến |
 | 5.18 · Worker cho pilot | API key theo tenant, lease tùy chỉnh, client Node.js | Key thu hồi bị từ chối ngay, key không vượt quyền máy, heartbeat gia hạn đúng lease |
 | 5.19 · Decision table | Bước `decision` và `businessRuleTask`, quy tắc đúng đầu tiên, kết quả có kiểu | Mỗi rule gán đủ kết quả, Verify và Engine chọn cùng rule, rule chưa thử hiện trong Untested |
-| 5.20 · Embedded subprocess | Làm phẳng `subProcess` khi nạp BPMN, hỗ trợ lồng | Một start và một end, từ chối event subprocess và boundary trên subprocess |
+| 5.20 · Embedded subprocess | Làm phẳng `subProcess` khi nạp BPMN, hỗ trợ lồng, Modeler mở dạng drill-down | Một start và một end, luồng vào và ra nối đúng vào bên trong |
+| 5.21 · DMN | `zeebe:calledDecision`, file `.dmn` đi cùng deployment, hit policy UNIQUE và FIRST | Bảng gắn với version, literal đúng kiểu biến, rule chồng nhau bị báo với UNIQUE |
+| 5.22 · Event của scope | Boundary timer và message trên subprocess, event subprocess cấp process và lồng, interrupting và non-interrupting | Interrupting hủy đúng phần trong scope, subscription hết khi scope kết thúc, Verify và Engine cắt cùng bước |
 | 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine

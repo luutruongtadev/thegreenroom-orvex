@@ -14,6 +14,7 @@ import (
 type scopeRequest struct {
 	Format, Source, Step string
 	Types                map[string]string
+	Decisions            []string
 }
 
 // evaluation separates compile errors, which the editor underlines, from
@@ -47,7 +48,7 @@ func modelerAPI(group *gin.RouterGroup, e *engine.Engine) {
 		return workflow.Native(graph)
 	}))
 	g.POST("/scope", post(func(ctx context.Context, t, _ string, r scopeRequest) ([]verify.Variable, error) {
-		return verify.Scope(verify.Source{Format: r.Format, Source: r.Source}, r.Types, r.Step)
+		return verify.Scope(verify.Source{Format: r.Format, Source: r.Source, Decisions: r.Decisions}, r.Types, r.Step)
 	}))
 	g.POST("/evaluate", post(func(ctx context.Context, t, _ string, r testExpression) (evaluation, error) {
 		program, err := (expression.Compiler{}).CompileCondition(expression.Expression{Language: r.Language, Source: r.Source}, r.Types)

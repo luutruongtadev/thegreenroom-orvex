@@ -41,6 +41,26 @@ type Step struct {
 	// Rules form the decision table of a businessRuleTask: the first rule
 	// whose condition holds sets the results. The last has no condition.
 	Rules []Rule `json:",omitempty"`
+	// Unique rules come from a DMN table with hit policy UNIQUE: at most
+	// one may match, and none matching is an error instead of a default.
+	Unique bool `json:",omitempty"`
+	// Decision and ResultVariable reference a DMN decision; workflow.Link
+	// replaces them with Rules, Results and Outputs.
+	Decision       string `json:",omitempty"`
+	ResultVariable string `json:",omitempty"`
+	// Scope is the innermost subprocess holding the step; empty for the
+	// process. Event steps of an event subprocess belong to its scope.
+	Scope string `json:",omitempty"`
+}
+
+// Scope is an embedded or event subprocess, flattened into the plan.
+// Entry and Exit are the pass-through steps its start and end became.
+// Events attach to a scope as boundaryTimer or boundaryMessage steps whose
+// AttachedTo is the scope, or the process for process-level events.
+type Scope struct {
+	ID, Parent, Entry, Exit string
+	// Event marks an event subprocess. Its trigger is an event of Parent.
+	Event bool `json:",omitempty"`
 }
 
 // Rule is one row of a decision table.
@@ -52,6 +72,7 @@ type Rule struct {
 type Plan struct {
 	Process string
 	Steps   []*Step
+	Scopes  []Scope `json:",omitempty"`
 }
 
 type Workflow struct {
@@ -59,7 +80,27 @@ type Workflow struct {
 	Process   string
 	Nodes     []Step
 	Edges     []Edge
+	Scopes    []Scope `json:",omitempty"`
 }
+
+// Event reports whether a step is a boundaryTimer or boundaryMessage.
+func (s *Step) Event() bool { return s.Kind == "boundaryTimer" || s.Kind == "boundaryMessage" }
+
+// Within reports whether step id lies inside scope, following parents.
+// The process scope contains every step.
+func Within(scopes map[string]Scope, process string, inner, scope string) bool {
+	if scope == process {
+		return true
+	}
+	for inner != "" {
+		if inner == scope {
+			return true
+		}
+		inner = scopes[inner].Parent
+	}
+	return false
+}
+
 type Edge struct {
 	ID, Source, Target string
 	Condition          *expression.Expression
@@ -85,19 +126,56 @@ func (g *Workflow) Topology() (*Plan, error) {
 		n.Boundary = ""
 		nodes[n.ID] = &n
 	}
+	scopes := map[string]Scope{}
+	for _, sc := range g.Scopes {
+		if sc.ID == "" || sc.ID == g.Process || scopes[sc.ID].ID != "" || nodes[sc.ID] != nil {
+			return nil, fmt.Errorf("empty or duplicate scope %q", sc.ID)
+		}
+		scopes[sc.ID] = sc
+	}
+	for _, sc := range g.Scopes {
+		if sc.Parent != "" && scopes[sc.Parent].ID == "" {
+			return nil, fmt.Errorf("%s: unknown parent scope %q", sc.ID, sc.Parent)
+		}
+		if !sc.Event && (nodes[sc.Entry] == nil || nodes[sc.Exit] == nil) {
+			return nil, fmt.Errorf("%s: subprocess needs a start and an end", sc.ID)
+		}
+	}
+	// Scope events run once every step they can interrupt has been
+	// ordered, so Verify knows whether the scope outlived the deadline.
+	after := map[string][]string{}
+	order := map[string]int{}
 	for _, n := range nodes {
-		if n.Kind != "boundaryTimer" {
+		if n.Scope != "" && scopes[n.Scope].ID == "" {
+			return nil, fmt.Errorf("%s: unknown scope %q", n.ID, n.Scope)
+		}
+		if !n.Event() {
 			continue
 		}
-		task := nodes[n.AttachedTo]
-		// BPMN only attaches boundary events to activities, not to events.
-		if task == nil || (task.Kind != "userTask" && task.Kind != "serviceTask") {
-			return nil, fmt.Errorf("%s: boundary timer must attach to a job or human step", n.ID)
+		if task := nodes[n.AttachedTo]; task != nil {
+			// BPMN only attaches boundary events to activities, not to events.
+			if n.Kind != "boundaryTimer" || task.Kind != "userTask" && task.Kind != "serviceTask" {
+				return nil, fmt.Errorf("%s: a task boundary must be a timer on a job or human step", n.ID)
+			}
+			if task.Boundary != "" {
+				return nil, fmt.Errorf("%s: only one boundary timer per step", task.ID)
+			}
+			task.Boundary = n.ID
+			continue
 		}
-		if task.Boundary != "" {
-			return nil, fmt.Errorf("%s: only one boundary timer per step", task.ID)
+		sc, ok := scopes[n.AttachedTo]
+		if !ok && n.AttachedTo != g.Process || n.AttachedTo == "" {
+			return nil, fmt.Errorf("%s: boundary must attach to a task, a subprocess or the process", n.ID)
 		}
-		task.Boundary = n.ID
+		if sc.Event {
+			return nil, fmt.Errorf("%s: events cannot attach to an event subprocess", n.ID)
+		}
+		for _, m := range nodes {
+			if m.ID != n.ID && m.ID != sc.Exit && MainMember(scopes, g.Process, m, n.AttachedTo) {
+				after[m.ID] = append(after[m.ID], n.ID)
+				order[n.ID]++
+			}
+		}
 	}
 
 	if start == "" {
@@ -113,7 +191,8 @@ func (g *Workflow) Topology() (*Plan, error) {
 		incoming[e.Target]++
 	}
 	for _, n := range nodes {
-		if n.Kind == "boundaryTimer" {
+		if n.Event() {
+			// An event has no flow in; its trigger counts as one.
 			incoming[n.ID]++
 		}
 	}
@@ -131,6 +210,8 @@ func (g *Workflow) Topology() (*Plan, error) {
 			valid = valid && n.Seconds > 0
 		case "boundaryTimer":
 			valid = valid && n.Seconds > 0
+		case "boundaryMessage":
+			valid = valid && n.Message != ""
 		case "exclusiveGateway":
 			valid = in > 0 && out > 0
 		case "parallelGateway":
@@ -151,11 +232,21 @@ func (g *Workflow) Topology() (*Plan, error) {
 			return nil, fmt.Errorf("%s: invalid degree (%d in, %d out)", n.ID, in, out)
 		}
 	}
-	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}}
+	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}, Scopes: g.Scopes}
+	for _, n := range nodes {
+		if n.Event() && nodes[n.AttachedTo] == nil {
+			// Scope events are not reached by a flow: they wait for the
+			// steps of their scope instead of a trigger.
+			incoming[n.ID] += order[n.ID] - 1
+			if incoming[n.ID] == 0 {
+				p.Steps = append(p.Steps, n)
+			}
+		}
+	}
 	for i := 0; i < len(p.Steps); i++ {
-		next := p.Steps[i].Next
+		next := slices.Concat(p.Steps[i].Next, after[p.Steps[i].ID])
 		if b := p.Steps[i].Boundary; b != "" {
-			next = append(slices.Clone(next), b)
+			next = append(next, b)
 		}
 		for _, id := range next {
 			incoming[id]--
@@ -168,7 +259,7 @@ func (g *Workflow) Topology() (*Plan, error) {
 		return nil, fmt.Errorf("cycle or unreachable nodes")
 	}
 	for _, n := range p.Steps {
-		if n.Kind == "boundaryTimer" && n.NonInterrupting {
+		if n.Event() && n.NonInterrupting {
 			if err := sidePath(n, nodes, g.Edges); err != nil {
 				return nil, err
 			}
@@ -199,13 +290,30 @@ func sidePath(b *Step, nodes map[string]*Step, edges []Edge) error {
 	}
 	for _, e := range edges {
 		if side[e.Target] && !side[e.Source] {
-			return fmt.Errorf("%s: the path of non-interrupting timer %s must end on its own and not merge at %s", e.ID, b.ID, e.Target)
+			return fmt.Errorf("%s: the path of non-interrupting event %s must end on its own and not merge at %s", e.ID, b.ID, e.Target)
 		}
 	}
 	for id := range side {
 		if n := nodes[id]; len(n.Outputs) > 0 || len(n.Results) > 0 || len(n.Form) > 0 {
-			return fmt.Errorf("%s: steps after non-interrupting timer %s cannot write variables", id, b.ID)
+			return fmt.Errorf("%s: steps after non-interrupting event %s cannot write variables", id, b.ID)
 		}
 	}
 	return nil
+}
+
+// MainMember reports whether a step belongs to scope outside any event
+// subprocess nested in it: the steps a scope event of scope can cut short.
+// Events attached to scope itself are not members.
+func MainMember(scopes map[string]Scope, process string, s *Step, scope string) bool {
+	if s.Event() && s.AttachedTo == scope {
+		return false
+	}
+	for c := s.Scope; ; c = scopes[c].Parent {
+		if c == scope || c == "" && scope == process {
+			return true
+		}
+		if c == "" || scopes[c].Event {
+			return false
+		}
+	}
 }

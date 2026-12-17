@@ -187,6 +187,8 @@ export function Mapping({
   scope: Scope;
 }) {
   const bo = node.businessObject;
+  // Message events take no inputs; their payload has result types.
+  const event = !!bo.eventDefinitions?.length;
   // Output sources read the task's own result or form fields.
   const results = useMemo(
     (): Scope => ({ ...scope, fields: b.schema }),
@@ -412,7 +414,7 @@ export function Mapping({
           </small>
         </div>
       )}
-      {bo.$type !== "bpmn:IntermediateCatchEvent" && !b.decision && (
+      {!event && !b.decision && (
         <>
           {rows("Inputs", b.inputs, b.setInputs, "path")}
           <details open>
@@ -432,7 +434,7 @@ export function Mapping({
       {rows(
         b.field === "form"
           ? "Form fields"
-          : bo.$type === "bpmn:IntermediateCatchEvent"
+          : event
             ? "Payload types"
             : "Result types",
         b.schema,
