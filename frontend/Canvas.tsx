@@ -354,6 +354,8 @@ function Properties({
       def.$parent = bo;
       props.eventDefinitions = [def];
     }
+    if (bo.$type === "bpmn:BoundaryEvent")
+      props.cancelActivity = data.get("interrupting") === "on";
     if (flow) {
       if (!isDefault && expr.trim()) {
         const condition = moddle.create("bpmn:FormalExpression", {
@@ -465,6 +467,23 @@ function Properties({
             />
           </label>
         )}
+      {timer && bo.$type === "bpmn:BoundaryEvent" && (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              name="interrupting"
+              defaultChecked={bo.cancelActivity !== false}
+            />{" "}
+            Interrupting
+          </label>
+          <small className="exprNote">
+            Interrupting cancels the task and takes the timer path. Otherwise
+            the task keeps running and the timer path runs once beside it; that
+            path must end on its own and cannot write variables.
+          </small>
+        </>
+      )}
       {flow && (
         <>
           <label>

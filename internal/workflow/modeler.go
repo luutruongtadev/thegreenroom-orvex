@@ -62,7 +62,11 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 			if len(outgoing[b.ID]) != 1 {
 				return nil, fmt.Errorf("%s: boundary timer needs one outgoing flow", b.ID)
 			}
-			step["timeout"] = map[string]any{"seconds": b.Seconds, "next": outgoing[b.ID][0].Target}
+			timeout := map[string]any{"seconds": b.Seconds, "next": outgoing[b.ID][0].Target}
+			if b.NonInterrupting {
+				timeout["interrupting"] = false
+			}
+			step["timeout"] = timeout
 		}
 		if kind == "message" {
 			step["message"], step["correlation"] = n.Message, n.Correlation

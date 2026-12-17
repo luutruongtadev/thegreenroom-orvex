@@ -35,6 +35,9 @@ type Step struct {
 	// Compile sets Boundary on that task. Boundaries never appear in Next.
 	AttachedTo string `json:",omitempty"`
 	Boundary   string `json:",omitempty"`
+	// NonInterrupting boundary timers leave the task running and start a
+	// side path that must end on its own and never write variables.
+	NonInterrupting bool `json:",omitempty"`
 }
 
 type Plan struct {
@@ -164,5 +167,45 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 	if len(p.Steps) != len(nodes) {
 		return nil, fmt.Errorf("cycle or unreachable nodes")
 	}
+	for _, n := range p.Steps {
+		if n.Kind == "boundaryTimer" && n.NonInterrupting {
+			if err := sidePath(n, nodes, g.Edges); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return p, nil
+}
+
+// sidePath checks the path a non-interrupting timer starts. It runs while
+// the task continues, so it must not merge back into the main flow, and
+// it must not write variables the main flow could read in either order.
+func sidePath(b *Step, nodes map[string]*Step, edges []Edge) error {
+	side := map[string]bool{b.ID: true}
+	queue := []string{b.ID}
+	for len(queue) > 0 {
+		n := nodes[queue[0]]
+		queue = queue[1:]
+		next := n.Next
+		if n.Boundary != "" {
+			next = append(slices.Clone(next), n.Boundary)
+		}
+		for _, id := range next {
+			if !side[id] {
+				side[id] = true
+				queue = append(queue, id)
+			}
+		}
+	}
+	for _, e := range edges {
+		if side[e.Target] && !side[e.Source] {
+			return fmt.Errorf("%s: the path of non-interrupting timer %s must end on its own and not merge at %s", e.ID, b.ID, e.Target)
+		}
+	}
+	for id := range side {
+		if n := nodes[id]; len(n.Outputs) > 0 || len(n.Results) > 0 || len(n.Form) > 0 {
+			return fmt.Errorf("%s: steps after non-interrupting timer %s cannot write variables", id, b.ID)
+		}
+	}
+	return nil
 }

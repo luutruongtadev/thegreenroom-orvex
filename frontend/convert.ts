@@ -18,7 +18,8 @@ type Step = {
   candidateUsers?: string[];
   message?: string;
   correlation?: string;
-  timeout?: { seconds: number; next: string };
+  timeout?: { seconds: number; next: string; interrupting?: boolean };
+  interrupting?: boolean;
   attachedTo?: string;
   type: string;
   name?: string;
@@ -61,7 +62,7 @@ const esc = (s: string) =>
 export function encodeNative(model: Native, format: Format) {
   if (format === ".yaml") return YAML.stringify(model);
   if (format === ".json") return JSON.stringify(model, null, 2);
-  // A timeout becomes an interrupting boundary timer named <step>.timeout.
+  // A timeout becomes a boundary timer named <step>.timeout.
   const steps = Object.entries(model.spec.steps).flatMap(
     ([id, s]): [string, Step][] =>
       s.timeout
@@ -74,6 +75,7 @@ export function encodeNative(model: Native, format: Format) {
                 seconds: s.timeout.seconds,
                 next: s.timeout.next,
                 attachedTo: id,
+                interrupting: s.timeout.interrupting,
               },
             ],
           ]
@@ -137,6 +139,7 @@ export function encodeNative(model: Native, format: Format) {
       const kind = kinds[s.type];
       let xml = "<" + kind + ' id="' + id + '"';
       if (s.attachedTo) xml += ' attachedToRef="' + s.attachedTo + '"';
+      if (s.interrupting === false) xml += ' cancelActivity="false"';
       if (s.name || s.type === "human" || s.type === "job")
         xml += ' name="' + esc(s.name || id) + '"';
       if (defaults.has(id)) xml += ' default="' + defaults.get(id) + '"';

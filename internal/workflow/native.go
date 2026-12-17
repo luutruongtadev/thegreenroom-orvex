@@ -219,9 +219,16 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		if step.Kind != "serviceTask" && step.Kind != "userTask" {
 			return fmt.Errorf("timeout requires job or human")
 		}
-		t, err := mapping(v, "timeout", "seconds", "next")
+		t, err := mapping(v, "timeout", "seconds", "next", "interrupting")
 		if err != nil {
 			return err
+		}
+		interrupting := true
+		if x := t["interrupting"]; x != nil {
+			if x.Tag != "!!bool" {
+				return fmt.Errorf("timeout interrupting must be a boolean")
+			}
+			interrupting = strings.EqualFold(x.Value, "true")
 		}
 		var seconds int64
 		if n := t["seconds"]; n != nil && n.Tag == "!!int" {
@@ -231,7 +238,7 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 			return fmt.Errorf("timeout requires positive seconds and next")
 		}
 		b := id + ".timeout"
-		g.Nodes = append(g.Nodes, ir.Step{ID: b, Kind: "boundaryTimer", AttachedTo: id, Seconds: seconds})
+		g.Nodes = append(g.Nodes, ir.Step{ID: b, Kind: "boundaryTimer", AttachedTo: id, Seconds: seconds, NonInterrupting: !interrupting})
 		g.Edges = append(g.Edges, ir.Edge{ID: b + ".next", Source: b, Target: t["next"].Value})
 	}
 	if routes := f["routes"]; routes != nil {

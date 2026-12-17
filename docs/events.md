@@ -89,13 +89,34 @@ Approve:
   next: Approved
 ```
 
-- `timeout` chỉ dùng cho `job` và `human`, tối đa một timer mỗi task. Timer luôn là loại interrupting. BPMN dùng `boundaryEvent attachedToRef` với `timerEventDefinition` dạng `PT<n>S`. Native đặt tên node là `<task>.timeout`. `cancelActivity="false"` bị từ chối.
+- `timeout` chỉ dùng cho `job` và `human`, tối đa một timer mỗi task. Mặc định là interrupting. BPMN dùng `boundaryEvent attachedToRef` với `timerEventDefinition` dạng `PT<n>S`. Native đặt tên node là `<task>.timeout`.
 - Khi hết hạn, task bị hủy và không ghi output. Lease của job bị thu hồi, nên worker gửi kết quả muộn nhận 409. Nhánh timer chỉ thấy các biến có trước khi task bắt đầu.
 - Verify chọn nhánh timer khi thời gian mock **lớn hơn** timeout. Hoàn thành đúng bằng timeout vẫn tính là kịp.
 - Engine lưu deadline tuyệt đối trong `orvex_waits.deadline`. `Tick` xử lý timer quá hạn, kể cả timer bị lỡ trong lúc dịch vụ dừng. Timeline ghi thao tác `timeout`.
 - Nhánh bình thường và nhánh timer phải gộp lại bằng `choice` trước parallel join. Nếu nhánh timer đi thẳng vào join, Validate báo `unmatched join`.
 
-Chưa hỗ trợ timer non-interrupting, timer gắn vào message event và receive task. Các phần này nên làm theo mẫu từ pilot thực tế.
+### Timer non-interrupting · 5.17
+
+Nhắc việc mà không hủy task:
+
+```yaml
+Approve:
+  type: human
+  form: { approved: bool }
+  timeout: { seconds: 86400, next: Remind, interrupting: false }
+  next: Approved
+Remind:
+  { type: job, worker: notify, inputs: { orderId: orderId }, next: Reminded }
+Reminded: { type: end }
+```
+
+- Hết giờ, task vẫn chờ như cũ. Job giữ nguyên lease và revision, nên worker đang chạy không bị ảnh hưởng. Đồng thời, nhánh timer chạy một lần bên cạnh. Timer không lặp lại.
+- Nhánh timer phải kết thúc bằng end event riêng và không được gộp vào nhánh chính, kể cả trong parallel branch. Các bước trên nhánh này chỉ đọc biến, không có `outputs`, `results` hay `form`. Nhờ vậy kết quả không phụ thuộc vào việc task hay nhánh timer xong trước. Validate báo lỗi nếu vi phạm.
+- Instance chỉ hoàn thành khi cả nhánh chính và nhánh timer đều tới end event.
+- BPMN dùng `cancelActivity="false"`. Trong Modeler, chọn boundary timer rồi bỏ chọn **Interrupting**.
+- Verify chạy nhánh timer khi thời gian mock của task lớn hơn `seconds`. Nhánh timer thấy biến tại lúc task bắt đầu, còn task vẫn ghi output như bình thường.
+
+Chưa hỗ trợ nhiều boundary timer trên một task, timer lặp lại, timer gắn vào message event và receive task. Các phần này nên làm theo mẫu từ pilot thực tế.
 
 ## Nâng cấp
 

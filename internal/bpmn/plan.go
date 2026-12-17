@@ -38,9 +38,7 @@ func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 	if key == "boundaryEvent" {
 		current.Kind = "boundaryTimer"
 		current.AttachedTo = attr(t, "", "attachedToRef")
-		if attr(t, "", "cancelActivity") == "false" {
-			return nil, fmt.Errorf("%s: only interrupting boundary timers are supported", id)
-		}
+		current.NonInterrupting = attr(t, "", "cancelActivity") == "false"
 	}
 	if key == "exclusiveGateway" {
 		current.Default = attr(t, "", "default")

@@ -146,12 +146,19 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 	branches := Branches{}
 	ready := map[string]int{m.plan.Steps[0].ID: 1}
 	clocks := map[string]int64{m.plan.Steps[0].ID: now}
+	// Steps after a non-interrupting timer see the variables from when the
+	// timer fired. Compile keeps them from writing variables.
+	side := map[string]map[string]any{}
 	for _, s := range m.plan.Steps {
 		if ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
 			continue
 		}
 		t.Path = append(t.Path, s.ID)
 		local := m.Enter(s, vars, branches)
+		snapshot, onSide := side[s.ID]
+		if onSide {
+			local = snapshot
+		}
 		at := clocks[s.ID]
 		duration := s.Seconds
 		targets := s.Next
@@ -189,10 +196,20 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			duration = mock.Seconds
 			// A task still running when its boundary timer fires is
 			// interrupted: its output is discarded and the timer path runs.
-			if b := m.nodes[s.Boundary]; b != nil && duration > b.Seconds {
+			b := m.nodes[s.Boundary]
+			if b != nil && duration > b.Seconds && b.NonInterrupting {
+				// The timer starts its side path; the task carries on.
+				ready[b.ID]++
+				clocks[b.ID] = at + b.Seconds
+				side[b.ID] = maps.Clone(local)
+				b = nil
+			}
+			if b != nil && duration > b.Seconds {
 				duration = b.Seconds
 				targets = []string{b.ID}
 				err = nil
+			} else if onSide {
+				// Side steps never write variables.
 			} else if vars, err = m.Commit(s, vars, mock.Output, branches); err == nil {
 				projected := map[string]any{}
 				if s.Outputs != nil {
@@ -237,6 +254,9 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			targets = []string{next}
 		}
 		for _, id := range targets {
+			if onSide {
+				side[id] = snapshot
+			}
 			ready[id]++
 			if prev, ok := clocks[id]; !ok || prev < at {
 				clocks[id] = at

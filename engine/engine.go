@@ -50,16 +50,20 @@ type StartRequest struct {
 	Variables   map[string]any
 }
 type Instance struct {
-	Branches              verify.Branches
-	Waits                 []Wait
-	Arrivals              map[string]int
-	Handled, Assignee     string
-	CandidateGroups       []string   `json:",omitempty"`
-	CandidateUsers        []string   `json:",omitempty"`
-	Claimed               bool       `json:",omitempty"`
-	Correlation           string     `json:",omitempty"`
-	Deadline              *time.Time `json:",omitempty"`
-	Race                  string     `json:",omitempty"`
+	Branches          verify.Branches
+	Waits             []Wait
+	Arrivals          map[string]int
+	Handled, Assignee string
+	CandidateGroups   []string   `json:",omitempty"`
+	CandidateUsers    []string   `json:",omitempty"`
+	Claimed           bool       `json:",omitempty"`
+	Correlation       string     `json:",omitempty"`
+	Deadline          *time.Time `json:",omitempty"`
+	Race              string     `json:",omitempty"`
+	// focused is the wait the current transition acts on. kept names a
+	// wait a non-interrupting timer left running.
+	focused               Wait
+	kept                  string
 	Input                 map[string]any
 	Form                  map[string]string
 	Actor                 string

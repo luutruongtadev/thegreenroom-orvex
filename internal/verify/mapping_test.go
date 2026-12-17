@@ -265,3 +265,59 @@ func TestEventGatewayVerify(t *testing.T) {
 		}
 	}
 }
+
+const remind = `apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Remind}
+spec:
+  variables: {approved: bool, level: int}
+  start: Review
+  steps:
+    Review:
+      type: human
+      form: {approved: bool}
+      timeout: {seconds: 3600, next: Remind, interrupting: false}
+      next: Done
+    Remind: {type: job, worker: notify, inputs: {level: level}, next: Reminded}
+    Reminded: {type: end}
+    Done: {type: end}
+`
+
+func TestNonInterruptingVerify(t *testing.T) {
+	src := Source{".yaml", remind}
+	run := func(seconds int64) Trace {
+		t.Helper()
+		suite := Suite{
+			Mocks: map[string]Mock{"Review": {Seconds: seconds, Output: map[string]any{"approved": true}}, "notify": {Seconds: 10}},
+			Cases: []Case{{ID: "a", Variables: map[string]any{"level": int64(2)}}},
+		}
+		r, err := Compare(context.Background(), Request{src, src, suite})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Cases[0].After
+	}
+	// A slow review triggers the reminder and still completes.
+	c := run(7200)
+	if !slices.Equal(c.Path, []string{"__start", "Review", "Done", "Review.timeout", "Remind", "Reminded"}) || c.Variables["approved"] != true || c.Now != 7200 || c.Inputs["Remind"]["level"] != int64(2) {
+		t.Fatal(c)
+	}
+	// A quick review never reminds.
+	if c = run(60); slices.Contains(c.Path, "Remind") || c.Now != 60 {
+		t.Fatal(c)
+	}
+	for _, bad := range []struct{ from, to string }{
+		// The side path may not merge into the main flow.
+		{"Remind: {type: job, worker: notify, inputs: {level: level}, next: Reminded}", "Remind: {type: job, worker: notify, next: Merge}\n    Merge: {type: choice, next: Done}\n    Reminded: {type: end}"},
+		// It may not write variables.
+		{"inputs: {level: level}", "results: {level: int}"},
+	} {
+		s := strings.Replace(remind, bad.from, bad.to, 1)
+		if bad.from == "Remind: {type: job, worker: notify, inputs: {level: level}, next: Reminded}" {
+			s = strings.Replace(s, "next: Done\n", "next: Merge\n", 1)
+		}
+		if _, err := Compile(Source{".yaml", s}, nil); err == nil {
+			t.Fatal("accepted", s)
+		}
+	}
+}

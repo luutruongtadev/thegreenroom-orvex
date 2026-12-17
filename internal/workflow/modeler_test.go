@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 )
 
 func TestNativeProjection(t *testing.T) {
@@ -137,16 +140,30 @@ func TestBoundaryBPMN(t *testing.T) {
 	if _, err := Parse(bytes.NewReader(data), ".json"); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`attachedToRef="T"`, `attachedToRef="S"`} {
-		s := strings.Replace(src, `attachedToRef="T"`, bad+` cancelActivity="false"`, 1)
-		if bad == `attachedToRef="S"` {
-			s = strings.Replace(src, `attachedToRef="T"`, bad, 1)
+	// Boundary timers attach to tasks only.
+	if g, err := Parse(strings.NewReader(strings.Replace(src, `attachedToRef="T"`, `attachedToRef="S"`, 1)), ".bpmn"); err == nil {
+		if _, err = g.Topology(); err == nil {
+			t.Fatal("accepted a timer on the start event")
 		}
-		if g, err := Parse(strings.NewReader(s), ".bpmn"); err == nil {
-			if _, err = g.Topology(); err == nil {
-				t.Fatal("accepted", bad)
-			}
-		}
+	}
+	// cancelActivity="false" becomes a non-interrupting timeout and back.
+	g, err = Parse(strings.NewReader(strings.Replace(src, `attachedToRef="T"`, `attachedToRef="T" cancelActivity="false"`, 1)), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model, err = Native(g); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = json.Marshal(model)
+	if !strings.Contains(string(data), `"timeout":{"interrupting":false,"next":"X","seconds":60}`) {
+		t.Fatal(string(data))
+	}
+	back, err := Parse(bytes.NewReader(data), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := back.Topology(); err != nil || !slices.ContainsFunc(p.Steps, func(s *ir.Step) bool { return s.NonInterrupting }) {
+		t.Fatal(err)
 	}
 }
 

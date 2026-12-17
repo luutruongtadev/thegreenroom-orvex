@@ -54,6 +54,7 @@ func (i *Instance) focus(step string, revision int64) error {
 			return ErrConflict
 		}
 		i.selectWait(w)
+		i.focused = w
 		i.Handled = w.Step
 		i.Waits = slices.Delete(i.Waits, k, k+1)
 		return nil
@@ -78,7 +79,12 @@ func (i Instance) syncWaits(ctx context.Context, tx pgx.Tx, t string) error {
 		_, err := tx.Exec(ctx, "DELETE FROM orvex_waits WHERE tenant=$1 AND id=$2", t, i.ID)
 		return err
 	}
-	if i.Handled != "" {
+	if i.kept != "" {
+		// The task keeps its row, lease and revision; only the timer ends.
+		if _, err := tx.Exec(ctx, "UPDATE orvex_waits SET deadline=NULL WHERE tenant=$1 AND id=$2 AND step=$3", t, i.ID, i.kept); err != nil {
+			return err
+		}
+	} else if i.Handled != "" {
 		if _, err := tx.Exec(ctx, "DELETE FROM orvex_waits WHERE tenant=$1 AND id=$2 AND step=$3", t, i.ID, i.Handled); err != nil {
 			return err
 		}
@@ -128,10 +134,18 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		}
 		if i.Action == "timeout" {
 			// The boundary timer interrupts the step without its output.
-			if s.Boundary == "" {
+			b := p.Step(s.Boundary)
+			if b == nil {
 				return ErrConflict
 			}
 			queue = []string{s.Boundary}
+			if b.NonInterrupting {
+				// The task keeps waiting, without its deadline.
+				w := i.focused
+				w.Deadline = nil
+				i.Waits = append(i.Waits, w)
+				i.kept = w.Step
+			}
 		} else if i.Status != "timer" && i.Action != "replay" {
 			i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
 		}

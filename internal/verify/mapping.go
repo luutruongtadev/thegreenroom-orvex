@@ -343,8 +343,14 @@ func (p *Program) scopes() error {
 	p.joins = map[string][]string{}
 	scopes := map[string][][]frame{}
 	writes := map[string]map[string]int{}
+	// Paths after non-interrupting timers end on their own, even inside a
+	// parallel branch; Compile checks they never merge back.
+	side := map[string]bool{}
 	for _, s := range p.plan.Steps {
 		p.nodes[s.ID] = s
+		if s.Kind == "boundaryTimer" && s.NonInterrupting {
+			side[s.ID] = true
+		}
 		in := scopes[s.ID]
 		p.Degree[s.ID] = len(in)
 		var path []frame
@@ -374,7 +380,7 @@ func (p *Program) scopes() error {
 				}
 			}
 		}
-		if len(path) > 0 && s.Kind == "endEvent" {
+		if len(path) > 0 && s.Kind == "endEvent" && !side[s.ID] {
 			return fmt.Errorf("%s: parallel branches require a join", s.ID)
 		}
 		for _, f := range path {
@@ -401,8 +407,14 @@ func (p *Program) scopes() error {
 		// A boundary timer leaves the task in the task's own scope.
 		if s.Boundary != "" {
 			scopes[s.Boundary] = append(scopes[s.Boundary], path)
+			if side[s.ID] {
+				side[s.Boundary] = true
+			}
 		}
 		for i, next := range s.Next {
+			if side[s.ID] {
+				side[next] = true
+			}
 			q := path
 			if s.Kind == "parallelGateway" && len(s.Next) > 1 {
 				q = append(slices.Clone(path), frame{s.ID, i, len(s.Next)})
