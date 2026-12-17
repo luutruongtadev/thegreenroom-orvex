@@ -29,6 +29,19 @@ class Compare7 {
         var done=history.createHistoricProcessInstanceQuery().processInstanceId(id).finished().count()==1;
         System.out.println("TRACE "+amount+" "+String.join(",",path)+" \""+result+"\" "+delay+" "+done);
       }
+      engine.getRepositoryService().createDeployment()
+          .addString("multi7.bpmn", Files.readString(Path.of("multi7.bpmn"))).deploy();
+      var review = engine.getRuntimeService().startProcessInstanceByKey("MultiReview",
+          Map.of("reviewers", new ArrayList<>(List.of("Ana", "Bob", "Chi"))));
+      var reviewers = new ArrayList<String>();
+      for (int i = 0; i < 3; i++) {
+        var task = engine.getTaskService().createTaskQuery().processInstanceId(review.getId()).singleResult();
+        reviewers.add(task.getAssignee());
+        engine.getTaskService().complete(task.getId());
+      }
+      var completed = engine.getHistoryService().createHistoricProcessInstanceQuery()
+          .processInstanceId(review.getId()).finished().count() == 1;
+      System.out.println("MULTI " + String.join(",", reviewers) + " " + completed);
       for (String file:args) {
         var repo=engine.getRepositoryService();
         var dep=repo.createDeployment().addString("public.bpmn",Files.readString(Path.of(file))).deploy();

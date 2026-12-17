@@ -23,6 +23,19 @@ def reference(engine, cp):
     with tempfile.TemporaryDirectory() as tmp:
         suite=Path(tmp)/"empty.json"
         suite.write_text('{"cases":[{"id":"empty-input"}]}')
+        multi = f"multi{engine}.bpmn"
+        inputs = {"types": {"reviewers": "array"},
+                  "cases": [{"id": "multi", "variables": {"reviewers": ["Ana", "Bob", "Chi"]},
+                             "assert": ["nodeExecCount('Review') == 3", "endedAt('Done')"]}],
+                  "mocks": {"review": {}}}
+        suite.write_text(json.dumps(inputs))
+        trace = json.loads(subprocess.check_output([binary, "verify", multi, multi, suite]))["Cases"][0]["After"]
+        values = ",".join(str(visit["Input"]["reviewer"]) for visit in trace["TaskVisits"])
+        if engine == "7" and ",".join(e["Assignee"] for e in trace["Executions"] if e["Step"] == "Review") != values:
+            raise SystemExit("Multi-instance assignee mismatch")
+        if f"MULTI {values} true" not in result.stdout.splitlines():
+            raise SystemExit(f"Multi-instance mismatch for Camunda {engine}: {values}")
+        print(f"Matched Camunda {engine} multi-instance: {values}")
         for file in files:
             if Path(file).name=="146.bpmn":
                 rejected=subprocess.run([binary,"verify",file,file,suite],capture_output=True)

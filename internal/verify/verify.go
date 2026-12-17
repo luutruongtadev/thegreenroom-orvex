@@ -232,6 +232,11 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 		if simulateCycles && s.Repeat != 0 {
 			return Program{}, fmt.Errorf("%s: repeating timers unsupported in Verify", s.ID)
 		}
+		if s.MultiInstance != nil {
+			if err := m.validateMultiInstance(s); err != nil {
+				return Program{}, fmt.Errorf("%s: %w", s.ID, err)
+			}
+		}
 		if err := checkBinding(s, types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
 		}
@@ -377,6 +382,7 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 		}
 	}
 	visits := map[string]int{}
+	instances := 0
 	for index := 0; index < len(m.plan.Steps); index++ {
 		s := m.plan.Steps[index]
 		if ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
@@ -423,7 +429,17 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 				output, writes = mocks[s.Message].Output, true
 			}
 		}
-		if s.Kind == "serviceTask" || s.Kind == "userTask" || s.Kind == "message" {
+		if s.MultiInstance != nil {
+			previous := instances
+			var err error
+			duration, err = m.runMultiInstance(ctx, &t, s, local, at, mocks, visits, &instances)
+			if err != nil {
+				return t, fmt.Errorf("%s: %w", s.ID, err)
+			}
+			if instances == previous {
+				t.Path = t.Path[:len(t.Path)-1]
+			}
+		} else if s.Kind == "serviceTask" || s.Kind == "userTask" || s.Kind == "message" {
 			var err error
 			if s.Kind == "message" {
 				if _, err = Correlation(s, local); err != nil {
@@ -437,33 +453,9 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 				}
 				t.Inputs[s.ID] = input
 			}
-			key := s.ID
-			switch s.Kind {
-			case "serviceTask":
-				key = s.Worker
-				if _, ok := mocks[key]; !ok && !m.hasMock(s.ID) && !m.nodeDefault(s.ID, mocks) || key == "" {
-					return t, fmt.Errorf("%s: %w for %q", s.ID, ErrMissingMock, s.Worker)
-				}
-			case "message":
-				// A message mock says when it arrives and what it carries.
-				key = s.Message
-				if _, ok := mocks[key]; !ok {
-					return t, fmt.Errorf("%s: %w for message %q", s.ID, ErrMissingMock, s.Message)
-				}
-			}
-			mock := mocks[key]
-			if s.Kind == "serviceTask" && m.nodeDefault(s.ID, mocks) {
-				mock = mocks[s.ID]
-			}
-			if override, ok := m.scenario.Mocks[s.ID]; ok {
-				mock = override
-			}
-			if s.Kind != "message" && len(mock.Visits) > 0 {
-				n := visits[key]
-				visits[key]++
-				if n < len(mock.Visits) {
-					mock.Seconds, mock.Output = mock.Visits[n].Seconds, mock.Visits[n].Output
-				}
+			mock, err := m.taskMock(s, mocks, visits)
+			if err != nil {
+				return t, err
 			}
 			duration = mock.Seconds
 			if s.Kind == "serviceTask" {
@@ -510,7 +502,9 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 		if incident {
 			exec.Interrupted = true
 		}
-		t.Executions = append(t.Executions, exec)
+		if s.MultiInstance == nil {
+			t.Executions = append(t.Executions, exec)
+		}
 		if cut {
 			continue
 		}
@@ -537,7 +531,7 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			projected = m.projected(s, vars, output)
 			t.Outputs[s.ID] = projected
 		}
-		if m.captureVisits && (s.Kind == "userTask" || s.Kind == "serviceTask" || s.Kind == "businessRuleTask" || s.Kind == "message") {
+		if s.MultiInstance == nil && m.captureVisits && (s.Kind == "userTask" || s.Kind == "serviceTask" || s.Kind == "businessRuleTask" || s.Kind == "message") {
 			t.TaskVisits = append(t.TaskVisits, TaskVisit{Step: s.ID, Input: t.Inputs[s.ID], Output: projected})
 		}
 		if !exec.Interrupted && (len(m.scenario.Assert) > 0 || len(m.scenario.AssertBefore) > 0) {

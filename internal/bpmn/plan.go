@@ -55,6 +55,10 @@ func newStep(t xml.StartElement, id string, warnings *[]string) (*ir.Step, error
 		}
 		field, value := a.Name.Local, strings.TrimSpace(a.Value)
 		if ns == camunda && key == "userTask" && (field == "assignee" || field == "candidateGroups" || field == "candidateUsers") {
+			if warnings != nil && field == "assignee" && strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}") {
+				current.Assignee = value
+				continue
+			}
 			if value == "" || strings.ContainsAny(value, "{}=") {
 				return nil, fmt.Errorf("%s: unsupported dynamic or empty %s", id, field)
 			}
@@ -128,6 +132,7 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 	root := false
 	var participantRefs []string
 	processIDs := map[string]bool{}
+	dynamicAssignees := map[string]bool{}
 	nonExecutable := false
 	type message struct{ name, key string }
 	messages := map[string]message{}
@@ -427,6 +432,9 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 					if err != nil {
 						return nil, err
 					}
+					if current.Kind == "userTask" && strings.HasPrefix(attr(t, camunda, "assignee"), "${") {
+						dynamicAssignees[id] = true
+					}
 					if len(subs) > 0 {
 						sub := &subs[len(subs)-1]
 						current.Scope = sub.id
@@ -496,6 +504,15 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 				}
 				e.Condition = &expression.Expression{Language: l, Source: source, Line: line, Column: col}
 				continue
+			} else if warnings != nil && depth == 3 && current != nil && t.Name == (xml.Name{Space: model, Local: "multiInstanceLoopCharacteristics"}) && (current.Kind == "userTask" || current.Kind == "serviceTask") {
+				if current.MultiInstance != nil {
+					return nil, fmt.Errorf("%s: duplicate multi-instance definition", current.ID)
+				}
+				current.MultiInstance, err = parseMultiInstance(d, t)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", current.ID, err)
+				}
+				continue
 			} else if depth == 4 && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "taskDefinition"}) && current != nil && current.Kind == "serviceTask" {
 				worker := attr(t, "", "type")
 				if worker == "" || current.Worker != "" {
@@ -528,6 +545,13 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 	}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
+		if dynamicAssignees[n.ID] {
+			expr := strings.TrimSpace(n.Assignee[2 : len(n.Assignee)-1])
+			if n.MultiInstance == nil || n.MultiInstance.Item == "" || expr != n.MultiInstance.Item {
+				return nil, fmt.Errorf("%s: unsupported dynamic assignee", n.ID)
+			}
+			n.Assignee = "= " + expr
+		}
 		if n.Kind != "message" && n.Kind != "boundaryMessage" {
 			continue
 		}

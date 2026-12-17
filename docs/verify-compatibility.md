@@ -48,6 +48,14 @@ Verify simulates literal Camunda 7 assignments and candidates. Check tenant iden
 
 Java code never runs inside Verify. Orvex runtime compilation continues to reject Java delegates and form keys. For preview, passive pools, lanes, unused error declarations and explicitly non-executable companion processes carry warnings. Multiple executable processes, message flows between pools, dynamic assignment, execution listeners and error handlers remain blocked. Lanes do not convey access rights.
 
+### Multi-instance tasks
+
+Verify supports sequential and parallel User Tasks and Service Tasks at the process level. Camunda 7 accepts a literal or integer variable path for cardinality, or an array path for `camunda:collection`. A user task can bind its assignee to the current `camunda:elementVariable` with a simple expression such as `${reviewer}`. Zeebe accepts array paths, JSON-style lists, and literal ranges such as `=for i in 1..3 return i`. Each iteration receives its own input element. The execution trace includes per-iteration timings and `nodeExecCount` counts iterations. Sequential duration sums mock times and parallel duration uses the longest mock.
+
+The limit is 1,000 iterations per activity visit and 10,000 per execution. Completion conditions, output aggregation, mocked writes and retry failures, subprocess loops and event interactions are outside this profile. Durable execution requires separate support.
+
+The 154-file smoke totals were unchanged. In 104 and 105, Verify now reaches the compensation boundary diagnostic. File 141 now reports multiple executable processes. Four other files still need multi-instance subprocess support. The two new parity fixtures exercise sequential Camunda 7 assignment and parallel Zeebe job inputs. The reference harness compares all three assignees or input items and completion.
+
 ## Differential execution
 
 Manifest positions start at zero. The parity harness starts only reviewed fixtures after verifying their hashes.

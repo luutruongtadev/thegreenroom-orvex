@@ -91,7 +91,8 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			return fmt.Errorf("correlation must reference a declared string or int, got %q", s.Correlation)
 		}
 	}
-	if strings.HasPrefix(s.Assignee, "=") && types[source(s.Assignee)] != "string" {
+	itemAssignee := s.MultiInstance != nil && s.MultiInstance.Item != "" && source(s.Assignee) == s.MultiInstance.Item
+	if strings.HasPrefix(s.Assignee, "=") && !itemAssignee && types[source(s.Assignee)] != "string" {
 		return fmt.Errorf("assignee must reference a string")
 	}
 	if err := Schema(s.Results); err != nil {

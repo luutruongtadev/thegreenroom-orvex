@@ -259,6 +259,7 @@ func differences(a, b Program) []Difference {
 		compare("candidateUsers", s.CandidateUsers, n.CandidateUsers)
 		compare("timerSeconds", s.Seconds, n.Seconds)
 		compare("repeat", s.Repeat, n.Repeat)
+		compare("multiInstance", s.MultiInstance, n.MultiInstance)
 		compare("retries", s.Retries, n.Retries)
 		compare("rules", decisionRules(s.Rules), decisionRules(n.Rules))
 		compare("unique", s.Unique, n.Unique)

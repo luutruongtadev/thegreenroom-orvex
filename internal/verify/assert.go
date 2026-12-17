@@ -252,6 +252,15 @@ func (x observations) call(name string, args []ref.Val) ref.Val {
 	case "totalDuration":
 		return dur(x.start, t.Now)
 	case "nodeExecCount":
+		if s := x.m.nodes[a]; s != nil && s.MultiInstance != nil {
+			n := 0
+			for _, e := range t.Executions {
+				if e.Step == a {
+					n++
+				}
+			}
+			return types.Int(n)
+		}
 		n := 0
 		for _, id := range t.Path {
 			if id == x.m.entry(a) {

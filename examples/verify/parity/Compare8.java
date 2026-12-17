@@ -43,6 +43,24 @@ class Compare8 {
         }
         System.out.println("TRACE "+amount+" "+String.join(",",path)+" "+result+" "+delay+" "+done);
       }
+      client.newDeployResourceCommand().addResourceFile("multi8.bpmn").send().join();
+      long review = client.newCreateInstanceCommand().bpmnProcessId("MultiReview").latestVersion()
+          .send().join().getProcessInstanceKey();
+      engine.waitForIdleState(Duration.ofSeconds(10));
+      var values = new ArrayList<Integer>();
+      for (int attempt = 0; values.size() < 3 && attempt < 60; attempt++) {
+        var jobs = client.newActivateJobsCommand().jobType("review").maxJobsToActivate(3-values.size())
+            .send().join().getJobs();
+        if (jobs.isEmpty()) Thread.sleep(75);
+        for (var job : jobs) {
+          if (job.getProcessInstanceKey() != review) throw new IllegalStateException("Unexpected review job");
+          values.add(((Number) job.getVariablesAsMap().get("reviewer")).intValue());
+          client.newCompleteCommand(job.getKey()).send().join();
+        }
+      }
+      awaitCompletion(engine, review, "MultiReview");
+      Collections.sort(values);
+      System.out.println("MULTI " + String.join(",", values.stream().map(Object::toString).toList()) + " true");
       for (String file:args) {
         if(java.nio.file.Path.of(file).getFileName().toString().equals("146.bpmn")){
           try {

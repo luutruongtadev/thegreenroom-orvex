@@ -14,6 +14,18 @@
 
 Trước Verify 2.4 Production Replay, ưu tiên kiểm chứng 70 trường hợp thiếu tính năng trên quy trình khách hàng. Phân biệt compensation (17 file), multi-instance (7 file) và thuộc tính Camunda (6 file) theo lỗi đầu tiên. Không tự động bỏ qua hành vi chưa hỗ trợ để tăng tỷ lệ PASS. Phase 6 vẫn tạm hoãn.
 
+### Backlog tương thích Camunda
+
+Số file dưới đây dựa trên chẩn đoán đầu tiên trước khi thêm Multi-instance cho task.
+
+| Ưu tiên | Hạng mục | Số file | Tiến độ |
+|---|---|---:|---|
+| P0 | Multi-instance | 7 | Verify hỗ trợ tập con cho User Task và Service Task. Subprocess và các tính năng đi kèm đang chờ. |
+| P0 | Compensation Event | 17 | Chờ triển khai và đối chứng thứ tự hoàn tác, phạm vi và việc đăng ký handler. |
+| P1 | Camunda Properties | 6 | Chờ phân biệt metadata và thuộc tính được plugin đọc khi thực thi. |
+| P1 | Intermediate Throw Event | 4 | Chờ phân loại theo loại event. |
+| P1 | Expression, Async và extension khác | | Chờ tách nhóm theo hành vi cần đối chứng. |
+
 ## Ba sản phẩm dùng chung một lõi
 
 | Sản phẩm dự kiến | Ai dùng và để làm gì | Cách thử kinh doanh |

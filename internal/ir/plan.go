@@ -18,7 +18,18 @@ type Binding struct {
 	CandidateGroups []string `json:"candidateGroups,omitempty"`
 	CandidateUsers  []string `json:"candidateUsers,omitempty"`
 }
+
+// MultiInstance is the bounded task-loop profile implemented by Verify.
+type MultiInstance struct {
+	Sequential  bool
+	Collection  string
+	Item        string
+	Cardinality string
+	Zeebe       bool
+}
+
 type Step struct {
+	MultiInstance *MultiInstance `json:",omitempty"`
 	Binding
 	ID      string
 	Kind    string
