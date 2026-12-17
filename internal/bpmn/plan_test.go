@@ -22,7 +22,7 @@ func TestInvoice(t *testing.T) {
 	for _, change := range [][2]string{
 		{"targetRef=\"Done\"", "targetRef=\"Missing\""},
 		{"id=\"Done\"", "id=\"Check\""},
-		{"userTask", "exclusiveGateway"},
+		{"userTask", "eventBasedGateway"},
 		{"zeebe:taskDefinition", "zeebe:ioMapping"},
 	} {
 		if _, err := Compile(strings.NewReader(strings.Replace(xml, change[0], change[1], 1))); err == nil {

@@ -255,16 +255,34 @@ function Properties({
   const at = focusOf(node);
   const [resolved, setResolved] = useState<ScopeVar[]>();
   const [scopeError, setScopeError] = useState("");
+  // Follow edits elsewhere in the diagram, undo and redo, and type changes.
+  const [edits, setEdits] = useState(0);
+  useEffect(() => {
+    const bus = model.get<{
+      on: (e: string, fn: () => void) => void;
+      off: (e: string, fn: () => void) => void;
+    }>("eventBus");
+    const bump = () => setEdits((n) => n + 1);
+    bus.on("commandStack.changed", bump);
+    return () => bus.off("commandStack.changed", bump);
+  }, [model]);
   useEffect(() => {
     if (!at || !(flow || bindable)) return;
     let live = true;
-    scope(at)
-      .then((v) => live && setResolved(v))
-      .catch((e) => live && setScopeError(String(e)));
+    const timer = setTimeout(() => {
+      scope(at)
+        .then((v) => {
+          if (!live) return;
+          setResolved(v);
+          setScopeError("");
+        })
+        .catch((e) => live && setScopeError(String(e)));
+    }, 300);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [at]);
+  }, [at, edits, types]);
   const context = useMemo((): Scope => {
     const registry = model.get<{ getAll: () => Element[] }>("elementRegistry");
     const labels: Record<string, string> = {};

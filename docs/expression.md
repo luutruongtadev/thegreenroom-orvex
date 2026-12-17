@@ -41,4 +41,4 @@ Parallel join đảm bảo đã có kết quả của mọi nhánh. Exclusive me
 
 Giá trị lấy từ Input variables. Với biến do task trước ghi, nếu Input variables không có giá trị thì editor dùng biến cuối của ca Simulate đang chọn và ghi `Simulated · <task>`. Biến cuối có thể đã bị bước sau ghi đè, nên hãy coi đây là giá trị tham khảo. Chạy Verify để kiểm tra từng ca.
 
-Phạm vi được tính theo sơ đồ đã Apply. Nhấn **Apply properties** để cập nhật gợi ý sau khi đổi mapping của task khác.
+Phạm vi được tính theo sơ đồ hiện tại. Gợi ý tự cập nhật sau 300 ms khi sơ đồ thay đổi (Apply task khác, nối flow, undo hoặc redo) và khi sửa **Variable types**. Thay đổi chưa Apply của chính task đang mở chưa được tính.

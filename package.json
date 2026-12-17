@@ -24,7 +24,7 @@
     "vite": "^7.3.8"
   },
   "scripts": {
-    "build": "tsc -p frontend && vite build frontend --outDir ../cmd/orvex/web",
+    "build": "tsc -p frontend && node -e \"require('fs').rmSync('cmd/orvex/web/assets',{recursive:true,force:true})\" && vite build frontend --outDir ../cmd/orvex/web",
     "check": "tsc -p frontend",
     "test": "node --experimental-strip-types --test frontend/tokens.test.mjs frontend/expression.test.mjs"
   }

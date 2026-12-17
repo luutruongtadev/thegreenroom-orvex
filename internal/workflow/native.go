@@ -16,12 +16,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Compile parses a workflow and orders its steps. It checks structure only;
+// engine.Definition.Check applies the deploy rules.
 func Compile(r io.Reader, format string) (*ir.Plan, error) {
 	g, err := Parse(r, format)
 	if err != nil {
 		return nil, err
 	}
-	return g.Compile()
+	return g.Topology()
 }
 
 func Parse(r io.Reader, format string) (*ir.Workflow, error) {

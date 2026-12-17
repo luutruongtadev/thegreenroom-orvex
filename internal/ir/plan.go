@@ -56,15 +56,10 @@ type Edge struct {
 	Condition          *expression.Expression
 }
 
-// A topological pass simulates one token per edge. Only parallel gateways
-// may fork or join, so a node becomes ready after all inputs arrive.
-func (g *Workflow) Compile() (*Plan, error) {
-	return g.plan(false)
-}
-
-// Topology orders all possible paths for Verify. It does not select a route.
-func (g *Workflow) Topology() (*Plan, error) { return g.plan(true) }
-func (g *Workflow) plan(verify bool) (*Plan, error) {
+// Topology orders every step a token may reach, in topological order. It
+// checks references, degrees, boundaries and side paths, not conditions;
+// verify.Compile type-checks those. It does not select a route.
+func (g *Workflow) Topology() (*Plan, error) {
 	nodes := make(map[string]*Step)
 	start := ""
 	for _, n := range g.Nodes {
@@ -101,10 +96,6 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 	}
 	incoming := map[string]int{}
 	for _, e := range g.Edges {
-		if x := e.Condition; x != nil && !verify {
-			return nil, fmt.Errorf("%s at %d:%d: unsupported %s condition", e.Source, x.Line, x.Column, x.Language)
-		}
-
 		src := nodes[e.Source]
 		if src == nil || nodes[e.Target] == nil {
 			return nil, fmt.Errorf("%s: invalid references %q -> %q", e.ID, e.Source, e.Target)
@@ -128,11 +119,11 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 			valid = in == 1 && out == 0
 		case "task", "userTask", "serviceTask", "message":
 		case "timer":
-			valid = verify && valid && n.Seconds > 0
+			valid = valid && n.Seconds > 0
 		case "boundaryTimer":
 			valid = valid && n.Seconds > 0
 		case "exclusiveGateway":
-			valid = verify && in > 0 && out > 0
+			valid = in > 0 && out > 0
 		case "parallelGateway":
 			valid = in > 0 && out > 0
 		case "eventBasedGateway":

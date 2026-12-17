@@ -62,12 +62,13 @@ func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 	return current, nil
 }
 
+// Compile parses BPMN and orders its steps. It checks structure only.
 func Compile(input io.Reader) (*ir.Plan, error) {
 	g, err := Parse(input)
 	if err != nil {
 		return nil, err
 	}
-	return g.Compile()
+	return g.Topology()
 }
 func Parse(input io.Reader) (*ir.Workflow, error) {
 	d := xml.NewDecoder(input)
