@@ -17,7 +17,7 @@ func TestAnalysis(t *testing.T) {
         - {when: "amount < 2 && amount > 3", next: Merge}
         - {when: "amount > 5", next: Merge}
         - {next: Merge}`, 1)}
-	m, err := compile(src, map[string]string{"amount": "int"})
+	m, err := Compile(src, map[string]string{"amount": "int"})
 	if err != nil {
 		t.Fatal(err)
 	}

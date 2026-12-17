@@ -1,0 +1,18 @@
+CREATE TABLE IF NOT EXISTS orvex_definitions (
+ tenant text NOT NULL, process text NOT NULL, version bigint GENERATED ALWAYS AS IDENTITY,
+ definition jsonb NOT NULL, PRIMARY KEY(tenant,process,version)
+);
+CREATE TABLE IF NOT EXISTS orvex_instances (
+ tenant text NOT NULL, id text NOT NULL, process text NOT NULL, version bigint NOT NULL,
+ business_key text NOT NULL, revision bigint NOT NULL, status text NOT NULL,
+ worker text NOT NULL, due timestamptz, snapshot jsonb NOT NULL,
+ PRIMARY KEY(tenant,id), UNIQUE(tenant,process,business_key),
+ FOREIGN KEY(tenant,process,version) REFERENCES orvex_definitions
+);
+CREATE INDEX IF NOT EXISTS orvex_timers ON orvex_instances(due) WHERE status='timer';
+CREATE INDEX IF NOT EXISTS orvex_jobs ON orvex_instances(tenant,status,worker);
+CREATE TABLE IF NOT EXISTS orvex_history (
+ tenant text NOT NULL, id text NOT NULL, revision bigint NOT NULL,
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(), snapshot jsonb NOT NULL,
+ PRIMARY KEY(tenant,id,revision), FOREIGN KEY(tenant,id) REFERENCES orvex_instances
+);

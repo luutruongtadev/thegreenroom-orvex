@@ -58,54 +58,54 @@ type route struct {
 	ir.Edge
 	test expression.Condition
 }
-type model struct {
+type Program struct {
 	plan   *ir.Plan
 	routes map[string][]route
 }
 
-func compile(src Source, types map[string]string) (model, error) {
+func Compile(src Source, types map[string]string) (Program, error) {
 	g, err := workflow.Parse(strings.NewReader(src.Source), src.Format)
 	if err != nil {
-		return model{}, err
+		return Program{}, err
 	}
 	p, err := g.Topology()
 	if err != nil {
-		return model{}, err
+		return Program{}, err
 	}
-	m := model{p, map[string][]route{}}
+	m := Program{p, map[string][]route{}}
 	for _, e := range g.Edges {
 		r := route{Edge: e}
 		if x := e.Condition; x != nil {
 			r.test, err = (expression.Compiler{}).CompileCondition(*x, types)
 			if err != nil {
-				return model{}, fmt.Errorf("%s/%s at %d:%d (%s): %w", e.Source, e.ID, x.Line, x.Column, x.Language, err)
+				return Program{}, fmt.Errorf("%s/%s at %d:%d (%s): %w", e.Source, e.ID, x.Line, x.Column, x.Language, err)
 			}
 		}
 		m.routes[e.Source] = append(m.routes[e.Source], r)
 	}
 	for _, s := range p.Steps {
 		if s.Kind == "parallelGateway" {
-			return model{}, fmt.Errorf("%s: parallel execution outside Verify scope", s.ID)
+			return Program{}, fmt.Errorf("%s: parallel execution outside Verify scope", s.ID)
 		}
 		rs := m.routes[s.ID]
 		choice := s.Kind == "exclusiveGateway" && len(rs) > 1
 		fallback := -1
 		for i, r := range rs {
 			if !choice && r.test != nil {
-				return model{}, fmt.Errorf("%s: conditions require a splitting exclusive gateway", s.ID)
+				return Program{}, fmt.Errorf("%s: conditions require a splitting exclusive gateway", s.ID)
 			}
 			if choice && r.ID == s.Default {
 				if r.test != nil {
-					return model{}, fmt.Errorf("%s: conditional default", s.ID)
+					return Program{}, fmt.Errorf("%s: conditional default", s.ID)
 				}
 				fallback = i
 			} else if choice && r.test == nil {
-				return model{}, fmt.Errorf("%s: missing condition", r.ID)
+				return Program{}, fmt.Errorf("%s: missing condition", r.ID)
 			}
 		}
 		if choice {
 			if fallback < 0 {
-				return model{}, fmt.Errorf("%s: explicit default required", s.ID)
+				return Program{}, fmt.Errorf("%s: explicit default required", s.ID)
 			}
 			def := rs[fallback]
 			copy(rs[fallback:], rs[fallback+1:])
@@ -115,7 +115,7 @@ func compile(src Source, types map[string]string) (model, error) {
 	return m, nil
 }
 
-func values(raw map[string]any, types map[string]string) (map[string]any, error) {
+func Values(raw map[string]any, types map[string]string) (map[string]any, error) {
 	out := map[string]any{}
 	for k, v := range raw {
 		if k == "now" {
@@ -145,7 +145,7 @@ func values(raw map[string]any, types map[string]string) (map[string]any, error)
 	return out, nil
 }
 
-func (m model) run(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
+func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
 	t := Trace{Now: now}
 	vars = maps.Clone(vars)
 	vars["now"] = now
@@ -167,27 +167,26 @@ func (m model) run(ctx context.Context, vars map[string]any, now int64, mocks ma
 			vars["now"] = t.Now
 			maps.Copy(vars, mock.Output)
 		}
-		for _, r := range m.routes[s.ID] {
-			if r.test != nil {
-				ok, err := r.test.Evaluate(ctx, vars)
-				if err != nil {
-					return t, fmt.Errorf("%s/%s: %w", s.ID, r.ID, err)
-				}
-				if !ok {
-					continue
-				}
+		if s.Kind == "timer" {
+			if t.Now > math.MaxInt64-s.Seconds {
+				return t, fmt.Errorf("clock overflow")
 			}
-			if len(m.routes[s.ID]) > 1 {
-				t.Decisions = append(t.Decisions, r.ID)
-			}
-			active = r.Target
-			break
+			t.Now += s.Seconds
+			vars["now"] = t.Now
 		}
+		next, decision, err := m.Next(ctx, s.ID, vars)
+		if err != nil {
+			return t, err
+		}
+		if decision != "" {
+			t.Decisions = append(t.Decisions, decision)
+		}
+		active = next
 	}
 	return t, nil
 }
 
-func (m model) untested(cases []Result, after bool) []string {
+func (m Program) untested(cases []Result, after bool) []string {
 	covered := map[string]bool{}
 	for _, c := range cases {
 		t := c.Before
@@ -227,7 +226,7 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 	}
 	mocks := map[string]Mock{}
 	for k, v := range suite.Mocks {
-		out, err := values(v.Output, types)
+		out, err := Values(v.Output, types)
 		if err != nil || v.Seconds < 0 {
 			return report, fmt.Errorf("invalid mock %q (check output and seconds)", k)
 		}
@@ -241,11 +240,11 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 		}
 		policies = append(policies, test)
 	}
-	before, err := compile(req.Before, types)
+	before, err := Compile(req.Before, types)
 	if err != nil {
 		return report, fmt.Errorf("before: %w", err)
 	}
-	after, err := compile(req.After, types)
+	after, err := Compile(req.After, types)
 	if err != nil {
 		return report, fmt.Errorf("after: %w", err)
 	}
@@ -262,7 +261,7 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 			return report, fmt.Errorf("missing or duplicate case id %q", c.ID)
 		}
 		seen[c.ID] = true
-		vars, err := values(c.Variables, types)
+		vars, err := Values(c.Variables, types)
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", c.ID, err)
 		}
@@ -300,3 +299,25 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 	report.Untested = map[string][]string{"before": before.untested(report.Cases, false), "after": after.untested(report.Cases, true)}
 	return report, nil
 }
+
+// Next applies the same ordered decision table in Verify and the durable engine.
+func (m Program) Next(ctx context.Context, id string, vars map[string]any) (string, string, error) {
+	rs := m.routes[id]
+	for _, r := range rs {
+		if r.test != nil {
+			ok, err := r.test.Evaluate(ctx, vars)
+			if err != nil {
+				return "", "", fmt.Errorf("%s/%s: %w", id, r.ID, err)
+			}
+			if !ok {
+				continue
+			}
+		}
+		if len(rs) > 1 {
+			return r.Target, r.ID, nil
+		}
+		return r.Target, "", nil
+	}
+	return "", "", nil
+}
+func (m Program) Plan() *ir.Plan { return m.plan }

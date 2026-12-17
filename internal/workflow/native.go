@@ -132,10 +132,10 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "choice": "exclusiveGateway"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds")
 	if err != nil {
 		return err
 	}
@@ -143,6 +143,15 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		return fmt.Errorf("missing or unsupported type")
 	}
 	step := ir.Step{ID: id, Kind: kinds[f["type"].Value]}
+	if v := f["seconds"]; v != nil || step.Kind == "timer" {
+		if step.Kind != "timer" || v == nil || v.Tag != "!!int" {
+			return fmt.Errorf("seconds required only for timer")
+		}
+		step.Seconds, err = strconv.ParseInt(v.Value, 10, 32)
+		if err != nil || step.Seconds <= 0 {
+			return fmt.Errorf("expected positive timer seconds")
+		}
+	}
 	if name := f["name"]; name != nil {
 		if !isString(name) {
 			return fmt.Errorf("invalid name")

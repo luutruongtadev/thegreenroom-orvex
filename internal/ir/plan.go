@@ -13,6 +13,7 @@ type Step struct {
 	Worker  string
 	Retries string
 	Next    []string
+	Seconds int64  `json:",omitempty"`
 	Default string `json:"-"`
 }
 
@@ -82,6 +83,8 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 		case "endEvent":
 			valid = in == 1 && out == 0
 		case "task", "userTask", "serviceTask":
+		case "timer":
+			valid = verify && valid && n.Seconds > 0
 		case "exclusiveGateway":
 			valid = verify && in > 0 && out > 0
 		case "parallelGateway":

@@ -20,6 +20,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) == 1 && args[0] == "engine" {
+		return serveEngine()
+	}
 	if len(args) == 4 && args[0] == "verify" {
 		return verifyCLI(args[1:])
 	}
@@ -27,7 +30,7 @@ func run(args []string) error {
 		return studio()
 	}
 	if len(args) != 2 || (args[0] != "validate" && args[0] != "simulate") {
-		return fmt.Errorf("usage: orvex verify BEFORE AFTER SUITE.json | orvex studio | orvex <validate|simulate> FILE.{bpmn,yaml,json}")
+		return fmt.Errorf("usage: orvex engine | orvex verify BEFORE AFTER SUITE.json | orvex studio | orvex <validate|simulate> FILE.{bpmn,yaml,json}")
 	}
 	file, err := os.Open(args[1])
 	if err != nil {

@@ -49,7 +49,7 @@ func boundaries(rs []route) (string, []int64) {
 	return name, slices.Compact(points)
 }
 
-func (m model) analyze(ctx context.Context, version string) []Finding {
+func (m Program) analyze(ctx context.Context, version string) []Finding {
 	var findings []Finding
 	for _, s := range m.plan.Steps {
 		rs := m.routes[s.ID]

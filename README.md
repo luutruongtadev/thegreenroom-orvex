@@ -2,6 +2,10 @@
 
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. Studio chỉnh sửa BPMN trên máy cá nhân.
 
+## Orvex Engine
+
+[Chạy Engine với PostgreSQL](docs/engine.md) · `./orvex engine` mở Gin API trên 127.0.0.1:8788. Cấu hình DATABASE_URL trước khi chạy. Chỉ dùng trong môi trường phát triển tin cậy.
+
 ## Orvex Verify
 
 [Hướng dẫn Verify và CI](docs/verify.md) · [Kịch bản mẫu](examples/verify/suite.json)
@@ -49,7 +53,7 @@ Gắn [JSON Schema v1](schemas/orvex-v1.schema.json) với file native trong edi
 - Studio chỉnh sửa được nhiều dạng sơ đồ hơn bộ mô phỏng. CLI đọc cả file thiếu DI.
 - Preview hỗ trợ một process không chu trình, một start thường, end thường, task, serviceTask, userTask, parallelGateway và sequenceFlow. Tách/nhập nhánh dùng gateway tường minh. Mỗi bước được coi là thành công tức thì. Thứ tự giữa các nhánh độc lập chỉ là một cách sắp xếp hợp lệ.
 - Đọc metadata zeebe:taskDefinition (type, retries) và topic của external service task Camunda 7 / Flowable. Các thuộc tính khác có thể bị bỏ qua. Kiểm tra dùng sourceRef/targetRef làm chuẩn, không xác thực toàn bộ XSD hoặc khả năng chạy trên engine khác.
-- Preview từ chối các phần tử điều kiện, vòng lặp, timer, message, subprocess và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. Orvex chưa có instance lưu bền, kết nối worker hoặc gọi dịch vụ ngoài.
+- Preview từ chối các phần tử điều kiện, vòng lặp, timer, message, subprocess và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. Preview chưa có instance lưu bền, kết nối worker hoặc gọi dịch vụ ngoài.
 
 ## Tài liệu dự án
 

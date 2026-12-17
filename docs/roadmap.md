@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Orvex Verify giai đoạn 2](verify.md) đã chạy được demo so sánh sáu đơn qua CLI và Gin. FEEL giới hạn ở so sánh số nguyên. Chưa đối chứng trực tiếp với Camunda. **Tiếp theo** · Thu thập workflow thực tế và kiểm tra tương thích trước khi mở rộng runtime.
+**Hiện tại** · [Engine giai đoạn 3](engine.md) lưu một token trên PostgreSQL, chờ duyệt, worker Go và timer native. Đã kiểm tra restart, hoàn thành đồng thời và so sánh đường đi với Verify. **Tiếp theo** · Giai đoạn 4 bổ sung lease, retry, incident và outbox. FEEL chưa đối chứng trực tiếp với Camunda.
 
 ## Ba sản phẩm dùng chung một lõi
 
