@@ -143,3 +143,104 @@ func TestInitNeverOverwrites(t *testing.T) {
 		t.Fatal("the shipped configuration must load:", err)
 	}
 }
+
+func commit(t *testing.T, dir, file, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "change " + file}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+}
+
+func worktree(r *Runner, name string) string {
+	return filepath.Join(r.Root, StateDir, "worktrees", "01234567-"+name)
+}
+
+// Steps that run side by side work in separate worktrees; the merge gate joins
+// them, and the main branch moves only on promote.
+func TestParallelWorktreesMergeAndPromote(t *testing.T) {
+	r := project(t, `steps:
+  A: {worktree: a, run: "echo a > a.txt && git add -A && git commit -qm a"}
+  B: {worktree: b, run: "echo b > b.txt && git add -A && git commit -qm b"}
+  Gate:
+    worktree: gate
+    merge: [a, b]
+    until: test -f a.txt && test -f b.txt
+    ok: merged
+  Ship: {promote: gate}
+`, true)
+	ctx := context.Background()
+	for _, step := range []string{"A", "B"} {
+		if _, err := r.Handle(ctx, job(t, step, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(worktree(r, "a"), "b.txt")); err == nil {
+		t.Fatal("worktrees must not see each other's files")
+	}
+	out, err := r.Handle(ctx, job(t, "Gate", nil))
+	if err != nil || out["merged"] != true {
+		t.Fatal(out, err)
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, "a.txt")); err == nil {
+		t.Fatal("the main branch must not move before promote")
+	}
+	if _, err := r.Handle(ctx, job(t, "Ship", nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"a.txt", "b.txt"} {
+		if _, err := os.Stat(filepath.Join(r.Root, f)); err != nil {
+			t.Fatal("promote must bring", f, err)
+		}
+	}
+}
+
+// Two agents editing the same file is a conflict at the gate, reported with the
+// file name, and nothing reaches the main branch.
+func TestMergeGateReportsConflicts(t *testing.T) {
+	r := project(t, `steps:
+  A: {worktree: a, run: "echo one > shared.txt && git add -A && git commit -qm a"}
+  B: {worktree: b, run: "echo two > shared.txt && git add -A && git commit -qm b"}
+  Gate: {worktree: gate, merge: [a, b], ok: merged, capture: report}
+  Ship: {promote: gate}
+`, true)
+	ctx := context.Background()
+	for _, step := range []string{"A", "B"} {
+		if _, err := r.Handle(ctx, job(t, step, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := r.Handle(ctx, job(t, "Gate", nil))
+	if err != nil || out["merged"] != false || !strings.Contains(out["report"].(string), "shared.txt") {
+		t.Fatal(out, err)
+	}
+	if status, _ := exec.Command("git", "-C", worktree(r, "gate"), "status", "--porcelain").Output(); len(status) != 0 {
+		t.Fatalf("a conflicting merge must be aborted cleanly: %s", status)
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, "shared.txt")); err == nil {
+		t.Fatal("nothing may reach the main branch")
+	}
+}
+
+// The main branch is never overwritten: if it moved, promote refuses.
+func TestPromoteRefusesWhenMainMoved(t *testing.T) {
+	r := project(t, `steps:
+  A: {worktree: a, run: "echo a > a.txt && git add -A && git commit -qm a"}
+  Ship: {promote: a}
+`, true)
+	ctx := context.Background()
+	if _, err := r.Handle(ctx, job(t, "A", nil)); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, r.Root, "other.txt", "someone else")
+	if _, err := r.Handle(ctx, job(t, "Ship", nil)); err == nil || !strings.Contains(err.Error(), "cannot fast-forward") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(r.Root, "other.txt")); err != nil {
+		t.Fatal("their commit must still be there")
+	}
+}

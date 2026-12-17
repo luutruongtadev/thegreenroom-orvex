@@ -89,7 +89,7 @@ func devInit(args []string, out io.Writer) error {
 	for _, f := range files {
 		fmt.Fprintln(out, "wrote", f)
 	}
-	fmt.Fprintf(out, "next: orvex dev up   (in one terminal)\n      orvex dev import flows/%s.yaml\n      orvex dev run -f -task \"add a --version flag\" Solo\n", flow)
+	fmt.Fprintf(out, "next: orvex dev up   (in one terminal)\n      orvex dev import flows/%s.yaml\n      %s\n", flow, devkit.RunHint(flow))
 	return nil
 }
 

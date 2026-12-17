@@ -1,0 +1,81 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Parallel}
+# Three agents work side by side, each in a worktree and branch of its own.
+# A failed check goes back to the agent with the exact error (up to 3 rounds).
+# The merge gate then merges the branches one at a time into an integration
+# worktree, runs the full checks on the combined result, and only after you
+# approve does the main branch move.
+spec:
+  variables:
+    feature: string
+    fix: string
+    tests: string
+    featureOk: bool
+    fixOk: bool
+    testsOk: bool
+    integrated: bool
+    report: string
+    approved: bool
+  start: Fork
+  steps:
+    Fork: {type: parallel, next: [Feature, Fix, Tests]}
+    Feature:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      inputs: {goal: feature}
+      results: {ok: bool}
+      outputs: {featureOk: ok}
+      next: Join
+    Fix:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      inputs: {goal: fix}
+      results: {ok: bool}
+      outputs: {fixOk: ok}
+      next: Join
+    Tests:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      inputs: {goal: tests}
+      results: {ok: bool}
+      outputs: {testsOk: ok}
+      next: Join
+    Join: {type: parallel, next: Integrate}
+    # Merges the three branches in order and runs the full checks on the result.
+    Integrate:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      results: {merged: bool, report: string}
+      outputs: {integrated: merged, report: report}
+      next: Integrated
+    Integrated:
+      type: choice
+      routes:
+        - {when: "integrated", next: Approving}
+        - {next: Resolve}
+    Resolve: {type: human, name: "The combined result fails or conflicts (see the report): fix it in the integration worktree, then approve to go on", next: Approving}
+    # Merge point: a task takes one incoming flow, a choice may take several.
+    Approving: {type: choice, next: Approve}
+    Approve:
+      type: human
+      name: Read the diff of the integration branch, then approve or reject
+      form: {accept: bool}
+      outputs: {approved: accept}
+      next: Decided
+    Decided:
+      type: choice
+      routes:
+        - {when: "approved", next: Promote}
+        - {next: Rejected}
+    Promote:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      next: Done
+    Done: {type: end}
+    Rejected: {type: end}

@@ -13,13 +13,24 @@ func git(dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// branchName is the short name of a run's worktree and, after "orvex/", of its
+// branch: the first 8 characters of the run, plus -name for a named one.
+func branchName(run, name string) string {
+	short := run[:min(len(run), 8)]
+	if name != "" {
+		short += "-" + name
+	}
+	return short
+}
+
 // workdir is where the steps of a run execute: a worktree of its own on the
 // branch orvex/<first 8 characters of the run>, or the project directory when worktrees are off or the
 // project is not a git repository with a commit.
-func (r *Runner) workdir(cfg *Config, run string) (string, error) {
+func (r *Runner) workdir(cfg *Config, run, name string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if dir, ok := r.worktrees[run]; ok {
+	key := run + "/" + name
+	if dir, ok := r.worktrees[key]; ok {
 		return dir, nil
 	}
 	if r.worktrees == nil {
@@ -33,14 +44,17 @@ func (r *Runner) workdir(cfg *Config, run string) (string, error) {
 		use = false
 	}
 	if !use {
-		r.worktrees[run] = r.Root
+		if name != "" {
+			return "", fmt.Errorf("worktree %q needs a git repository with a commit and worktrees on", name)
+		}
+		r.worktrees[key] = r.Root
 		return r.Root, nil
 	}
 	top, err := git(r.Root, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", fmt.Errorf("git: %s", top)
 	}
-	short := run[:min(len(run), 8)]
+	short := branchName(run, name)
 	dir := filepath.Join(r.Root, StateDir, "worktrees", short)
 	if _, err := os.Stat(dir); err != nil {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
@@ -54,7 +68,7 @@ func (r *Runner) workdir(cfg *Config, run string) (string, error) {
 			r.Logf("run %s works in %s on branch orvex/%s", short, dir, short)
 		}
 	}
-	r.worktrees[run] = dir
+	r.worktrees[key] = dir
 	return dir, nil
 }
 
@@ -78,4 +92,24 @@ func keepOut(top string) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "\n%s/\n", StateDir)
+}
+
+// commitAll records what a step left in a named worktree, so the branch
+// carries the work the merge gate will merge. It does nothing when there is
+// no change. Git's identity is used when set, else a neutral one.
+func commitAll(dir, message string) error {
+	if _, err := git(dir, "add", "-A"); err != nil {
+		return err
+	}
+	if out, _ := git(dir, "status", "--porcelain"); out == "" {
+		return nil
+	}
+	args := []string{"-c", "user.name=orvex", "-c", "user.email=orvex@localhost"}
+	if name, _ := git(dir, "config", "user.name"); name != "" {
+		args = nil
+	}
+	if out, err := git(dir, append(args, "commit", "-q", "-m", message)...); err != nil {
+		return fmt.Errorf("git commit: %s", out)
+	}
+	return nil
 }

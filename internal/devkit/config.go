@@ -5,8 +5,10 @@ package devkit
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -31,6 +33,22 @@ type Config struct {
 
 // Step is what runs for one flow step.
 type Step struct {
+	// Worktree names the git worktree the step works in, so steps that run
+	// side by side do not share files. Empty means the run's own worktree.
+	// Each name is a branch orvex/<run>-<name> cut from the project's HEAD.
+	// What the step leaves in a named worktree is committed for it when it
+	// ends, so the branch carries the work. The run's own worktree is left to
+	// your commands (the Commit step of the solo flow).
+	Worktree string `yaml:"worktree"`
+	// Merge lists worktree names whose branches are merged, one after the
+	// other, into this step's worktree before anything runs. A conflict is
+	// not an error: the step answers false (see Ok) and Capture receives the
+	// conflicting files.
+	Merge []string `yaml:"merge"`
+	// Promote names a worktree whose branch is fast-forwarded into the branch
+	// checked out in the project directory. It is the only step that touches
+	// the main branch: put it after the approval.
+	Promote string `yaml:"promote"`
 	// Run is a shell command. It sees ORVEX_RUN, ORVEX_STEP, ORVEX_WORKTREE
 	// and every flow variable as ORVEX_VAR_<NAME>. Values reach the command
 	// as environment variables only, never spliced into the command text.
@@ -52,27 +70,62 @@ type Step struct {
 	Capture string `yaml:"capture"`
 }
 
-// Load reads the configuration in dir.
+var validWorktree = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+
+// Load reads orvex.dev.yaml in dir, and adds the steps of every
+// flows/*.dev.yaml next to it. A step name may be defined once.
 func Load(dir string) (*Config, error) {
-	data, err := os.ReadFile(filepath.Join(dir, ConfigFile))
+	c, err := readConfig(filepath.Join(dir, ConfigFile))
+	if err != nil {
+		return nil, err
+	}
+	extra, _ := filepath.Glob(filepath.Join(dir, "flows", "*.dev.yaml"))
+	for _, path := range extra {
+		more, err := readConfig(path)
+		if err != nil {
+			return nil, err
+		}
+		for name, step := range more.Steps {
+			if _, dup := c.Steps[name]; dup {
+				return nil, fmt.Errorf("%s: step %s is already defined", path, name)
+			}
+			if c.Steps == nil {
+				c.Steps = map[string]Step{}
+			}
+			c.Steps[name] = step
+		}
+	}
+	if c.Tenant == "" {
+		c.Tenant = "dev"
+	}
+	return c, nil
+}
+
+func readConfig(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var c Config
 	dec := yaml.NewDecoder(bytesReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&c); err != nil {
-		return nil, fmt.Errorf("%s: %w", ConfigFile, err)
-	}
-	if c.Tenant == "" {
-		c.Tenant = "dev"
+	if err := dec.Decode(&c); err != nil && err != io.EOF {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	for name, s := range c.Steps {
-		if s.Run == "" {
-			return nil, fmt.Errorf("%s: step %s has no run", ConfigFile, name)
+		if s.Run == "" && len(s.Merge) == 0 && s.Promote == "" {
+			return nil, fmt.Errorf("%s: step %s has no run", path, name)
+		}
+		for _, w := range append([]string{s.Worktree, s.Promote}, s.Merge...) {
+			if w != "" && !validWorktree.MatchString(w) {
+				return nil, fmt.Errorf("%s: step %s: worktree names use a-z, 0-9 and -, got %q", path, name, w)
+			}
+		}
+		if len(s.Merge) > 0 && s.Worktree == "" {
+			return nil, fmt.Errorf("%s: step %s: merge needs a worktree of its own to merge into", path, name)
 		}
 		if s.Rounds < 0 || s.Rounds > 20 || (s.Rounds > 1 && s.Until == "") {
-			return nil, fmt.Errorf("%s: step %s: rounds needs until and must be 1 to 20", ConfigFile, name)
+			return nil, fmt.Errorf("%s: step %s: rounds needs until and must be 1 to 20", path, name)
 		}
 	}
 	return &c, nil

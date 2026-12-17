@@ -1,0 +1,35 @@
+# Commands for the steps of flows/parallel.yaml. Each of the three agents works
+# in its own worktree and sees its goal in $ORVEX_VAR_GOAL. The commands below are
+# stand-ins; replace them with your agents, for example:
+#   run: claude -p "$ORVEX_VAR_GOAL. Failed checks, if any: $ORVEX_FEEDBACK" --permission-mode acceptEdits
+#   until: npm test
+#
+# `worktree` gives the step a branch of its own, `merge` is the merge gate and
+# `promote` updates the main branch, so keep it after the approval.
+steps:
+  Feature:
+    worktree: feature
+    run: |
+      if [ "$ORVEX_ROUND" -ge 2 ]; then echo "$ORVEX_VAR_GOAL" > feature.txt; fi
+    until: test -s feature.txt
+    rounds: 3
+    ok: ok
+  Fix:
+    worktree: fix
+    run: echo "$ORVEX_VAR_GOAL" > fix.txt
+    until: test -s fix.txt
+    ok: ok
+  Tests:
+    worktree: tests
+    run: echo "$ORVEX_VAR_GOAL" > tests.txt
+    until: test -s tests.txt
+    ok: ok
+  Integrate:
+    worktree: integration
+    merge: [feature, fix, tests]
+    # The full check, on the combined result.
+    until: test -s feature.txt && test -s fix.txt && test -s tests.txt
+    ok: merged
+    capture: report
+  Promote:
+    promote: integration

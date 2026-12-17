@@ -20,95 +20,139 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-// The solo flow that "orvex dev init" writes runs from plan to commit in a
-// worktree of its own, stops for the person, and leaves the main branch alone.
-func TestSoloFlowRunsEndToEnd(t *testing.T) {
+// devFlow starts a flow of "orvex dev init" in a fresh git project, with a
+// worker running its commands, and returns what a test needs to drive it.
+func devFlow(t *testing.T, flow string, vars map[string]any) (ctx context.Context, e *engine.Engine, tenant, id, root string) {
+	t.Helper()
 	url := os.Getenv("ORVEX_TEST_DB")
 	if url == "" {
 		t.Skip("set ORVEX_TEST_DB")
 	}
-	root := t.TempDir()
+	root = t.TempDir()
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@t"}, {"config", "user.name", "t"}, {"commit", "-q", "--allow-empty", "-m", "init"}} {
 		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
 			t.Fatal(string(out))
 		}
 	}
-	if _, err := devkit.Init(root, "solo"); err != nil {
+	if _, err := devkit.Init(root, flow); err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile(filepath.Join(root, "flows", "solo.yaml"))
+	source, err := os.ReadFile(filepath.Join(root, "flows", flow+".yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	ctx := context.Background()
-	tenant := uuid.NewString()
-	e, err := engine.Open(ctx, url)
-	if err != nil {
+	ctx = context.Background()
+	tenant = uuid.NewString()
+	if e, err = engine.Open(ctx, url); err != nil {
 		t.Fatal(err)
 	}
-	defer e.Close()
+	t.Cleanup(e.Close)
 	dep, err := e.Deploy(ctx, tenant, engine.Definition{Format: ".yaml", Source: string(source)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	i, err := e.Start(ctx, tenant, engine.StartRequest{Deployment: dep, BusinessKey: "k", Variables: map[string]any{"task": "add a flag"}})
+	i, err := e.Start(ctx, tenant, engine.StartRequest{Deployment: dep, BusinessKey: "k", Variables: vars})
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := bufconn.Listen(1 << 20)
 	s := workerGRPC(e, nil)
 	go s.Serve(l)
-	defer s.Stop()
+	t.Cleanup(s.Stop)
 	conn, err := grpc.NewClient("passthrough:///orvex", grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return l.DialContext(ctx) }))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	t.Cleanup(func() { conn.Close() })
 	run, stop := context.WithCancel(ctx)
-	defer stop()
+	t.Cleanup(stop)
 	r := &devkit.Runner{Root: root}
 	go worker.Run(run, workerpb.NewWorkerClient(conn), worker.Options{Tenant: tenant, Worker: devkit.Worker, Wait: time.Second, Logf: t.Logf}, r.Handle)
+	return ctx, e, tenant, i.ID, root
+}
 
+// approveAt waits for the run to stop at a person step, answers it, and returns
+// the variables at that moment.
+func approveAt(t *testing.T, ctx context.Context, e *engine.Engine, tenant, id, step string) map[string]any {
+	t.Helper()
 	var wait engine.Wait
-	for deadline := time.Now().Add(20 * time.Second); wait.Step != "Approve"; time.Sleep(50 * time.Millisecond) {
-		got, err := e.Get(ctx, tenant, i.ID)
-		if err != nil {
+	var got engine.Instance
+	for deadline := time.Now().Add(20 * time.Second); wait.Step != step; time.Sleep(50 * time.Millisecond) {
+		var err error
+		if got, err = e.Get(ctx, tenant, id); err != nil {
 			t.Fatal(err)
 		}
 		for _, w := range got.Waits {
 			wait = w
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("flow did not reach Approve: %s %+v", got.Status, got.Waits)
+			t.Fatalf("flow did not reach %s: %s %+v", step, got.Status, got.Waits)
 		}
 	}
-	if got, _ := e.Get(ctx, tenant, i.ID); got.Variables["tested"] != true || !strings.Contains(got.Variables["plan"].(string), "add a flag") {
-		t.Fatalf("results of the agent steps missing: %v", got.Variables)
-	}
-	if _, err := e.Complete(ctx, tenant, i.ID, engine.Command{Step: wait.Step, Revision: wait.Revision, Output: map[string]any{"accept": true}}); err != nil {
+	if _, err := e.Complete(ctx, tenant, id, engine.Command{Step: wait.Step, Revision: wait.Revision, Output: map[string]any{"accept": true}}); err != nil {
 		t.Fatal(err)
 	}
+	return got.Variables
+}
+
+func completed(t *testing.T, ctx context.Context, e *engine.Engine, tenant, id string) {
+	t.Helper()
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		got, err := e.Get(ctx, tenant, i.ID)
+		got, err := e.Get(ctx, tenant, id)
 		if err == nil && got.Status == "completed" {
-			break
+			return
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("run did not complete", got.Status, got.Waits)
 		}
 	}
-	short := i.ID[:8]
-	log, err := exec.Command("git", "-C", root, "log", "--format=%s", "orvex/"+short).Output()
-	if err != nil || !strings.HasPrefix(string(log), "add a flag") {
-		t.Fatalf("the commit must land on the run's branch: %q %v", log, err)
+}
+
+func gitOut(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatal(string(out))
 	}
-	main, _ := exec.Command("git", "-C", root, "log", "--format=%s", "-1").Output()
-	if strings.TrimSpace(string(main)) != "init" {
+	return strings.TrimSpace(string(out))
+}
+
+// The solo flow that "orvex dev init" writes runs from plan to commit in a
+// worktree of its own, stops for the person, and leaves the main branch alone.
+func TestSoloFlowRunsEndToEnd(t *testing.T) {
+	ctx, e, tenant, id, root := devFlow(t, "solo", map[string]any{"task": "add a flag"})
+	vars := approveAt(t, ctx, e, tenant, id, "Approve")
+	if vars["tested"] != true || !strings.Contains(vars["plan"].(string), "add a flag") {
+		t.Fatalf("results of the agent steps missing: %v", vars)
+	}
+	completed(t, ctx, e, tenant, id)
+	if log := gitOut(t, root, "log", "--format=%s", "orvex/"+id[:8]); !strings.HasPrefix(log, "add a flag") {
+		t.Fatalf("the commit must land on the run's branch: %q", log)
+	}
+	if main := gitOut(t, root, "log", "--format=%s", "-1"); main != "init" {
 		t.Fatalf("the main checkout must be untouched: %q", main)
 	}
-	if _, err := os.Stat(devkit.LogPath(root, i.ID, "Code")); err != nil {
+	if _, err := os.Stat(devkit.LogPath(root, id, "Code")); err != nil {
 		t.Fatal("step log missing:", err)
+	}
+}
+
+// Three agents work in parallel worktrees, the merge gate joins them, and the
+// main branch moves only after the approval.
+func TestParallelFlowMergesBehindTheGate(t *testing.T) {
+	ctx, e, tenant, id, root := devFlow(t, "parallel", map[string]any{"feature": "f", "fix": "x", "tests": "t"})
+	vars := approveAt(t, ctx, e, tenant, id, "Approve")
+	if vars["integrated"] != true || vars["featureOk"] != true || vars["fixOk"] != true || vars["testsOk"] != true {
+		t.Fatalf("the branches must all pass and merge: %v", vars)
+	}
+	if _, err := os.Stat(filepath.Join(root, "feature.txt")); err == nil {
+		t.Fatal("the main branch must not move before the approval")
+	}
+	completed(t, ctx, e, tenant, id)
+	for _, f := range []string{"feature.txt", "fix.txt", "tests.txt"} {
+		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
+			t.Fatal("the approved result must reach the main branch:", f, err)
+		}
 	}
 }

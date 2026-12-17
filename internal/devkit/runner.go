@@ -59,7 +59,7 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 		return nil, fmt.Errorf("no command for step %q: add it under steps in %s", job.Step, ConfigFile)
 	}
 	run := unsafe.ReplaceAllString(job.InstanceId, "_")
-	dir, err := r.workdir(cfg, run)
+	dir, err := r.workdir(cfg, run, step.Worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -80,8 +80,35 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
+	out := map[string]any{}
+	if len(step.Merge) > 0 {
+		conflict, err := r.merge(cfg, run, step.Worktree, step.Merge)
+		if err != nil {
+			span.End(err)
+			return nil, err
+		}
+		if conflict != "" {
+			fmt.Fprintln(logFile, conflict)
+			span.Set("conflict", true).End(nil)
+			if step.Ok == "" {
+				return nil, fmt.Errorf("%s: %s", job.Step, firstLine(conflict))
+			}
+			out[step.Ok] = false
+			if step.Capture != "" {
+				out[step.Capture] = conflict
+			}
+			return out, nil
+		}
+	}
+	if step.Promote != "" {
+		if err := r.promote(run, step.Promote); err != nil {
+			span.End(err)
+			return nil, err
+		}
+		fmt.Fprintf(logFile, "--- promoted %s\n", step.Promote)
+	}
 	rounds := max(1, step.Rounds)
-	passed, feedback := false, ""
+	passed, feedback := step.Until == "", ""
 	tail := &tailBuffer{limit: captureLimit}
 	var exit, ran int
 	for round := 1; round <= rounds; round++ {
@@ -89,11 +116,13 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 		tail.buf.Reset()
 		env := append(r.environment(job, run, dir, step), "ORVEX_ROUND="+fmt.Sprint(round), "ORVEX_FEEDBACK="+feedback)
 		fmt.Fprintf(logFile, "--- round %d\n", round)
-		exit, err = execute(call, timeout, dir, step.Run, env, io.MultiWriter(logFile, tail))
-		span.Set("exit", exit)
-		if err != nil {
-			span.End(err)
-			return nil, err
+		if step.Run != "" {
+			exit, err = execute(call, timeout, dir, step.Run, env, io.MultiWriter(logFile, tail))
+			span.Set("exit", exit)
+			if err != nil {
+				span.End(err)
+				return nil, err
+			}
 		}
 		if step.Until == "" {
 			break
@@ -115,9 +144,14 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 		}
 		feedback = check.String()
 	}
+	if step.Worktree != "" && len(step.Merge) == 0 {
+		if err := commitAll(dir, "orvex "+job.Step); err != nil {
+			span.End(err)
+			return nil, err
+		}
+	}
 	span.Set("rounds", ran).End(nil)
 
-	out := map[string]any{}
 	switch {
 	case step.Ok != "" && step.Until != "":
 		out[step.Ok] = passed
@@ -127,7 +161,14 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 		return nil, fmt.Errorf("%s exited with %d (see %s)", job.Step, exit, logPath)
 	}
 	if step.Capture != "" {
-		out[step.Capture] = strings.TrimSpace(tail.String())
+		captured := strings.TrimSpace(tail.String())
+		if captured == "" && !passed {
+			captured = strings.TrimSpace(feedback) // the failed check, when nothing else printed
+		}
+		if captured == "" && !passed {
+			captured = "check failed: " + step.Until
+		}
+		out[step.Capture] = captured
 	}
 	return out, nil
 }

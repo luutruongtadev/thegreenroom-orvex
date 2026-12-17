@@ -1,32 +1,4 @@
-# Binds the steps of your flows to commands. Each command runs in the run's own
-# git worktree (branch orvex/<run id>) and sees the flow variables as
-# ORVEX_VAR_<NAME>, for example $ORVEX_VAR_TASK.
-#
-# The commands below are stand-ins so that the flow runs end to end without an
-# agent. Replace them with yours, for example:
-#   Plan:   run: claude -p "Plan, in short steps, how to: $ORVEX_VAR_TASK"
-#   Code:   run: claude -p "Do this: $ORVEX_VAR_TASK. Plan: $ORVEX_VAR_PLAN. Failed checks, if any: $ORVEX_FEEDBACK" --permission-mode acceptEdits
-#           until: npm test
-#   Review: run: codex exec "Review the diff on this branch"
-#
-# Code runs the agent, then `until`; while that fails the agent runs again (up
-# to `rounds`) and sees the failure in $ORVEX_FEEDBACK. `ok` names the result
-# that says whether the check passed.
+# Settings of the developer kit. The commands for the steps of each flow are in
+# flows/<flow>.dev.yaml, next to the flow.
 tenant: dev
-steps:
-  Plan:
-    run: echo "1. change the code  2. run the tests  ($ORVEX_VAR_TASK)"
-    capture: plan
-  Code:
-    # Fails the check on round 1 and fixes it on round 2, to show the loop.
-    run: |
-      if [ "$ORVEX_ROUND" -ge 2 ]; then echo "done: $ORVEX_VAR_TASK" >> orvex-notes.txt; fi
-    until: test -s orvex-notes.txt
-    rounds: 3
-    ok: tested
-    timeout: 30m
-  Review:
-    run: git status --short; echo "looks fine"
-    capture: review
-  Commit:
-    run: git add -A && git commit -q -m "$ORVEX_VAR_TASK"
+# worktree: false   # run in the project directory instead of a worktree per run
