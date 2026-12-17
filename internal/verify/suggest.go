@@ -392,5 +392,52 @@ func Suggest(ctx context.Context, req Request) (Suggestions, error) {
 		}
 	}
 	slices.SortStableFunc(out.Cases, func(a, b Case) int { return priority[a.ID] - priority[b.ID] })
-	return out, nil
+	// Re-run the final minimized segment including its assertions. Do not
+	// filter out violations of user policies: those are useful findings.
+	valid := out.Cases[:0]
+	for _, c := range out.Cases {
+		if err := ctx.Err(); err != nil {
+			return Suggestions{}, err
+		}
+		if err := replayProposal(ctx, a, b, s, c); err != nil {
+			out.Unreachable = append(out.Unreachable, Unreachable{c.ID, err.Error()})
+			continue
+		}
+		valid = append(valid, c)
+	}
+	out.Cases = valid
+	return out, ctx.Err()
+}
+
+func replayProposal(ctx context.Context, a, b Program, s Suite, c Case) error {
+	r := Result{ID: c.ID, BeforeSkipped: c.StartOnly == "after"}
+	run := func(m Program, dst *Trace) error {
+		t, err := m.probe(ctx, s, c)
+		if err != nil {
+			return err
+		}
+		if t.Incident != "" {
+			return fmt.Errorf("incident at %s", t.Incident)
+		}
+		if len(c.Stop) > 0 && len(t.Waiting) == 0 {
+			return fmt.Errorf("stop not reached")
+		}
+		*dst = t
+		return nil
+	}
+	if !r.BeforeSkipped {
+		if err := run(a, &r.Before); err != nil {
+			return fmt.Errorf("before: %w", err)
+		}
+	}
+	if err := run(b, &r.After); err != nil {
+		return fmt.Errorf("after: %w", err)
+	}
+	if err := evaluateAssertions(ctx, &r, a, b, c); err != nil {
+		return err
+	}
+	if len(r.After.Missing) > 0 {
+		return fmt.Errorf("replay: %s", strings.Join(r.After.Missing, ", "))
+	}
+	return nil
 }

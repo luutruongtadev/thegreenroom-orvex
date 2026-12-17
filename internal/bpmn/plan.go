@@ -195,7 +195,7 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					language = l
 				}
 			} else if depth == 1 && t.Name == (xml.Name{Space: "http://www.omg.org/spec/BPMN/20100524/DI", Local: "BPMNDiagram"}) {
-				if err := d.Skip(); err != nil {
+				if err := validateDiagram(d, t.Name.Space); err != nil {
 					return nil, err
 				}
 				continue
@@ -505,4 +505,30 @@ func Timer(value string, cycle bool) (seconds int64, repeat int, err error) {
 		repeat = 0
 	}
 	return seconds, repeat, nil
+}
+
+// Layout is outside the executable plan, but unqualified styling on DI
+// elements prevents deployment. Namespaced extensions such as bioc are valid.
+func validateDiagram(d *xml.Decoder, ns string) error {
+	for depth := 1; depth > 0; {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if el.Name.Space != ns {
+				continue
+			}
+			for _, a := range el.Attr {
+				if a.Name.Space == "" && (a.Name.Local == "stroke" || a.Name.Local == "fill") {
+					return fmt.Errorf("%s: unsupported unqualified %s on %s, use a namespaced color extension", attr(el, "", "id"), a.Name.Local, el.Name.Local)
+				}
+			}
+		case xml.EndElement:
+			depth--
+		}
+	}
+	return nil
 }

@@ -1,5 +1,19 @@
 # Orvex Verify
 
+[Compatibility results, verdicts and reproduction steps](verify-compatibility.md)
+
+## Visual cases and regression
+
+1. Open `/modeler` with the invoice sample. Choose **Test suite → + New case**.
+2. Click **Check invoice** on the canvas, choose **Start here** and set mock seconds to 4. Select **Approve payment**, choose **Stop before this**, select **Must wait here** and add the assertion.
+3. Use **Duplicate** for variants. Input and output names use schema and scope suggestions. **Suite JSON** preserves advanced fields such as multi-node starts, before assertions and policies. **Export suite** includes inherited types and mocks. Use **Import suite** to load a suite.
+4. Choose **Open baseline file** for BPMN, YAML or JSON. Local comparisons use the draft DMN tables on both sides. Choose a deployed baseline under **Versions** to compare its own tables. Without a baseline, Verify runs the draft against itself.
+5. Click **Verify**. Switch between **Canvas coverage** and **Regression**. Red marks elements referenced by failed checks, blue added elements, orange untested edits, green tested edits and gray unchanged elements. The list includes removals and coverage of new elements. Global failures may have no associated node.
+
+The report lists cases whose visits changed or whose behavior changed while touching an edited element. This association does not establish causality. For a two-way integer gateway with a direct `>` or `>=` comparison and fallback, moving the threshold from `amount > 50000000` to `amount > 20000000` routes 20000001 through 50000000 to the first target. The interval refers to values at the gateway. More complex conditions display their expressions for review.
+
+## CLI
+
 Run two workflow versions against the same JSON suite from the repository root.
 
 ```sh

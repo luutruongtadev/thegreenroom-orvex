@@ -24,7 +24,11 @@ export function client(tenant: string, jwt: string): API {
       },
     );
     const result = await res.json();
-    if (!res.ok) throw Error(result.error || res.statusText);
+    if (!res.ok)
+      throw Error(
+        (result.Status ? result.Status + " · " : "") +
+          (result.error || res.statusText),
+      );
     return result;
   };
 }

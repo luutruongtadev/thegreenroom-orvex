@@ -33,6 +33,7 @@ type Props = {
   onFocus?: (step?: string) => void;
   active?: string;
   coverage?: Record<string, string[]>;
+  regression?: Record<string, string>;
 };
 // Variables are resolved where the token waits: before a task, or at the
 // gateway that owns an outgoing condition.
@@ -98,6 +99,7 @@ export function Editor({
   onFocus,
   active,
   coverage,
+  regression,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [model, setModel] = useState<Modeler>();
@@ -182,7 +184,14 @@ export function Editor({
       .filter(([id]) => registry.get(id))
       .map(
         ([id, cases]) =>
-          [id, cases.length ? "verify-hit" : "verify-miss"] as const,
+          [
+            id,
+            regression
+              ? regression[id] || "verify-neutral"
+              : cases.length
+                ? "verify-hit"
+                : "verify-miss",
+          ] as const,
       );
     markers.forEach(([id, kind]) => canvas.addMarker(id, kind));
     return () => {
@@ -191,7 +200,7 @@ export function Editor({
           if (registry.get(id)) canvas.removeMarker(id, kind);
         });
     };
-  }, [model, coverage]);
+  }, [model, coverage, regression]);
   const hits = selected && coverage?.[selected.id];
   const canvas = model?.get<Canvas>("canvas");
   const commands = model?.get<CommandStack>("commandStack");
@@ -206,6 +215,8 @@ export function Editor({
                 <b>{selected.id}</b> ·{" "}
                 {hits.length ? hits.join(", ") : "No case reached this element"}
               </>
+            ) : regression ? (
+              "Regression · select an element to see cases"
             ) : (
               <>
                 <b>Covered</b> · <strong>Uncovered</strong> · Select a node or

@@ -1,3 +1,4 @@
+import { CaseEditor } from "./CaseEditor";
 import review from "../examples/review.yaml?raw";
 import sample from "../examples/review-suite.json";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -26,6 +27,18 @@ const formats: Record<Format, string> = {
 type Tab = Format | "Visual";
 type Deployment = { Process: string; Version: number };
 type Report = {
+  Status: string;
+  Impacts?: {
+    id: string;
+    kind: string;
+    source?: string;
+    added: boolean;
+    removed?: boolean;
+    explanation?: string;
+    previous?: string;
+    condition?: string;
+    cases?: string[];
+  }[];
   coverage: Record<
     string,
     {
@@ -48,6 +61,7 @@ type Report = {
       version: string;
     }[];
     MappingChanged: boolean;
+    FailedElements?: string[];
     Before: { Path: string[] };
     After: {
       Inputs: Record<string, unknown>;
@@ -103,6 +117,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
   const [suite, setSuite] = useState("{}");
   const [process, setProcess] = useState("Invoice");
   const [versions, setVersions] = useState<Deployment[]>([]);
+  const [localBase, setBase] = useState<Draft & { name: string }>();
   const [baseline, compare] = useState<number>();
   const [deployment, published] = useState<Deployment>();
   const [business, setBusiness] = useState("");
@@ -124,7 +139,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
   const [structure, showStructure] = useState<Plan>();
   const [revision, edited] = useState(0);
   useEffect(() => {
-    if (panel !== "Structure") return;
+    if (panel !== "Structure" && panel !== "Test suite") return;
     previewError("");
     showStructure(undefined);
     let live = true;
@@ -161,6 +176,24 @@ export default function Modeler({ offline }: { offline: boolean }) {
         : undefined,
     [result, color],
   );
+  const [regression, highlight] = useState(false);
+  const regressionMarkers = useMemo(() => {
+    if (!result || !regression || !color) return;
+    const markers: Record<string, string> = {};
+    for (const element of result.Impacts || []) {
+      if (element.removed) continue;
+      const id = element.kind === "rule" ? element.source : element.id;
+      if (id)
+        markers[id] = element.added
+          ? "verify-new"
+          : result.coverage.changed.coveredBy[element.id]?.length
+            ? "verify-hit"
+            : "verify-miss";
+    }
+    for (const row of result.Cases)
+      for (const id of row.FailedElements || []) markers[id] = "verify-failure";
+    return markers;
+  }, [result, regression, color]);
   const [expression, setExpression] = useState("amount > 10000000"),
     [language, setLanguage] = useState<Language>("cel");
   const [focus, setFocus] = useState<string>();
@@ -217,6 +250,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
     published(undefined);
     setLink("");
     compare(undefined);
+    setBase(undefined);
     mark(false);
   }
   function discard() {
@@ -294,6 +328,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
       "/definitions?process=" + encodeURIComponent(id),
     );
     setVersions(rows);
+    setBase(undefined);
     compare(rows[0]?.Version);
     setPanel("Versions");
   }
@@ -327,18 +362,20 @@ export default function Modeler({ offline }: { offline: boolean }) {
     say("Instance started");
   }
   async function verify(simulate: boolean) {
+    report(undefined);
+    setPath([]);
     const after = await current();
-    const before =
-      simulate || !baseline
-        ? after
-        : await api<Draft>("/definitions/" + baseline);
+    const before = simulate
+      ? after
+      : (localBase ??
+        (!baseline ? after : await api<Draft>("/definitions/" + baseline)));
     const config = simulate ? {} : object(suite);
     const request = {
       Before: {
         Format: before.Format,
         Source: before.Source,
         // A deployed baseline carries its own decision tables.
-        Decisions: before === after ? tables : before.Decisions,
+        Decisions: before === after || localBase ? tables : before.Decisions,
       },
       After: { Format: after.Format, Source: after.Source, Decisions: tables },
       Suite: {
@@ -351,15 +388,20 @@ export default function Modeler({ offline }: { offline: boolean }) {
     const result = await api<Report>("/modeler/verify", request);
     report(result);
     showCoverage(!simulate);
+    highlight(!simulate && !!result.Impacts?.length);
     setPanel("Results");
     setPath(result.Cases[0].After.Path);
     at(0);
     say(
       simulate
         ? "Simulated with mock workers"
-        : (baseline
-            ? "Compared with v" + baseline
-            : "Checked draft against itself") +
+        : result.Status +
+            " · " +
+            (localBase
+              ? "Compared with " + localBase.name
+              : baseline
+                ? "Compared with v" + baseline
+                : "Checked draft against itself") +
             " · " +
             result.Changed +
             " changed · " +
@@ -398,7 +440,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
   const final = result?.Cases.find((c) => c.After.Path === path)?.After
     .Variables;
   useEffect(() => {
-    if (panel !== "Condition") return;
+    if (panel !== "Condition" && panel !== "Test suite") return;
     setFocusVars(undefined);
     setFocusError("");
     if (!focus) return;
@@ -633,6 +675,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
             onError={fail}
             active={coverage ? undefined : path[index]}
             coverage={coverage}
+            regression={regressionMarkers}
             scope={scopeAt}
             evaluate={evaluate}
             onFocus={setFocus}
@@ -727,9 +770,68 @@ export default function Modeler({ offline }: { offline: boolean }) {
           )}
           {panel === "Test suite" && (
             <>
-              {field("Verify suite JSON", suite, setSuite)}
+              <div className="row">
+                <label className="filePick">
+                  Open baseline file
+                  <input
+                    type="file"
+                    accept=".bpmn,.xml,.yaml,.yml,.json"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file)
+                        void run(async () => {
+                          const ext = file.name.split(".").pop()?.toLowerCase();
+                          setBase({
+                            name: file.name,
+                            Format:
+                              ext === "json"
+                                ? ".json"
+                                : ext === "yml" || ext === "yaml"
+                                  ? ".yaml"
+                                  : ".bpmn",
+                            Source: await file.text(),
+                          });
+                          compare(undefined);
+                          report(undefined);
+                          setPath([]);
+                        });
+                    }}
+                  />
+                </label>
+                {localBase && (
+                  <>
+                    <span>{localBase.name} · uses draft DMN tables</span>
+                    <button
+                      onClick={() => {
+                        setBase(undefined);
+                        report(undefined);
+                        setPath([]);
+                      }}
+                    >
+                      Clear baseline
+                    </button>
+                  </>
+                )}
+              </div>
+              <CaseEditor
+                source={suite}
+                save={(s) => {
+                  setSuite(s);
+                  mark(true);
+                  report(undefined);
+                  setPath([]);
+                }}
+                steps={structure?.Steps || []}
+                focus={focus}
+                schema={loose(types)}
+                scope={focusVars || []}
+                initial={loose(variables)}
+                mocks={loose(mocks)}
+              />
+              {structureError && <p className="bad">{structureError}</p>}
               <p>
-                Override inputs with cases and policies. Select a baseline in
+                Compare with a local file or choose a deployed baseline in
                 Versions. Without one, Verify checks the draft alone.
               </p>
             </>
@@ -752,7 +854,12 @@ export default function Modeler({ offline }: { offline: boolean }) {
                 Verify baseline
                 <select
                   value={baseline || ""}
-                  onChange={(e) => compare(Number(e.target.value) || undefined)}
+                  onChange={(e) => {
+                    setBase(undefined);
+                    compare(Number(e.target.value) || undefined);
+                    report(undefined);
+                    setPath([]);
+                  }}
                 >
                   <option value="">Current draft</option>
                   {versions.map((d) => (
@@ -809,11 +916,24 @@ export default function Modeler({ offline }: { offline: boolean }) {
               <div>
                 <div className="row">
                   <button
-                    aria-pressed={color}
-                    className={color ? "picked" : ""}
-                    onClick={() => showCoverage(!color)}
+                    aria-pressed={color && !regression}
+                    className={color && !regression ? "picked" : ""}
+                    onClick={() => {
+                      showCoverage(!color || regression);
+                      highlight(false);
+                    }}
                   >
                     Canvas coverage
+                  </button>
+                  <button
+                    aria-pressed={color && regression}
+                    className={color && regression ? "picked" : ""}
+                    onClick={() => {
+                      highlight(true);
+                      showCoverage(!color || !regression);
+                    }}
+                  >
+                    Regression
                   </button>
                   {["node", "flow", "branch", "event", "rule", "changed"].map(
                     (key) => {
@@ -826,6 +946,55 @@ export default function Modeler({ offline }: { offline: boolean }) {
                     },
                   )}
                 </div>
+                {regression && color && (
+                  <div className="regression-summary">
+                    <strong>
+                      {result.Status} · {result.Changed} changed cases ·{" "}
+                      {result.Violations} violations
+                    </strong>
+                    <p>
+                      Red · failed assertion or policy　 Orange · untested
+                      change　 Blue · added　 Green · tested change　 Gray ·
+                      unchanged
+                    </p>
+                    {result.Impacts?.map((e) => (
+                      <div key={e.kind + e.id} className="row">
+                        <b>
+                          {e.kind} · {e.id}
+                        </b>
+                        <span>
+                          {e.removed ? "Removed" : e.added ? "Added" : "Edited"}{" "}
+                          ·{" "}
+                          {result.coverage.changed.coveredBy[e.id]?.length
+                            ? "Covered"
+                            : "Untested"}
+                        </span>
+                        <span>
+                          {e.explanation ||
+                            (e.previous || e.condition
+                              ? [e.previous, e.condition]
+                                  .filter(Boolean)
+                                  .join(" → ")
+                              : "")}
+                        </span>
+                        {e.cases?.map((id) => (
+                          <button
+                            key={id}
+                            onClick={() => {
+                              setPath(
+                                result.Cases.find((c) => c.ID === id)!.After
+                                  .Path,
+                              );
+                              at(0);
+                            }}
+                          >
+                            {id}
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <details>
                   <summary>Coverage details</summary>
                   <pre>{result.summary}</pre>

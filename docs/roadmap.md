@@ -2,6 +2,16 @@
 
 **Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC. [Phase 5.15–5.17](releases.md) thêm Verify, Migration Analyzer và quản lý phát hành. [Phase 5.18](../sdk/README.md) cung cấp client ứng dụng. [Phase 5.19](benchmark.md) có công cụ đo thử và kiểm tra trước pilot. [Giai đoạn 5.20–5.28](alpha.md) bổ sung kiểm tra độ bền, Debugger, công cụ cho developer và kết nối AI. Đã loại 5.22 khỏi phạm vi.
 
+## Verify 2.1–2.3
+
+| Mốc | Phạm vi đã triển khai | Giới hạn |
+|---|---|---|
+| 2.1 | [Đối chứng Camunda 7 và Zeebe](verify-compatibility.md), bốn trạng thái kết quả, chạy lại case tự sinh | Quét 154 file, đối chứng trực tiếp 10 file công khai và một quy trình DMN mẫu |
+| 2.2 | [Soạn case trên Modeler](verify.md#visual-cases-and-regression), chọn điểm đầu và cuối, mock, assertion, nhập và xuất suite | Case phức tạp vẫn dùng JSON |
+| 2.3 | Tô màu thay đổi trên BPMN, liệt kê case liên quan, giải thích khoảng giá trị đổi nhánh | Giải thích tự động cho ngưỡng số nguyên đơn giản |
+
+Ưu tiên tiếp theo là kiểm chứng trên quy trình của đội dùng Camunda và đánh giá nhu cầu phát lại lịch sử đã ẩn dữ liệu nhạy cảm. Phase 6 vẫn tạm hoãn.
+
 ## Ba sản phẩm dùng chung một lõi
 
 | Sản phẩm dự kiến | Ai dùng và để làm gì | Cách thử kinh doanh |

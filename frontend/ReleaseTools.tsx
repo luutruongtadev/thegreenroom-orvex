@@ -21,6 +21,8 @@ type Comparison = {
   HTML: string;
   Report: {
     summary?: string;
+    Status?: string;
+    Impacts?: { id: string; explanation?: string; cases?: string[] }[];
     Coverage: Record<
       string,
       Record<string, { Covered: number; Total: number; Percent: number }>
@@ -109,7 +111,12 @@ function ComparisonView({ value }: { value: Comparison }) {
       </div>
       <section>
         <Exports report={r} html={value.HTML} />
-        <h2>Coverage</h2>
+        <h2>{r.Status} · Coverage</h2>
+        {r.Impacts?.filter((x) => x.explanation).map((x) => (
+          <p key={x.id}>
+            {x.explanation} {x.cases?.length || 0} affected cases
+          </p>
+        ))}
         {r.summary ? (
           <pre>{r.summary}</pre>
         ) : (

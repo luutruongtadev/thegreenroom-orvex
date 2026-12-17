@@ -268,6 +268,7 @@ func (r *Report) measure(a, b Program) {
 		}
 		m.Changed.add(e, src.metric(e.Kind).CoveredBy[e.ID])
 	}
+	r.impact(a, b, old, next)
 	r.Metrics = m
 	r.ChangedCoverage = m.Changed
 	for _, c := range r.Cases {

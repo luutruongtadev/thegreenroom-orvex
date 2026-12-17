@@ -1,0 +1,10 @@
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Pricing" name="Pricing" namespace="urn:verify">
+  <decision id="tier" name="Tier" xmlns:camunda="http://camunda.org/schema/1.0/dmn" camunda:historyTimeToLive="P1D">
+    <decisionTable id="table" hitPolicy="UNIQUE">
+      <input id="in"><inputExpression id="expression" typeRef="integer"><text>amount</text></inputExpression></input>
+      <output id="out" name="label" typeRef="string"/>
+      <rule id="standard"><inputEntry id="a"><text>&lt;= 100</text></inputEntry><outputEntry id="b"><text>"standard"</text></outputEntry></rule>
+      <rule id="premium"><inputEntry id="c"><text>&gt; 100</text></inputEntry><outputEntry id="d"><text>"premium"</text></outputEntry></rule>
+    </decisionTable>
+  </decision>
+</definitions>

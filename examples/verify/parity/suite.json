@@ -1,0 +1,8 @@
+{
+  "types":{"amount":"int"},
+  "cases":[
+    {"id":"below","variables":{"amount":99},"assert":["endedAt('Immediate')","global.tierResult == 'standard'","totalDuration() == duration('PT0S')"]},
+    {"id":"equal","variables":{"amount":100},"assert":["endedAt('Immediate')","global.tierResult == 'standard'","totalDuration() == duration('PT0S')"]},
+    {"id":"above","variables":{"amount":101},"assert":["endedAt('Delayed')","global.tierResult == 'premium'","timerFired('Delay')","totalDuration() == duration('PT1H')"]}
+  ]
+}

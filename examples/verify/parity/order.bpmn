@@ -1,0 +1,15 @@
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:verify">
+  <process id="ReviewOrder" isExecutable="true">
+    <startEvent id="Start"/>
+    <businessRuleTask id="Classify"><extensionElements><zeebe:calledDecision decisionId="tier" resultVariable="tierResult"/></extensionElements></businessRuleTask>
+    <exclusiveGateway id="Route" default="low"/>
+    <intermediateCatchEvent id="Delay"><timerEventDefinition><timeDuration>PT1H</timeDuration></timerEventDefinition></intermediateCatchEvent>
+    <endEvent id="Delayed"/>
+    <endEvent id="Immediate"/>
+    <sequenceFlow id="a" sourceRef="Start" targetRef="Classify"/>
+    <sequenceFlow id="b" sourceRef="Classify" targetRef="Route"/>
+    <sequenceFlow id="high" sourceRef="Route" targetRef="Delay"><conditionExpression xsi:type="tFormalExpression">=amount &gt; 100</conditionExpression></sequenceFlow>
+    <sequenceFlow id="low" sourceRef="Route" targetRef="Immediate"/>
+    <sequenceFlow id="c" sourceRef="Delay" targetRef="Delayed"/>
+  </process>
+</definitions>

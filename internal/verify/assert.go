@@ -16,10 +16,11 @@ import (
 )
 
 type Assertion struct {
-	Expr    string `json:"expr"`
-	Pass    bool   `json:"pass"`
-	Actual  string `json:"actual"`
-	Version string `json:"version"`
+	Elements []string `json:"elements,omitempty"`
+	Expr     string   `json:"expr"`
+	Pass     bool     `json:"pass"`
+	Actual   string   `json:"actual"`
+	Version  string   `json:"version"`
 }
 
 func evaluateAssertions(ctx context.Context, r *Result, b, a Program, c Case) error {
@@ -93,7 +94,7 @@ func (x observations) decision(id string) string {
 	}
 	return ""
 }
-func (x observations) validate(e ast.Expr) error {
+func (x observations) validate(e ast.Expr, out *Assertion) error {
 	if e.Kind() != ast.CallKind {
 		return nil
 	}
@@ -145,11 +146,13 @@ func (x observations) validate(e ast.Expr) error {
 			if x.decision(id) == "" {
 				return fmt.Errorf("unknown decision %q", id)
 			}
+			id = x.decision(id)
 		default:
 			if x.m.nodes[id] == nil && x.m.scopeMap[id].ID == "" {
 				return fmt.Errorf("unknown node %q", id)
 			}
 		}
+		out.Elements = append(out.Elements, id)
 	}
 	return nil
 }
@@ -162,7 +165,7 @@ func (x observations) eval(ctx context.Context, env *cel.Env, src string) (Asser
 	var err error
 	ast.PostOrderVisit(tree.NativeRep().Expr(), ast.NewExprVisitor(func(e ast.Expr) {
 		if err == nil {
-			err = x.validate(e)
+			err = x.validate(e, &out)
 		}
 	}))
 	if err != nil {
@@ -261,7 +264,8 @@ func (x observations) call(name string, args []ref.Val) ref.Val {
 		if s == nil {
 			return types.False
 		}
-		return types.Bool(t.States[a] == "executed" && ((name == "timerFired" && (s.Kind == "timer" || s.Kind == "boundaryTimer")) || (name == "messageCorrelated" && (s.Kind == "message" || s.Kind == "boundaryMessage"))))
+		fired := slices.ContainsFunc(t.Executions, func(e Execution) bool { return e.Step == a && !e.Interrupted })
+		return types.Bool(fired && ((name == "timerFired" && (s.Kind == "timer" || s.Kind == "boundaryTimer")) || (name == "messageCorrelated" && (s.Kind == "message" || s.Kind == "boundaryMessage"))))
 	case "input":
 		if v, ok := t.Inputs[a]; ok {
 			return val(v)

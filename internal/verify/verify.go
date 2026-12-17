@@ -92,17 +92,21 @@ type Trace struct {
 	Missing    []string
 }
 type Result struct {
-	Start, Stop   Nodes
-	VariablesUsed map[string]any
-	Origins       map[string]string
-	Asserts       []Assertion
-	BeforeSkipped bool
+	Status         string
+	FailedElements []string
+	Start, Stop    Nodes
+	VariablesUsed  map[string]any
+	Origins        map[string]string
+	Asserts        []Assertion
+	BeforeSkipped  bool
 
 	ID                      string
 	Before, After           Trace
 	Changed, MappingChanged bool
 }
 type Report struct {
+	Status          string
+	Impacts         []Impact
 	CaseDetails     []CaseDetail `json:"cases"`
 	Metrics         Metrics      `json:"coverage"`
 	ChangedCoverage Measure      `json:"changedCoverage"`
@@ -214,6 +218,9 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 		m.routes[e.Source] = append(m.routes[e.Source], r)
 	}
 	for _, s := range p.Steps {
+		if simulateCycles && s.Repeat != 0 {
+			return Program{}, fmt.Errorf("%s: repeating timers unsupported in Verify", s.ID)
+		}
 		if err := checkBinding(s, types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
 		}
@@ -875,6 +882,19 @@ func prepare(req Request) (preparation, error) {
 }
 
 func Compare(ctx context.Context, req Request) (Report, error) {
+	r, err := compare(ctx, req)
+	if err != nil {
+		r.Status = Blocked(err)
+		return r, err
+	}
+	r.Status = Pass
+	if r.Violations > 0 {
+		r.Status = Fail
+	}
+	return r, nil
+}
+
+func compare(ctx context.Context, req Request) (Report, error) {
 	report := Report{Scope: "Only supplied cases. Policies use initial inputs. Static findings cover single-variable integer comparisons only."}
 	suite := req.Suite
 	if len(suite.Cases) == 0 {
@@ -1031,6 +1051,7 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 		if result.Changed {
 			report.Changed++
 		}
+		result.verdict(active)
 		if len(result.After.Missing) > 0 {
 			report.Violations++
 		}

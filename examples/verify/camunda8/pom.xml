@@ -1,0 +1,7 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+ <modelVersion>4.0.0</modelVersion>
+ <groupId>org.orvex.examples</groupId><artifactId>zeebe-reference</artifactId><version>1</version>
+ <dependencies>
+   <dependency><groupId>io.camunda</groupId><artifactId>zeebe-process-test-extension</artifactId><version>8.7.0</version></dependency>
+ </dependencies>
+</project>

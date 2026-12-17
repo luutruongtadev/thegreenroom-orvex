@@ -129,3 +129,13 @@ func TestEventSubprocess(t *testing.T) {
 		}
 	}
 }
+
+func TestDiagramColorNamespace(t *testing.T) {
+	source := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:di="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:bioc="http://bpmn.io/schema/bpmn/biocolor/1.0"><process id="P"><startEvent id="S"/><sequenceFlow id="F" sourceRef="S" targetRef="E"/><endEvent id="E"/></process><di:BPMNDiagram id="D"><di:BPMNPlane id="Plane" bpmnElement="P" bioc:stroke="#fff"/></di:BPMNDiagram></definitions>`
+	if _, err := Parse(strings.NewReader(source)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(strings.NewReader(strings.Replace(source, "bioc:stroke", "stroke", 1))); err == nil || !strings.Contains(err.Error(), "stroke") {
+		t.Fatal(err)
+	}
+}

@@ -172,11 +172,22 @@ func verifyCLI(args []string) (result error) {
 	}
 	r, err := verify.Compare(context.Background(), req)
 	if err != nil {
-		return err
+		if !*summary && !*html {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"Status": r.Status, "error": err.Error()})
+		}
+		return fmt.Errorf("%s: %w", r.Status, err)
+	}
+	if reportStatus := r.Metrics; r.Violations == 0 && (reportStatus.Branch.Total > 0 && reportStatus.Branch.Percent < *branch || reportStatus.Node.Total > 0 && reportStatus.Node.Percent < *node || reportStatus.Flow.Total > 0 && reportStatus.Flow.Percent < *flow) {
+		r.Status = verify.Fail
 	}
 	report = &r
 	if *summary {
-		fmt.Println(r.Summary)
+		fmt.Println(r.Status, r.Summary)
+		for _, impact := range r.Impacts {
+			if impact.Explanation != "" {
+				fmt.Println(impact.Explanation, impact.Cases)
+			}
+		}
 		for _, c := range r.Cases {
 			for _, a := range c.Asserts {
 				fmt.Printf("%s %s %s = %s\n", c.ID, a.Version, a.Expr, a.Actual)
@@ -218,7 +229,7 @@ func verifyCLI(args []string) (result error) {
 func verifyHTTP(c *gin.Context) {
 	var req verify.Request
 	if err := decode(http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20), &req); err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.JSON(400, gin.H{"error": err.Error(), "Status": verify.Blocked(err)})
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
@@ -231,7 +242,7 @@ func verifyHTTP(c *gin.Context) {
 	if c.Query("generate") == "1" {
 		suite, err := verify.Generate(ctx, req)
 		if err != nil {
-			c.JSON(400, gin.H{"error": err.Error()})
+			c.JSON(400, gin.H{"error": err.Error(), "Status": verify.Blocked(err)})
 			return
 		}
 		c.JSON(200, suite)
@@ -239,7 +250,7 @@ func verifyHTTP(c *gin.Context) {
 	}
 	report, err := verify.Compare(ctx, req)
 	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
+		c.JSON(400, gin.H{"error": err.Error(), "Status": verify.Blocked(err)})
 		return
 	}
 	if c.Query("html") == "1" {
