@@ -34,7 +34,7 @@ HTTP 200 trả Process và Steps với ID, Kind, Name, Worker, Retries, Next. HT
 
 ## Tài liệu dự án
 
-- [Các giai đoạn và tiêu chí hoàn thành](docs/roadmap.md)
+- [Lộ trình sản phẩm Orvex Verify, Engine và Embedded Platform](docs/roadmap.md)
 - [Nghiên cứu Camunda, lựa chọn stack và hướng thiết kế](docs/architecture.md)
 - [Kế hoạch benchmark chờ duyệt](docs/benchmark.md)
 - [Khách hàng, giá thử và chiến lược](docs/business.md)

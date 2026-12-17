@@ -1,18 +1,50 @@
 # Lộ trình Orvex
 
-Orvex Native Specification là đặc tả chính của workflow. Ưu tiên YAML và JSON cho developer, API và AI Agent. Studio tiếp tục hỗ trợ BPMN 2.0 qua adapter. Các định dạng cùng dùng [Orvex IR](architecture.md#orvex-native-specification). Mỗi giai đoạn kết thúc bằng một demo có thể lặp lại.
+**Hiện tại** · Giai đoạn 1 đã có CLI Go, Studio và API Gin để đọc, sửa và xem trước cấu trúc BPMN. **Tiếp theo** · Giai đoạn 1.1 chuẩn hóa dữ liệu đầu vào để phát hành Orvex Verify trước khi xây runtime.
+
+## Ba sản phẩm dùng chung một lõi
+
+| Sản phẩm dự kiến | Ai dùng và để làm gì | Cách thử kinh doanh |
+|---|---|---|
+| **Orvex Verify** | Developer và QA chạy kiểm thử cục bộ hoặc trong CI để biết thay đổi nào làm hồ sơ đi sang nhánh khác. Có thể tiếp tục dùng engine hiện tại. | CLI mã nguồn mở. Thử bán báo cáo đánh giá thay đổi và tương thích, sau đó khảo sát nhu cầu lưu lịch sử kiểm thử cho nhóm. |
+| **Orvex Engine** | Đội backend chạy quy trình dài hạn, chờ người duyệt và tiếp tục sau khi dịch vụ khởi động lại. | Lõi Apache 2.0 cho phép tự triển khai. Thử bán hỗ trợ tích hợp, nâng cấp và khôi phục. |
+| **Orvex Embedded Platform** | Nhà cung cấp ERP và SaaS nhúng trình thiết kế và hộp việc vào phần mềm. Mỗi khách hàng tự cấu hình trong giới hạn nhà cung cấp cho phép. | Thử bán quản trị nhiều môi trường, hỗ trợ dài hạn và dịch vụ vận hành. |
+
+YAML và JSON là hai định dạng native dự kiến. BPMN 2.0 đi qua adapter. Tất cả chuyển về [Orvex IR](architecture.md#orvex-native-specification), mô hình trung gian dùng chung để kiểm tra và biên dịch. Verify và Engine dùng chung quy tắc chuyển bước. Studio, CLI, Console và Inbox là các giao diện cho ba sản phẩm.
+
+## Trình tự phát triển
+
+Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho một người. Mỗi mốc cần một demo có thể lặp lại trước khi mở rộng.
 
 | Giai đoạn | Phạm vi | Điều kiện chuyển tiếp |
 |---|---|---|
 | 1 · Đọc và chỉnh sửa, đã triển khai | Go CLI, Gin, bpmn-js, mô phỏng cấu trúc | Đổi tên task, xuất và nhập lại Invoice giữ worker và retry. Từ chối reference hỏng. Parallel join xuất hiện đúng một lần |
-| 1.1 · Native Specification, kế hoạch | Định nghĩa schema v1, parser YAML/JSON, adapter BPMN và compiler dùng chung cho CLI và Gin | Ba bản Invoice tương đương cho cùng đồ thị IR, worker, retry và thứ tự mô phỏng. Báo lỗi khi gặp phiên bản lạ, ID trùng hoặc bước đích thiếu |
-| 2 · Runtime PostgreSQL | Deploy version bất biến, create/get instance, variables, execution token, history, hoàn thành user task, cancel | Khởi động lại khi chờ phê duyệt, tiếp tục đúng phiên bản. Hai lần complete đồng thời chỉ có một chuyển trạng thái |
-| 3 · Worker | gRPC Go SDK, lease, heartbeat, retry, incident, timer, idempotency, outbox | Giết worker trước và sau khi commit. Job được giao lại nếu cần. Kết quả từ lease cũ bị từ chối. Kiểm tra tác dụng phụ bằng mock có khóa idempotency |
-| 4 · BPMN nghiệp vụ | Exclusive gateway và FEEL giới hạn, message correlation, parallel runtime, timer boundary, subprocess, DMN theo nhu cầu | So sánh trace với engine nguồn trên fixture ẩn danh. Lập ma trận theo từng element và extension, kèm trường hợp lỗi |
-| 5 · Vận hành | Console, Inbox, tìm theo business key, xem token trên sơ đồ, retry có audit, OIDC, phân quyền, OpenTelemetry, backup/restore, Docker Compose | Khôi phục sang DB sạch, đối chiếu số instance và job. Chạy benchmark đã duyệt trước pilot production |
-| 6 · AI và kinh tế | Worker dùng model local hoặc BYOK, giới hạn lượt gọi, chi phí và thời gian, duyệt thủ công, chi phí theo instance | Mock được lỗi model và vượt ngân sách. Chạy pilot có người trả phí, đo giờ hỗ trợ |
+| 1.1 · Nền tảng, tháng 1–2 | Schema v1, parser YAML/JSON, adapter BPMN và compiler cho CLI và Gin | Ba bản [Invoice](../examples/payment.bpmn) tạo cùng đồ thị IR, worker, retry và thứ tự mô phỏng. Báo lỗi khi gặp phiên bản lạ, ID trùng hoặc bước đích thiếu |
+| 2 · Verify, tháng 2–3 | Điều kiện rẽ nhánh, FEEL giới hạn, worker giả lập, đồng hồ ảo, kịch bản kiểm thử, so sánh hành vi, báo cáo JSON cho CI | Với cùng dữ liệu, chỉ ra hồ sơ đổi nhánh và vi phạm quy tắc. Ghi rõ biểu thức chưa hỗ trợ và phạm vi chưa kiểm tra |
+| 3 · Engine, tháng 3–5 | PostgreSQL, phiên bản bất biến, phân tách tenant, instance, biến, token, lịch sử, user task, hủy, timer và worker Go. Thêm gRPC khi worker chạy ngoài tiến trình | Instance chờ duyệt vẫn tiếp tục đúng phiên bản sau restart. Hai yêu cầu hoàn thành đồng thời chỉ tạo một chuyển trạng thái. Kết quả khớp Verify trên cùng kịch bản |
+| 4 · Phục hồi và vận hành, tháng 5–7 | Lease, heartbeat, retry, incident, outbox, replay, Console, audit, OpenTelemetry, Docker Compose và backup/restore | Dừng worker trước và sau commit. Giao lại job khi cần, từ chối kết quả từ lease cũ. Đối soát tác dụng phụ qua mock có khóa idempotency. Khôi phục sang DB sạch và đối chiếu instance, job, timer |
+| 5 · Embedded Platform, tháng 7–9 | SDK, Studio và Inbox nhúng, OIDC, phân quyền, quy tắc bắt buộc theo tenant và quản lý phiên bản | Developer bên ngoài tích hợp phê duyệt mẫu trong một ngày. Hai tenant dùng quy trình khác nhau, kiểm thử quyền truy cập chéo và chặn cấu hình bỏ qua bước duyệt bắt buộc |
+| 6 · Mở rộng theo nhu cầu, tháng 9–12 | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
+
+## Demo đầu tiên của Verify
+
+So sánh hai phiên bản duyệt đơn hàng. Bản cũ yêu cầu quản lý duyệt đơn trên 10 triệu đồng, bản mới nâng ngưỡng lên 50 triệu. Chính sách của doanh nghiệp yêu cầu duyệt mọi đơn trên 20 triệu.
+
+- Dùng bộ đơn 10, 15, 20, 25, 50 và 55 triệu đồng. Giả lập thanh toán và lưu đường đi của từng đơn ở cả hai phiên bản.
+- Báo bốn đơn đổi nhánh (15, 20, 25, 50) và hai đơn vi phạm chính sách ở bản mới (25, 50). CI báo lỗi kèm mã đơn và bước bị bỏ qua.
+- Kết luận áp dụng cho bộ dữ liệu đã thử. Sang giai đoạn 4, chạy lại cùng kịch bản từ lịch sử đã ghi với dịch vụ ngoài giả lập.
+
+## Kiểm chứng thị trường trong 90 ngày
+
+1. **Ngày 1–30** · Thu thập mẫu đã ẩn danh, hoàn thành IR và demo so sánh đầu tiên. Ghi lại thời gian kiểm tra thủ công để làm mốc đối chiếu.
+2. **Ngày 31–60** · Mời 10 developer ngoài dự án thử CLI. Mục tiêu có 5 nhóm đưa ra tình huống thực tế hoặc mẫu lỗi. Đo thời gian tới báo cáo hữu ích đầu tiên.
+3. **Ngày 61–90** · Mục tiêu 3 nhóm quay lại và 1 pilot trả phí. Nếu nhu cầu tập trung vào kiểm thử, ưu tiên CI và báo cáo. Nếu khách cần tự cấu hình quy trình, ưu tiên pilot nhúng. Nếu ít người quay lại, xem lại vấn đề khách cần giải quyết trước khi đầu tư sâu vào hạ tầng.
+
+Đây là mục tiêu cần kiểm chứng. Xem [giả thuyết giá và chi phí](business.md) và [kế hoạch benchmark chờ duyệt](benchmark.md). Đo riêng compiler, runtime và worker. Chạy các bài phục hồi và benchmark đã duyệt trước pilot production.
 
 ## Các mức tương thích
+
+Từ giai đoạn 3, ưu tiên parallel gateway trong runtime, ghép message với instance và boundary timer. Bổ sung subprocess và DMN theo mẫu thực tế. Mỗi phần tử hoặc extension có ca kiểm thử thành công, thất bại và phiên bản engine đối chứng.
 
 1. File XML và DI. Kiểm tra bằng vòng mở, sửa, xuất, mở lại. So sánh cấu trúc và metadata, chấp nhận khác biệt định dạng XML.
 2. Hành vi BPMN. So kết quả, trạng thái chờ, biến, số lần gọi dịch vụ, timeout và lỗi. Cần kiểm tra riêng Java delegate, expression, form, extension. Chỉ cho deploy phần đã xác minh.
