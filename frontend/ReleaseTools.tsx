@@ -244,6 +244,14 @@ function Assessment({ value }: { value: Analysis }) {
     </section>
   );
 }
+function checkPrecision(_key: string, value: unknown) {
+  if (typeof value === "number" && !Number.isSafeInteger(value))
+    throw Error(
+      "Use the Verify CLI for integers outside the browser's safe range.",
+    );
+  return value;
+}
+
 function Verify() {
   const { api } = useContext(Session);
   const [migration, toggle] = useState(false);
@@ -259,6 +267,7 @@ function Verify() {
   const [error, fail] = useState(""),
     [busy, wait] = useState(false);
   function clear() {
+    notify("");
     compare(undefined);
     analyze(undefined);
     fail("");
@@ -266,6 +275,35 @@ function Verify() {
   function update(k: number, v: Source) {
     clear();
     set((old) => old.map((item, i) => (k === i ? v : item)));
+  }
+  const [generation, notify] = useState("");
+  async function generate() {
+    clear();
+    wait(true);
+    try {
+      const seed = JSON.parse(inputs[2].Source, checkPrecision);
+      const expanded = await api<{ Cases: unknown[] }>(
+        "/modeler/verify?generate=1",
+        {
+          Before: inputs[0],
+          After: inputs[1],
+          Suite: seed,
+        },
+      );
+      const source = JSON.stringify(expanded, checkPrecision, 2);
+      const count =
+        expanded.Cases.length - (seed.Cases ?? seed.cases ?? []).length;
+      update(2, { Format: ".json", Source: source });
+      notify(
+        count
+          ? `Added ${count} boundary cases. Review the suite before comparing.`
+          : "All detected boundary cases are already in the suite.",
+      );
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      wait(false);
+    }
   }
   async function run() {
     clear();
@@ -394,10 +432,21 @@ function Verify() {
             />
           </label>
         ) : (
-          <p className="note">
-            The Order example raises the approval threshold. Compare both
-            versions to find missing approvals.
-          </p>
+          <div className="row">
+            <button disabled={busy} onClick={generate}>
+              Generate boundary cases
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => download("suite.json", inputs[2].Source)}
+            >
+              Download suite
+            </button>
+            <span className="note" role="status">
+              {generation ||
+                "Use the first case as a template and vary one integer at a time."}
+            </span>
+          </div>
         )}
       </section>
       {error && (

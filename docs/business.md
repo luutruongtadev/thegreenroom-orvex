@@ -47,7 +47,7 @@ Verify giúp đội dự án biết bản sửa quy trình làm đổi hành vi 
 1. **Nâng cấp Camunda Migration Analyzer hiện có (`orvex analyze`).** Báo theo phần tử và thuộc tính, phân loại hỗ trợ, cần sửa và cần đối chứng. Thêm gợi ý xử lý và dùng báo cáo làm đầu vào cho gói đánh giá migration **5–20 triệu đồng** theo phạm vi. Đây là giá thử.
 2. **Đã triển khai vòng lặp có giới hạn trong Verify và FEEL** cho chuỗi, boolean và điều kiện kết hợp. Kiểm chứng thêm trên các model pilot.
 3. **Đã đóng gói CI và đưa kết quả lên PR.** GitHub Action và mẫu GitLab CI lưu HTML kể cả khi vi phạm policy. Cấu hình merge check theo [hướng dẫn CI](verify.md#ci).
-4. **Tự sinh ca từ ngưỡng**, sau đó mở rộng nhập ca từ lịch sử Camunda đã ẩn danh.
+4. **Đã triển khai [sinh ca từ ngưỡng số nguyên](verify.md#generate-boundary-cases)** trong CLI, API và Verify Dashboard. Tiếp theo là nhập ca từ lịch sử Camunda đã ẩn danh.
 
 Chạy song song kế hoạch 30 ngày bên dưới. Phỏng vấn 10 đội, xin 5 model đã ẩn danh kèm kết quả mong đợi và thử dùng báo cáo tương thích trên các model đó. Dùng lỗi thực tế để quyết định thứ tự mở rộng BPMN và DMN.
 

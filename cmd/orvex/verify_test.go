@@ -52,4 +52,11 @@ func TestVerifyHTTP(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &export) != nil || export.Report.Violations != r.Violations || !strings.Contains(export.HTML, "25M") {
 		t.Fatal("inconsistent HTML export", w.Code)
 	}
+
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/verify?generate=1", bytes.NewReader(body)))
+	var generated verify.Suite
+	if w.Code != 200 || decode(w.Body, &generated) != nil || len(generated.Cases) != 12 || len(generated.Policies) != 1 || generated.Mocks["pay"].Seconds != 2 {
+		t.Fatal(w.Code, generated)
+	}
 }

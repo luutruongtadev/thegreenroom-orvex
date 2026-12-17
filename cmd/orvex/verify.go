@@ -30,12 +30,13 @@ func decode(r io.Reader, dst any) error {
 
 func verifyCLI(args []string) error {
 	f := flag.NewFlagSet("verify", flag.ContinueOnError)
+	generate := f.Bool("generate", false, "write a suite expanded with integer boundary cases to stdout")
 	html := f.Bool("html", false, "write self-contained HTML to stdout")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if f.NArg() < 3 {
-		return fmt.Errorf("usage: orvex verify [-html] BEFORE AFTER SUITE.json [DECISIONS.dmn...]")
+	if f.NArg() < 3 || (*generate && *html) {
+		return fmt.Errorf("usage: orvex verify [-html | -generate] BEFORE AFTER SUITE.json [DECISIONS.dmn...]")
 	}
 	args = f.Args()
 	var req verify.Request
@@ -59,6 +60,15 @@ func verifyCLI(args []string) error {
 	defer file.Close()
 	if err := decode(file, &req.Suite); err != nil {
 		return err
+	}
+	if *generate {
+		suite, err := verify.Generate(context.Background(), req)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(suite)
 	}
 	report, err := verify.Compare(context.Background(), req)
 	if err != nil {
@@ -93,6 +103,15 @@ func verifyHTTP(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
+	if c.Query("generate") == "1" {
+		suite, err := verify.Generate(ctx, req)
+		if err != nil {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, suite)
+		return
+	}
 	report, err := verify.Compare(ctx, req)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})

@@ -665,45 +665,44 @@ func (m Program) untested(cases []Result, after bool) []string {
 	return missing
 }
 
-func Compare(ctx context.Context, req Request) (Report, error) {
-	report := Report{Scope: "Only supplied cases. Policies use initial inputs. Static findings cover single-variable integer comparisons only."}
+type preparation struct {
+	before, after Program
+	policies      []expression.Condition
+}
+
+func prepare(req Request) (preparation, error) {
 	suite := req.Suite
-	if len(suite.Cases) == 0 {
-		return report, fmt.Errorf("cases required")
-	}
 	types := map[string]string{"now": "int"}
 	for k, v := range suite.Types {
 		if k == "now" || !Type(v) {
-			return report, fmt.Errorf("invalid declaration %q", k)
+			return preparation{}, fmt.Errorf("invalid declaration %q", k)
 		}
 		types[k] = v
 	}
-	mocks := map[string]Mock{}
 	for k, v := range suite.Mocks {
 		last := v.Seconds
 		for _, sec := range v.RepeatAt {
 			if sec < last {
-				return report, fmt.Errorf("mock %q: RepeatAt must be ordered after Seconds", k)
+				return preparation{}, fmt.Errorf("mock %q: RepeatAt must be ordered after Seconds", k)
 			}
 			last = sec
 		}
 		if v.Seconds < 0 {
-			return report, fmt.Errorf("invalid mock %q (check output and seconds)", k)
+			return preparation{}, fmt.Errorf("invalid mock %q (check output and seconds)", k)
 		}
 		for _, visit := range v.Visits {
 			if visit.Seconds < 0 {
-				return report, fmt.Errorf("mock %q: visit seconds must be non-negative", k)
+				return preparation{}, fmt.Errorf("mock %q: visit seconds must be non-negative", k)
 			}
 		}
-		mocks[k] = v
 	}
 	before, err := compile(req.Before, types, true)
 	if err != nil {
-		return report, fmt.Errorf("before: %w", err)
+		return preparation{}, fmt.Errorf("before: %w", err)
 	}
 	after, err := compile(req.After, types, true)
 	if err != nil {
-		return report, fmt.Errorf("after: %w", err)
+		return preparation{}, fmt.Errorf("after: %w", err)
 	}
 	before.captureVisits = before.plan.Cyclic || after.plan.Cyclic
 	after.captureVisits = before.captureVisits
@@ -712,10 +711,25 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 	for _, p := range suite.Policies {
 		test, err := (expression.Compiler{}).CompileCondition(expression.Expression{Language: "cel", Source: p.When}, types)
 		if err != nil || p.Require == "" {
-			return report, fmt.Errorf("invalid policy %q for %q: %v", p.When, p.Require, err)
+			return preparation{}, fmt.Errorf("invalid policy %q for %q: %v", p.When, p.Require, err)
 		}
 		policies = append(policies, test)
 	}
+	return preparation{before, after, policies}, nil
+}
+
+func Compare(ctx context.Context, req Request) (Report, error) {
+	report := Report{Scope: "Only supplied cases. Policies use initial inputs. Static findings cover single-variable integer comparisons only."}
+	suite := req.Suite
+	if len(suite.Cases) == 0 {
+		return report, fmt.Errorf("cases required")
+	}
+	prepared, err := prepare(req)
+	if err != nil {
+		return report, err
+	}
+	before, after, policies := prepared.before, prepared.after, prepared.policies
+	mocks, types := suite.Mocks, after.Types
 	passes := 1
 	for _, p := range []Program{before, after} {
 		for _, s := range p.plan.Steps {

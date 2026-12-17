@@ -9,7 +9,10 @@ import (
 )
 
 type Compiler struct{}
-type program struct{ cel.Program }
+type program struct {
+	cel.Program
+	thresholds []Threshold
+}
 
 func (Compiler) CompileCondition(x Expression, schema map[string]string) (Condition, error) {
 	opts := []cel.EnvOption{cel.ParserExpressionSizeLimit(4096)}
@@ -50,7 +53,7 @@ func (Compiler) CompileCondition(x Expression, schema map[string]string) (Condit
 	if err != nil {
 		return nil, err
 	}
-	return program{p}, nil
+	return program{p, integerComparisons(ast.NativeRep().Expr())}, nil
 }
 
 func (p program) Evaluate(ctx context.Context, vars map[string]any) (bool, error) {

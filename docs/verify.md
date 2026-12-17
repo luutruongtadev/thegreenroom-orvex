@@ -10,6 +10,21 @@ go build -o orvex ./cmd/orvex
 
 The first command after the build is a passing control. The second comparison deliberately fails. Increasing the review threshold from 10M to 50M changes the paths of 15M, 20M, 25M and 50M. The policy requires Manager for amounts strictly above 20M. Only 25M and 50M violate it.
 
+## Generate boundary cases
+
+```sh
+./orvex verify -generate examples/verify/before.yaml examples/verify/after.yaml examples/verify/suite.json > expanded.json
+./orvex verify examples/verify/before.yaml examples/verify/after.yaml expanded.json
+```
+
+Use a separate output file so shell redirection preserves the input suite. In the Verify dashboard, select **Generate boundary cases**, review the suite, then select **Compare versions** or **Download suite**. The Verify HTTP endpoint accepts the same comparison body with `?generate=1` and returns a suite.
+
+The generator reads direct comparisons of a declared integer variable against an integer literal in both versions' route conditions, decision rules and suite policies. It recognizes CEL and supported FEEL, including comparisons inside logical conditions. For each threshold it proposes the preceding integer, the threshold and the next integer within signed 64-bit range. Use the CLI for integers beyond JavaScript's safe range.
+
+The first case supplies the other variables and virtual clock. With an empty case list the template starts at time zero with empty inputs. Only one variable changes per case, with `now` mapped to the initial clock. Existing cases, policies and mocks stay in the suite. Identical inputs and clock values are skipped. Generated additions are limited to 4 MiB. The Order example adds six cases and reveals two additional missing Manager approvals at 20,000,001 and 49,999,999. The second command therefore exits 1.
+
+Review each generated case before accepting it. Add required inputs and mock outputs for upstream tasks, and check the actual path and Untested routes. A task can overwrite a proposed input before the gateway. Computed operands, nested fields and functions need manual cases. Generation alone does not execute the models or determine expected results.
+
 ## CI
 
 Capture stdout as JSON and retain stderr for diagnostics. Exit 0 means all supplied cases passed the candidate policies. Exit 1 indicates a violation or input/execution error. Violations produce a complete report. Input errors stop the run. Path changes and static findings alone are advisory. To test a single version, supply it twice.
