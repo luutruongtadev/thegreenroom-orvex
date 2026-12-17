@@ -23,6 +23,10 @@ type Wait struct {
 	// Claimed marks an assignee taken from the candidate pool, which may be
 	// released again. A definition assignee without candidates cannot.
 	Claimed bool `json:",omitempty"`
+	// Correlation is the key a message must carry; Worker holds its name.
+	Correlation string `json:",omitempty"`
+	// Deadline is when an attached boundary timer interrupts the wait.
+	Deadline *time.Time `json:",omitempty"`
 }
 
 func (i *Instance) selectWait(w Wait) {
@@ -30,11 +34,12 @@ func (i *Instance) selectWait(w Wait) {
 	i.Failures, i.MaxAttempts, i.Due = w.Failures, w.MaxAttempts, w.Due
 	i.Assignee, i.Form, i.Input = w.Assignee, w.Form, w.Input
 	i.CandidateGroups, i.CandidateUsers, i.Claimed = w.CandidateGroups, w.CandidateUsers, w.Claimed
+	i.Correlation, i.Deadline = w.Correlation, w.Deadline
 }
 func (i Instance) wait() Wait {
 	return Wait{Step: i.Step, Status: i.Status, Worker: i.Worker, Failure: i.Failure, Assignee: i.Assignee,
 		Failures: i.Failures, MaxAttempts: i.MaxAttempts, Due: i.Due, Revision: i.Revision + 1, Input: i.Input, Form: i.Form,
-		CandidateGroups: i.CandidateGroups, CandidateUsers: i.CandidateUsers, Claimed: i.Claimed}
+		CandidateGroups: i.CandidateGroups, CandidateUsers: i.CandidateUsers, Claimed: i.Claimed, Correlation: i.Correlation, Deadline: i.Deadline}
 }
 func (i *Instance) focus(step string, revision int64) error {
 	for k, w := range i.Waits {
@@ -78,8 +83,8 @@ func (i Instance) syncWaits(ctx context.Context, tx pgx.Tx, t string) error {
 		if w.Revision != i.Revision {
 			continue
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,assignee,candidate_groups,candidate_users) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-			t, i.ID, w.Step, w.Revision, w.Status, w.Worker, w.Due, w.Assignee, names(w.CandidateGroups), names(w.CandidateUsers)); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,assignee,candidate_groups,candidate_users,correlation,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+			t, i.ID, w.Step, w.Revision, w.Status, w.Worker, w.Due, w.Assignee, names(w.CandidateGroups), names(w.CandidateUsers), w.Correlation, w.Deadline); err != nil {
 			return err
 		}
 	}
@@ -102,7 +107,13 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 			return ErrConflict
 		}
 		queue = s.Next
-		if i.Status != "timer" && i.Action != "replay" {
+		if i.Action == "timeout" {
+			// The boundary timer interrupts the step without its output.
+			if s.Boundary == "" {
+				return ErrConflict
+			}
+			queue = []string{s.Boundary}
+		} else if i.Status != "timer" && i.Action != "replay" {
 			i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
 		}
 	}
@@ -110,7 +121,8 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		return err
 	}
 	i.Assignee = ""
-	i.CandidateGroups, i.CandidateUsers, i.Claimed = nil, nil, false
+	i.CandidateGroups, i.CandidateUsers, i.Claimed, i.Correlation = nil, nil, false, ""
+	i.Deadline = nil
 	i.Form = nil
 	i.Input = nil
 	i.Failures, i.MaxAttempts, i.Failure = 0, 0, ""
@@ -140,9 +152,18 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		case "endEvent":
 			i.Status = "completed"
 			i.Step = id
-		case "userTask", "serviceTask", "timer":
+		case "userTask", "serviceTask", "timer", "message":
 			w := Wait{Step: id, Status: "human", Revision: i.Revision + 1, Form: s.Form}
-			if s.Kind == "timer" {
+			if b := p.Step(s.Boundary); b != nil {
+				deadline := now.Add(time.Duration(b.Seconds) * time.Second)
+				w.Deadline = &deadline
+			}
+			if s.Kind == "message" {
+				w.Status, w.Worker = "message", s.Message
+				if w.Correlation, err = verify.Correlation(s, local); err != nil {
+					return err
+				}
+			} else if s.Kind == "timer" {
 				due := now.Add(time.Duration(s.Seconds) * time.Second)
 				w.Status = "timer"
 				w.Due = &due
@@ -165,6 +186,10 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 			i.Waits = append(i.Waits, w)
 		case "exclusiveGateway":
 			vars := maps.Clone(local)
+			if vars == nil {
+				// Replayed snapshots without variables decode as nil.
+				vars = map[string]any{}
+			}
 			vars["now"] = now.Unix()
 			next, decision, err := p.Next(ctx, id, vars)
 			if err != nil {

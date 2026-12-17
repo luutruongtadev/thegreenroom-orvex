@@ -154,22 +154,46 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 		local := m.Enter(s, vars, branches)
 		at := clocks[s.ID]
 		duration := s.Seconds
-		if s.Kind == "serviceTask" || s.Kind == "userTask" {
-			input, _, err := Input(s, local)
-			if err != nil {
-				return t, fmt.Errorf("%s: %w", s.ID, err)
+		targets := s.Next
+		if s.Kind == "boundaryTimer" {
+			// The wait was already counted on the task it interrupts.
+			duration = 0
+		}
+		if s.Kind == "serviceTask" || s.Kind == "userTask" || s.Kind == "message" {
+			var err error
+			if s.Kind == "message" {
+				if _, err = Correlation(s, local); err != nil {
+					return t, err
+				}
+			} else {
+				input, _, err := Input(s, local)
+				if err != nil {
+					return t, fmt.Errorf("%s: %w", s.ID, err)
+				}
+				t.Inputs[s.ID] = input
 			}
-			t.Inputs[s.ID] = input
 			mock, ok := mocks[s.ID]
-			if s.Kind == "serviceTask" {
+			switch s.Kind {
+			case "serviceTask":
 				mock, ok = mocks[s.Worker]
 				if !ok || s.Worker == "" {
 					return t, fmt.Errorf("%s: missing mock for %q", s.ID, s.Worker)
 				}
+			case "message":
+				// A message mock says when it arrives and what it carries.
+				mock, ok = mocks[s.Message]
+				if !ok {
+					return t, fmt.Errorf("%s: missing mock for message %q", s.ID, s.Message)
+				}
 			}
 			duration = mock.Seconds
-			vars, err = m.Commit(s, vars, mock.Output, branches)
-			if err == nil {
+			// A task still running when its boundary timer fires is
+			// interrupted: its output is discarded and the timer path runs.
+			if b := m.nodes[s.Boundary]; b != nil && duration > b.Seconds {
+				duration = b.Seconds
+				targets = []string{b.ID}
+				err = nil
+			} else if vars, err = m.Commit(s, vars, mock.Output, branches); err == nil {
 				projected := map[string]any{}
 				if s.Outputs != nil {
 					for k := range s.Outputs {
@@ -192,7 +216,6 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 		}
 		at += duration
 		t.Now = max(at, t.Now)
-		targets := s.Next
 		if s.Kind == "exclusiveGateway" {
 			local = maps.Clone(local)
 			local["now"] = at

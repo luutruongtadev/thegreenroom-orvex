@@ -45,7 +45,7 @@
       "additionalProperties": false,
       "required": ["type"],
       "properties": {
-        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "timer", "end"]},
+        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "timer", "message", "end"]},
         "name": {"$ref": "#/$defs/text"},
         "inputs": {"$ref":"#/$defs/mapping"},
         "outputs": {"$ref":"#/$defs/mapping"},
@@ -55,6 +55,13 @@
         "candidateUsers": {"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","pattern":"^[^,=\\s]([^,=]*[^,=\\s])?$","maxLength":256}},
         "form": {"type":"object","minProperties":1,"additionalProperties":{"enum":["string","bool","int"]}},
         "worker": {"$ref": "#/$defs/text"},
+        "message": {"$ref": "#/$defs/text", "description": "Message name published to POST /messages."},
+        "correlation": {"$ref": "#/$defs/text", "description": "Path to a declared string or int variable holding the correlation key."},
+        "timeout": {
+          "type": "object", "additionalProperties": false, "required": ["seconds", "next"],
+          "description": "Interrupting boundary timer. Its node is named <step>.timeout.",
+          "properties": {"seconds": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "next": {"$ref": "#/$defs/text"}}
+        },
         "retries": {"type": "integer", "minimum": 0, "maximum": 4294967295},
         "next": {
           "oneOf": [
@@ -75,7 +82,16 @@
       "allOf": [
         {
           "if": {"properties":{"type":{"enum":["job","human"]}}},
-          "else": {"properties":{"inputs":false,"outputs":false,"results":false}}
+          "else": {"if": {"properties":{"type":{"const":"message"}}}, "then": {"properties":{"inputs":false}}, "else": {"properties":{"inputs":false,"outputs":false,"results":false}}}
+        },
+        {
+          "if": {"properties":{"type":{"const":"message"}}},
+          "then": {"required":["message","correlation"]},
+          "else": {"properties":{"message":false,"correlation":false}}
+        },
+        {
+          "if": {"properties":{"type":{"enum":["job","human"]}}},
+          "else": {"properties":{"timeout":false}}
         },
         {
           "if": {"properties":{"type":{"const":"human"}}},

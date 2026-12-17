@@ -55,6 +55,7 @@ const statuses: Record<string, string> = {
   human: "Awaiting approval",
   job: "Job ready",
   timer: "Timer",
+  message: "Awaiting message",
   incident: "Incident",
   retry: "Retry",
   completed: "Completed",

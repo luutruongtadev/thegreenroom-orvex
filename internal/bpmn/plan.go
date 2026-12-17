@@ -35,6 +35,13 @@ func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 	if key == "intermediateCatchEvent" {
 		current.Kind = "timer"
 	}
+	if key == "boundaryEvent" {
+		current.Kind = "boundaryTimer"
+		current.AttachedTo = attr(t, "", "attachedToRef")
+		if attr(t, "", "cancelActivity") == "false" {
+			return nil, fmt.Errorf("%s: only interrupting boundary timers are supported", id)
+		}
+	}
 	if key == "exclusiveGateway" {
 		current.Default = attr(t, "", "default")
 	}
@@ -72,6 +79,8 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 	var stack []xml.Name
 	var current *ir.Step
 	root := false
+	type message struct{ name, key string }
+	messages := map[string]message{}
 	for {
 		line, col := d.InputPos()
 		token, err := d.Token()
@@ -118,6 +127,23 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				if err := d.Skip(); err != nil {
 					return nil, err
 				}
+				continue
+			} else if depth == 1 && t.Name == (xml.Name{Space: model, Local: "message"}) {
+				var m struct {
+					Name string `xml:"name,attr"`
+					Ext  struct {
+						Subscription []struct {
+							Key string `xml:"correlationKey,attr"`
+						} `xml:"http://camunda.org/schema/zeebe/1.0 subscription"`
+					} `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL extensionElements"`
+				}
+				if err := d.DecodeElement(&m, &t); err != nil {
+					return nil, err
+				}
+				if id == "" || len(m.Ext.Subscription) != 1 {
+					return nil, fmt.Errorf("message %q requires an id and one zeebe:subscription", id)
+				}
+				messages[id] = message{strings.TrimSpace(m.Name), strings.TrimSpace(m.Ext.Subscription[0].Key)}
 				continue
 			} else if depth == 1 {
 				if key != "process" || t.Name.Space != model || id == "" || g.Process != "" {
@@ -198,7 +224,7 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				switch key {
 				case "sequenceFlow":
 					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "intermediateCatchEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway":
+				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway":
 					current, err = newStep(t, id)
 					if err != nil {
 						return nil, err
@@ -209,7 +235,15 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				default:
 					return nil, fmt.Errorf("%s: unsupported element %s", id, key)
 				}
-			} else if depth == 3 && current != nil && current.Kind == "timer" && t.Name == (xml.Name{Space: model, Local: "timerEventDefinition"}) && current.Seconds == 0 {
+			} else if depth == 3 && current != nil && current.Kind == "timer" && current.Seconds == 0 && t.Name == (xml.Name{Space: model, Local: "messageEventDefinition"}) {
+				// Resolved against definitions-level messages after parsing.
+				current.Kind = "message"
+				current.Message = "#" + attr(t, "", "messageRef")
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
+			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer") && t.Name == (xml.Name{Space: model, Local: "timerEventDefinition"}) && current.Seconds == 0 {
 				var timer struct {
 					Duration []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeDuration"`
 					Other    []struct{} `xml:",any"`
@@ -254,6 +288,17 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 			}
 			stack = append(stack, t.Name)
 		}
+	}
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		if n.Kind != "message" {
+			continue
+		}
+		m, ok := messages[strings.TrimPrefix(n.Message, "#")]
+		if !ok || m.name == "" || m.key == "" {
+			return nil, fmt.Errorf("%s: message reference needs a named message with a correlation key", n.ID)
+		}
+		n.Message, n.Correlation = m.name, m.key
 	}
 	return g, nil
 }

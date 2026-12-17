@@ -68,3 +68,12 @@ INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,lease,expires)
 ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS candidate_groups text[] NOT NULL DEFAULT '{}',
  ADD COLUMN IF NOT EXISTS candidate_users text[] NOT NULL DEFAULT '{}';
 ALTER TABLE orvex_members ADD COLUMN IF NOT EXISTS groups text[];
+
+-- Phase 5.12: message catch events wait with status message, the message name
+-- in worker and the expected correlation key.
+ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS correlation text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS orvex_wait_messages ON orvex_waits(tenant,worker,correlation) WHERE status='message';
+
+-- Phase 5.13: interrupting boundary timers on job and human waits.
+ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS deadline timestamptz;
+CREATE INDEX IF NOT EXISTS orvex_wait_deadline ON orvex_waits(deadline) WHERE deadline IS NOT NULL;

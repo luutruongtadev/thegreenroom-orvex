@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/google/uuid"
 	"time"
 
@@ -11,7 +12,8 @@ import (
 
 // Tick resumes a bounded batch of overdue timers, including those missed during downtime.
 func (e *Engine) Tick(ctx context.Context) error {
-	rows, err := e.db.Query(ctx, `SELECT tenant,id,step,revision,CASE WHEN status='job' THEN 'expire' ELSE 'wake' END AS action FROM orvex_waits WHERE tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked) AND ((status IN ('timer','retry') AND due<=now()) OR (status='job' AND expires<=now())) ORDER BY coalesce(due,expires) LIMIT 100`)
+	// Boundary deadlines win over lease expiry and retries of the same wait.
+	rows, err := e.db.Query(ctx, `SELECT tenant,id,step,revision,CASE WHEN deadline<=now() THEN 'timeout' WHEN status='job' THEN 'expire' ELSE 'wake' END AS action FROM orvex_waits WHERE tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked) AND ((status IN ('timer','retry') AND due<=now()) OR (status='job' AND expires<=now()) OR deadline<=now()) ORDER BY least(deadline,due,expires) LIMIT 100`)
 	if err != nil {
 		return err
 	}
@@ -161,4 +163,41 @@ func (e *Engine) WorkOne(ctx context.Context, t, worker string, handler func(con
 	c.Output = out
 	_, err = e.Complete(ctx, t, j.ID, c)
 	return true, err
+}
+
+// Message is published by an outside system to resume a waiting instance.
+type Message struct {
+	Name, CorrelationKey string
+	Variables            map[string]any
+}
+
+// ErrNoSubscription means no instance waits for the message and key. Orvex
+// does not buffer messages, so publishers should retry or record the miss.
+var ErrNoSubscription = errors.New("no instance waits for this message")
+
+// Correlate resumes the oldest wait for the message name and key. The
+// variables must match the results declared on the message step.
+func (e *Engine) Correlate(ctx context.Context, tenant string, m Message) (Instance, error) {
+	if m.Name == "" || m.CorrelationKey == "" {
+		return Instance{}, fmt.Errorf("name and correlationKey required")
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var id, step string
+		var revision int64
+		err := e.db.QueryRow(ctx, `SELECT w.id,w.step,w.revision FROM orvex_waits w JOIN orvex_instances i USING(tenant,id)
+ WHERE w.tenant=$1 AND w.status='message' AND w.worker=$2 AND w.correlation=$3 ORDER BY i.snapshot->>'At',w.id,w.step LIMIT 1`, tenant, m.Name, m.CorrelationKey).Scan(&id, &step, &revision)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Instance{}, ErrNoSubscription
+		}
+		if err != nil {
+			return Instance{}, err
+		}
+		i, err := e.change(ctx, tenant, Instance{ID: id}, "correlate", Command{Step: step, Revision: revision, Output: m.Variables})
+		// Another publisher may win the same wait; try the next match.
+		if errors.Is(err, ErrConflict) {
+			continue
+		}
+		return i, err
+	}
+	return Instance{}, ErrConflict
 }

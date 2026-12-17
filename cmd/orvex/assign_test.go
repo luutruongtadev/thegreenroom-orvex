@@ -118,4 +118,18 @@ spec:
 		t.Fatal(moved)
 	}
 	request(dave, "/instances/"+i.ID+"/complete", engine.Command{Step: "Approve", Revision: moved.Revision}, 200)
+
+	// Messages need the publisher role and never return process data.
+	src, err := os.ReadFile("../../examples/order-events.yaml")
+	check(err)
+	dep, err = e.Deploy(ctx, tenant, engine.Definition{Format: ".yaml", Source: string(src)})
+	check(err)
+	_, err = e.Start(ctx, tenant, engine.StartRequest{Deployment: dep, BusinessKey: "O", Variables: map[string]any{"orderId": "O-1"}})
+	check(err)
+	msg := engine.Message{Name: "payment-received", CorrelationKey: "O-1", Variables: map[string]any{"amount": 5}}
+	request(alice, "/messages", msg, 403)
+	if s := request(person("bus", "publisher"), "/messages", msg, 200); strings.Contains(s, "Variables") || !strings.Contains(s, `"BusinessKey":"O"`) {
+		t.Fatal(s)
+	}
+	request(person("bus", "publisher"), "/messages", msg, 404)
 }

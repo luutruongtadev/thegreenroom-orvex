@@ -56,6 +56,12 @@ func Scope(src Source, types map[string]string, at string) ([]Variable, error) {
 		preds[e.Target] = append(preds[e.Target], e.Source)
 		next[e.Source] = append(next[e.Source], e.Target)
 	}
+	for id, s := range nodes {
+		if s.Kind == "boundaryTimer" && nodes[s.AttachedTo] != nil {
+			preds[id] = append(preds[id], s.AttachedTo)
+			next[s.AttachedTo] = append(next[s.AttachedTo], id)
+		}
+	}
 	order, waiting := []string{}, map[string]int{}
 	for _, n := range g.Nodes {
 		waiting[n.ID] = len(preds[n.ID])
@@ -88,6 +94,13 @@ func Scope(src Source, types map[string]string, at string) ([]Variable, error) {
 	for _, id := range order {
 		m, p := writers{}, writers{}
 		join := nodes[id].Kind == "parallelGateway" && len(preds[id]) > 1
+		if b := nodes[id]; b.Kind == "boundaryTimer" && must[b.AttachedTo] != nil {
+			// The interrupted task wrote nothing, so the timer path sees
+			// only what was available when the task started.
+			must[id], may[id] = maps.Clone(must[b.AttachedTo]), maps.Clone(may[b.AttachedTo])
+			out[id] = [2]writers{must[id], may[id]}
+			continue
+		}
 		for i, pred := range preds[id] {
 			o := out[pred]
 			for k, w := range o[1] {

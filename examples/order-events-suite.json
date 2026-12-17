@@ -1,0 +1,8 @@
+{
+  "mocks": {
+    "payment-received": {"seconds": 3600, "output": {"amount": 120}},
+    "Approve": {"seconds": 172800, "output": {"approved": true}},
+    "Escalate": {"seconds": 600}
+  },
+  "cases": [{"id": "late-approval", "variables": {"orderId": "O-1"}}]
+}

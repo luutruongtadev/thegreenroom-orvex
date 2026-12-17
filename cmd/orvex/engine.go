@@ -79,7 +79,7 @@ func respond(c *gin.Context, v any, err error) {
 		code = 429
 	case errors.Is(err, engine.ErrConflict):
 		code = 409
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, engine.ErrNoSubscription):
 		code = 404
 	}
 	c.JSON(code, gin.H{"error": err.Error()})
@@ -178,6 +178,14 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 			respond(c, redact(c, v), err)
 		})
 	}
+	// Publishers resume message waits. The response omits process data.
+	g.POST("/messages", role("publisher"), post(func(ctx context.Context, t, _ string, m engine.Message) (gin.H, error) {
+		i, err := e.Correlate(ctx, t, m)
+		if err != nil {
+			return nil, err
+		}
+		return gin.H{"ID": i.ID, "BusinessKey": i.BusinessKey, "Process": i.Process, "Version": i.Version, "Revision": i.Revision, "Status": i.Status}, nil
+	}))
 	g.GET("/me", func(c *gin.Context) {
 		subject, groups := engine.Caller(c.Request.Context())
 		roles, _ := c.Get("roles")

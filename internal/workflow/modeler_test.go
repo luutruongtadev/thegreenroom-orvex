@@ -86,10 +86,66 @@ func TestCandidates(t *testing.T) {
 			t.Fatal(n)
 		}
 	}
-	for _, bad := range []string{"candidateGroups: finance", "candidateGroups: []", "candidateGroups: [1]"} {
-		y := "apiVersion: orvex/v1\nkind: Workflow\nmetadata: {id: P}\nspec:\n  start: T\n  steps:\n    T: {type: human, " + bad + ", next: E}\n    E: {type: end}\n"
+	for _, bad := range []string{"candidateGroups: finance", "candidateGroups: []", "candidateGroups: [1]", "type: message, message: m, correlation: k, timeout: {seconds: 1, next: E}"} {
+		y := "apiVersion: orvex/v1\nkind: Workflow\nmetadata: {id: P}\nspec:\n  start: T\n  steps:\n    T: {" + strings.Replace("type: human, "+bad, "type: human, type: message", "type: message", 1) + ", next: E}\n    E: {type: end}\n"
 		if _, err := Parse(strings.NewReader(y), ".yaml"); err == nil {
 			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+func TestMessageBPMN(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="x">
+<message id="M1" name="payment-received"><extensionElements><zeebe:subscription correlationKey="= orderId"/></extensionElements></message>
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="W"/>
+<intermediateCatchEvent id="W"><messageEventDefinition id="D" messageRef="M1"/></intermediateCatchEvent>
+<sequenceFlow id="b" sourceRef="W" targetRef="E"/><endEvent id="E"/></process></definitions>`
+	g, err := Parse(strings.NewReader(src), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := Native(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(model)
+	if !strings.Contains(string(data), `"W":{"correlation":"= orderId","message":"payment-received","next":"E","type":"message"}`) {
+		t.Fatal(string(data))
+	}
+	if _, err := Parse(strings.NewReader(strings.Replace(src, `messageRef="M1"`, `messageRef="M2"`, 1)), ".bpmn"); err == nil {
+		t.Fatal("accepted unknown message")
+	}
+}
+
+func TestBoundaryBPMN(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="x">
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="T"/>
+<userTask id="T"/><boundaryEvent id="B" attachedToRef="T"><timerEventDefinition><timeDuration>PT60S</timeDuration></timerEventDefinition></boundaryEvent>
+<sequenceFlow id="b" sourceRef="T" targetRef="E"/><sequenceFlow id="c" sourceRef="B" targetRef="X"/><endEvent id="E"/><endEvent id="X"/></process></definitions>`
+	g, err := Parse(strings.NewReader(src), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := Native(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(model)
+	if !strings.Contains(string(data), `"T":{"next":"E","timeout":{"next":"X","seconds":60},"type":"human"}`) {
+		t.Fatal(string(data))
+	}
+	if _, err := Parse(bytes.NewReader(data), ".json"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`attachedToRef="T"`, `attachedToRef="S"`} {
+		s := strings.Replace(src, `attachedToRef="T"`, bad+` cancelActivity="false"`, 1)
+		if bad == `attachedToRef="S"` {
+			s = strings.Replace(src, `attachedToRef="T"`, bad, 1)
+		}
+		if g, err := Parse(strings.NewReader(s), ".bpmn"); err == nil {
+			if _, err = g.Topology(); err == nil {
+				t.Fatal("accepted", bad)
+			}
 		}
 	}
 }

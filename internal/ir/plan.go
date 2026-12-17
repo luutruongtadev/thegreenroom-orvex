@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 )
@@ -26,6 +27,14 @@ type Step struct {
 	Next    []string
 	Seconds int64  `json:",omitempty"`
 	Default string `json:"-"`
+	// Message and Correlation describe a message catch event. Correlation is
+	// a variable path whose value must equal the published correlation key.
+	Message     string `json:",omitempty"`
+	Correlation string `json:",omitempty"`
+	// AttachedTo names the task an interrupting boundaryTimer belongs to.
+	// Compile sets Boundary on that task. Boundaries never appear in Next.
+	AttachedTo string `json:",omitempty"`
+	Boundary   string `json:",omitempty"`
 }
 
 type Plan struct {
@@ -66,7 +75,22 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 			start = n.ID
 		}
 		n.Next = nil
+		n.Boundary = ""
 		nodes[n.ID] = &n
+	}
+	for _, n := range nodes {
+		if n.Kind != "boundaryTimer" {
+			continue
+		}
+		task := nodes[n.AttachedTo]
+		// BPMN only attaches boundary events to activities, not to events.
+		if task == nil || (task.Kind != "userTask" && task.Kind != "serviceTask") {
+			return nil, fmt.Errorf("%s: boundary timer must attach to a job or human step", n.ID)
+		}
+		if task.Boundary != "" {
+			return nil, fmt.Errorf("%s: only one boundary timer per step", task.ID)
+		}
+		task.Boundary = n.ID
 	}
 
 	if start == "" {
@@ -85,6 +109,11 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 		src.Next = append(src.Next, e.Target)
 		incoming[e.Target]++
 	}
+	for _, n := range nodes {
+		if n.Kind == "boundaryTimer" {
+			incoming[n.ID]++
+		}
+	}
 	for _, node := range g.Nodes {
 		n := nodes[node.ID]
 		in, out := incoming[n.ID], len(n.Next)
@@ -94,9 +123,11 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 			valid = in == 0 && out == 1
 		case "endEvent":
 			valid = in == 1 && out == 0
-		case "task", "userTask", "serviceTask":
+		case "task", "userTask", "serviceTask", "message":
 		case "timer":
 			valid = verify && valid && n.Seconds > 0
+		case "boundaryTimer":
+			valid = valid && n.Seconds > 0
 		case "exclusiveGateway":
 			valid = verify && in > 0 && out > 0
 		case "parallelGateway":
@@ -110,7 +141,11 @@ func (g *Workflow) plan(verify bool) (*Plan, error) {
 	}
 	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}}
 	for i := 0; i < len(p.Steps); i++ {
-		for _, id := range p.Steps[i].Next {
+		next := p.Steps[i].Next
+		if b := p.Steps[i].Boundary; b != "" {
+			next = append(slices.Clone(next), b)
+		}
+		for _, id := range next {
 			incoming[id]--
 			if incoming[id] == 0 {
 				p.Steps = append(p.Steps, nodes[id])

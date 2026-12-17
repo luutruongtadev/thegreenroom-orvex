@@ -49,9 +49,11 @@ type Instance struct {
 	Waits                 []Wait
 	Arrivals              map[string]int
 	Handled, Assignee     string
-	CandidateGroups       []string `json:",omitempty"`
-	CandidateUsers        []string `json:",omitempty"`
-	Claimed               bool     `json:",omitempty"`
+	CandidateGroups       []string   `json:",omitempty"`
+	CandidateUsers        []string   `json:",omitempty"`
+	Claimed               bool       `json:",omitempty"`
+	Correlation           string     `json:",omitempty"`
+	Deadline              *time.Time `json:",omitempty"`
 	Input                 map[string]any
 	Form                  map[string]string
 	Actor                 string
@@ -256,6 +258,9 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			if action == "complete" && i.Status != "human" && i.Status != "job" {
 				return ErrConflict
 			}
+			if (action == "correlate") != (i.Status == "message") && (action == "correlate" || action == "complete") {
+				return ErrConflict
+			}
 		}
 		var now time.Time
 		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
@@ -312,7 +317,8 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			i.Branches = nil
 			i.Form = nil
 			i.Assignee = ""
-			i.CandidateGroups, i.CandidateUsers, i.Claimed = nil, nil, false
+			i.CandidateGroups, i.CandidateUsers, i.Claimed, i.Correlation = nil, nil, false, ""
+			i.Deadline = nil
 			i.Input = nil
 			i.Status = "cancelled"
 			i.Worker = ""
@@ -329,6 +335,9 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				return err
 			}
 			if action == "wake" && (i.Due == nil || now.Before(*i.Due)) {
+				return ErrConflict
+			}
+			if action == "timeout" && (i.Deadline == nil || now.Before(*i.Deadline)) {
 				return ErrConflict
 			}
 			if policy, ok := e.policies[tenant]; ok && action == "start" {

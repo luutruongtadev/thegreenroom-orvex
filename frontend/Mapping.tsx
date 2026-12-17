@@ -314,11 +314,17 @@ export function Mapping({
           </small>
         </>
       )}
-      {rows("Inputs", b.inputs, b.setInputs, "path")}
-      <details open>
-        <summary>Input preview</summary>
-        <pre>{JSON.stringify(b.inputs.length ? preview : vars, null, 2)}</pre>
-      </details>
+      {bo.$type !== "bpmn:IntermediateCatchEvent" && (
+        <>
+          {rows("Inputs", b.inputs, b.setInputs, "path")}
+          <details open>
+            <summary>Input preview</summary>
+            <pre>
+              {JSON.stringify(b.inputs.length ? preview : vars, null, 2)}
+            </pre>
+          </details>
+        </>
+      )}
       {simulated?.[bo.id] !== undefined && (
         <details open>
           <summary>Simulated input</summary>
@@ -326,7 +332,11 @@ export function Mapping({
         </details>
       )}
       {rows(
-        b.field === "form" ? "Form fields" : "Result types",
+        b.field === "form"
+          ? "Form fields"
+          : bo.$type === "bpmn:IntermediateCatchEvent"
+            ? "Payload types"
+            : "Result types",
         b.schema,
         b.setSchema,
       )}

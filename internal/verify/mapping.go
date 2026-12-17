@@ -7,6 +7,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -55,8 +56,16 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			}
 		}
 	}
-	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || s.Outputs != nil || s.Results != nil) {
+	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || (s.Kind != "message" && (s.Outputs != nil || s.Results != nil))) {
 		return fmt.Errorf("mapping requires a service or user task")
+	}
+	if s.Kind == "message" {
+		if s.Message == "" || len(s.Message) > 256 || strings.TrimSpace(s.Message) != s.Message {
+			return fmt.Errorf("invalid message name")
+		}
+		if t := types[source(s.Correlation)]; t != "string" && t != "int" {
+			return fmt.Errorf("correlation must reference a declared string or int, got %q", s.Correlation)
+		}
 	}
 	if strings.HasPrefix(s.Assignee, "=") && types[source(s.Assignee)] != "string" {
 		return fmt.Errorf("assignee must reference a string")
@@ -240,6 +249,10 @@ func Input(s *ir.Step, vars map[string]any) (map[string]any, string, error) {
 }
 func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
 	results := s.Results
+	// Message payloads come from outside callers, so only declared results pass.
+	if s.Kind == "message" && results == nil && len(raw) > 0 {
+		return nil, fmt.Errorf("%s: declare results for the message payload", s.ID)
+	}
 	if s.Form != nil {
 		results = s.Form
 		if len(raw) != len(results) {
@@ -385,6 +398,10 @@ func (p *Program) scopes() error {
 				writes[f.fork][k] = f.branch
 			}
 		}
+		// A boundary timer leaves the task in the task's own scope.
+		if s.Boundary != "" {
+			scopes[s.Boundary] = append(scopes[s.Boundary], path)
+		}
 		for i, next := range s.Next {
 			q := path
 			if s.Kind == "parallelGateway" && len(s.Next) > 1 {
@@ -394,4 +411,19 @@ func (p *Program) scopes() error {
 		}
 	}
 	return nil
+}
+
+// Correlation returns the key a message must carry to reach this wait.
+// Integers use their decimal form so publishers can send either type.
+func Correlation(s *ir.Step, vars map[string]any) (string, error) {
+	v, _ := lookup(vars, source(s.Correlation))
+	switch x := v.(type) {
+	case string:
+		if x != "" {
+			return x, nil
+		}
+	case int64:
+		return strconv.FormatInt(x, 10), nil
+	}
+	return "", fmt.Errorf("%s: missing correlation key %s", s.ID, s.Correlation)
 }

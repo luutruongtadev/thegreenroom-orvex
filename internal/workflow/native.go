@@ -137,10 +137,10 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout")
 	if err != nil {
 		return err
 	}
@@ -176,6 +176,14 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 			*dst = append(*dst, item.Value)
 		}
 	}
+	if step.Kind == "message" {
+		if !isString(f["message"]) || !isString(f["correlation"]) {
+			return fmt.Errorf("message and correlation required")
+		}
+		step.Message, step.Correlation = f["message"].Value, f["correlation"].Value
+	} else if f["message"] != nil || f["correlation"] != nil {
+		return fmt.Errorf("message and correlation require type message")
+	}
 	if v := f["seconds"]; v != nil || step.Kind == "timer" {
 		if step.Kind != "timer" || v == nil || v.Tag != "!!int" {
 			return fmt.Errorf("seconds required only for timer")
@@ -206,6 +214,26 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		return fmt.Errorf("worker and retries require job")
 	}
 	g.Nodes = append(g.Nodes, step)
+	// timeout becomes an interrupting boundary timer named <step>.timeout.
+	if v := f["timeout"]; v != nil {
+		if step.Kind != "serviceTask" && step.Kind != "userTask" {
+			return fmt.Errorf("timeout requires job or human")
+		}
+		t, err := mapping(v, "timeout", "seconds", "next")
+		if err != nil {
+			return err
+		}
+		var seconds int64
+		if n := t["seconds"]; n != nil && n.Tag == "!!int" {
+			seconds, _ = strconv.ParseInt(n.Value, 10, 32)
+		}
+		if seconds <= 0 || !isString(t["next"]) {
+			return fmt.Errorf("timeout requires positive seconds and next")
+		}
+		b := id + ".timeout"
+		g.Nodes = append(g.Nodes, ir.Step{ID: b, Kind: "boundaryTimer", AttachedTo: id, Seconds: seconds})
+		g.Edges = append(g.Edges, ir.Edge{ID: b + ".next", Source: b, Target: t["next"].Value})
+	}
 	if routes := f["routes"]; routes != nil {
 		if step.Kind != "exclusiveGateway" || f["next"] != nil || f["when"] != nil || routes.Kind != yaml.SequenceNode || len(routes.Content) < 2 {
 			return fmt.Errorf("choice requires at least two routes and no next/when")

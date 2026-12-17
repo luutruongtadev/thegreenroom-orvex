@@ -118,3 +118,88 @@ func TestCandidateValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageVerify(t *testing.T) {
+	y := `apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Order}
+spec:
+  variables: {orderId: string, paid: int}
+  start: Paid
+  steps:
+    Paid: {type: message, message: payment-received, correlation: orderId, results: {amount: int}, outputs: {paid: amount}, next: Done}
+    Done: {type: end}
+`
+	src := Source{".yaml", y}
+	suite := Suite{Mocks: map[string]Mock{"payment-received": {Seconds: 5, Output: map[string]any{"amount": int64(7)}}}, Cases: []Case{{ID: "a", Variables: map[string]any{"orderId": "O"}}}}
+	r, err := Compare(context.Background(), Request{src, src, suite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := r.Cases[0].After; c.Now != 5 || c.Variables["paid"] != int64(7) {
+		t.Fatal(c)
+	}
+	suite.Mocks = nil
+	if _, err = Compare(context.Background(), Request{src, src, suite}); err == nil || !strings.Contains(err.Error(), "missing mock for message") {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"correlation: missing", "correlation: paid, results: {amount: int}"} {
+		s := strings.Replace(y, "correlation: orderId, results: {amount: int}", bad, 1)
+		if _, err := Compile(Source{".yaml", s}, map[string]string{"paid": "bool"}); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+const escalation = `apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Escalate}
+spec:
+  variables: {approved: bool}
+  start: Review
+  steps:
+    Review:
+      type: human
+      form: {approved: bool}
+      timeout: {seconds: 3600, next: Escalate}
+      next: Merge
+    Escalate: {type: human, next: Merge}
+    Merge: {type: choice, next: Done}
+    Done: {type: end}
+`
+
+func TestBoundaryTimerVerify(t *testing.T) {
+	src := Source{".yaml", escalation}
+	run := func(seconds int64) Trace {
+		t.Helper()
+		suite := Suite{Mocks: map[string]Mock{"Review": {Seconds: seconds, Output: map[string]any{"approved": true}}, "Escalate": {Seconds: 60}}, Cases: []Case{{ID: "a"}}}
+		r, err := Compare(context.Background(), Request{src, src, suite})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Cases[0].After
+	}
+	fast := run(3600)
+	if strings.Join(fast.Path, ",") != "__start,Review,Merge,Done" || fast.Variables["approved"] != true || fast.Now != 3600 {
+		t.Fatal(fast)
+	}
+	slow := run(7200)
+	if strings.Join(slow.Path, ",") != "__start,Review,Review.timeout,Escalate,Merge,Done" || slow.Variables["approved"] != nil || slow.Now != 3660 {
+		t.Fatal(slow)
+	}
+	scope, err := Scope(src, nil, "Escalate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scope[0].Path != "approved" || scope[0].Status != "elsewhere" {
+		t.Fatal(scope)
+	}
+	for _, bad := range []string{"timeout: {seconds: 0, next: Escalate}", "timeout: {next: Escalate}", "timeout: {seconds: 5}"} {
+		if _, err := Compile(Source{".yaml", strings.Replace(escalation, "timeout: {seconds: 3600, next: Escalate}", bad, 1)}, nil); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	if _, err := Compile(Source{".yaml", strings.Replace(escalation, "Escalate: {type: human", "Escalate: {type: human, timeout: {seconds: 1, next: Review}", 1)}, nil); err == nil {
+		t.Fatal("accepted a cycle through a timer")
+	}
+}

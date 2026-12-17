@@ -58,15 +58,18 @@ func (e *Engine) Replay(ctx context.Context, t, id string) (int, error) {
 		if i.Revision != prev.Revision+1 {
 			return count, fmt.Errorf("history gap at %d", i.Revision)
 		}
-		if i.Action == "complete" || i.Action == "wake" {
+		if i.Action == "complete" || i.Action == "wake" || i.Action == "correlate" || i.Action == "timeout" {
 			if err := prev.focus(i.Handled, prev.Revision); err != nil {
 				return count, err
 			}
 		}
-		if i.Action == "start" || i.Action == "complete" || (i.Action == "wake" && prev.Status == "timer") {
+		if i.Action == "start" || i.Action == "complete" || i.Action == "correlate" || i.Action == "timeout" || (i.Action == "wake" && prev.Status == "timer") {
 			prev.Variables = maps.Clone(i.Variables)
 			prev.Branches = maps.Clone(i.Branches)
 			prev.Action = "replay"
+			if i.Action == "timeout" {
+				prev.Action = "timeout"
+			}
 			var input map[string]any
 			if i.Action == "start" {
 				input = i.Variables

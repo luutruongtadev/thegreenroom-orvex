@@ -24,7 +24,15 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 	for _, edge := range g.Edges {
 		outgoing[edge.Source] = append(outgoing[edge.Source], edge)
 	}
+	byID := map[string]*ir.Step{}
 	for _, n := range p.Steps {
+		byID[n.ID] = n
+	}
+	for _, n := range p.Steps {
+		// Boundary timers fold into the task's timeout field.
+		if n.Kind == "boundaryTimer" {
+			continue
+		}
 		var kind string
 		for k, v := range kinds {
 			if n.Kind == v {
@@ -49,6 +57,15 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 		}
 		if n.CandidateUsers != nil {
 			step["candidateUsers"] = n.CandidateUsers
+		}
+		if b := byID[n.Boundary]; b != nil {
+			if len(outgoing[b.ID]) != 1 {
+				return nil, fmt.Errorf("%s: boundary timer needs one outgoing flow", b.ID)
+			}
+			step["timeout"] = map[string]any{"seconds": b.Seconds, "next": outgoing[b.ID][0].Target}
+		}
+		if kind == "message" {
+			step["message"], step["correlation"] = n.Message, n.Correlation
 		}
 		if n.Name != "" {
 			step["name"] = n.Name

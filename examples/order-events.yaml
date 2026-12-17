@@ -1,0 +1,30 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: OrderEvents}
+spec:
+  variables:
+    orderId: string
+    paid: int
+    approved: bool
+  start: Fork
+  steps:
+    Fork: {type: parallel, next: [Payment, Approve]}
+    Payment:
+      type: message
+      name: Payment received
+      message: payment-received
+      correlation: "= orderId"
+      results: {amount: int}
+      outputs: {paid: amount}
+      next: Join
+    Approve:
+      type: human
+      name: Approve order
+      candidateGroups: [sales]
+      form: {approved: bool}
+      timeout: {seconds: 86400, next: Escalate}
+      next: Approved
+    Escalate: {type: human, name: Manager decision, candidateGroups: [managers], next: Approved}
+    Approved: {type: choice, next: Join}
+    Join: {type: parallel, next: Done}
+    Done: {type: end}

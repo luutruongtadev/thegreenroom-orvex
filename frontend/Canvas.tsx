@@ -218,11 +218,19 @@ function Properties({
 }) {
   const bo = node.businessObject;
   const binding = useBinding(bo);
-  const bindable = [
-    "bpmn:Process",
-    "bpmn:UserTask",
-    "bpmn:ServiceTask",
-  ].includes(bo.$type);
+  const message = bo.eventDefinitions?.find(
+    (x: { $type: string }) => x.$type === "bpmn:MessageEventDefinition",
+  );
+  const catcher = bo.$type === "bpmn:IntermediateCatchEvent" && !!message;
+  const subscription = message?.messageRef?.extensionElements?.values?.find(
+    (v: { $type: string }) => v.$type === "zeebe:Subscription",
+  );
+  const [correlation, correlate] = useState<string>(
+    subscription?.correlationKey || "",
+  );
+  const bindable =
+    catcher ||
+    ["bpmn:Process", "bpmn:UserTask", "bpmn:ServiceTask"].includes(bo.$type);
   const worker = bo.extensionElements?.values?.find(
     (v: { $type: string }) => v.$type === "zeebe:TaskDefinition",
   );
@@ -310,6 +318,30 @@ function Properties({
         : undefined;
       props.extensionElements = writeBinding(bo, binding, moddle, w);
     }
+    if (catcher) {
+      const name = String(data.get("message")).trim();
+      if (!name || !correlation.trim())
+        throw Error("Message name and correlation key are required");
+      // Messages live in definitions; reuse the referenced one or add one.
+      let ref = message.messageRef;
+      if (!ref) {
+        const definitions = model.getDefinitions();
+        ref = moddle.create("bpmn:Message", { id: "Message_" + id });
+        ref.$parent = definitions;
+        definitions.rootElements.push(ref);
+        modeling.updateModdleProperties(node, message, { messageRef: ref });
+      }
+      const sub = moddle.create("zeebe:Subscription", {
+        correlationKey: correlation.trim(),
+      });
+      const ext = moddle.create("bpmn:ExtensionElements", { values: [sub] });
+      sub.$parent = ext;
+      ext.$parent = ref;
+      modeling.updateModdleProperties(node, ref, {
+        name,
+        extensionElements: ext,
+      });
+    }
     if (data.has("seconds")) {
       const timeDuration = moddle.create("bpmn:FormalExpression", {
         body: "PT" + data.get("seconds") + "S",
@@ -387,21 +419,52 @@ function Properties({
           scope={context}
         />
       )}
-      {timer && bo.$type === "bpmn:IntermediateCatchEvent" && (
-        <label>
-          Duration (seconds)
-          <input
-            type="number"
-            min="1"
-            max="2147483647"
-            name="seconds"
-            required
-            defaultValue={
-              timer.timeDuration?.body?.match(/^PT(\d+)S$/)?.[1] || ""
-            }
-          />
-        </label>
+      {catcher && (
+        <>
+          <label>
+            Message name
+            <input
+              name="message"
+              required
+              placeholder="payment-received"
+              defaultValue={message.messageRef?.name || ""}
+            />
+          </label>
+          <label>
+            Correlation key
+            <OrvexExpressionEditor
+              label="Correlation key"
+              mode="path"
+              placeholder="= orderId"
+              scope={context}
+              value={correlation}
+              onChange={correlate}
+            />
+          </label>
+          <small className="exprNote">
+            POST /messages with this name and the key&apos;s value resumes the
+            instance. Declare Result types for the payload.
+          </small>
+        </>
       )}
+      {timer &&
+        ["bpmn:IntermediateCatchEvent", "bpmn:BoundaryEvent"].includes(
+          bo.$type,
+        ) && (
+          <label>
+            Duration (seconds)
+            <input
+              type="number"
+              min="1"
+              max="2147483647"
+              name="seconds"
+              required
+              defaultValue={
+                timer.timeDuration?.body?.match(/^PT(\d+)S$/)?.[1] || ""
+              }
+            />
+          </label>
+        )}
       {flow && (
         <>
           <label>

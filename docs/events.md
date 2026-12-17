@@ -1,0 +1,62 @@
+# Message và boundary timer · Phase 5.12–5.13
+
+Mục [Các mức tương thích](roadmap.md#các-mức-tương-thích) ưu tiên ghép message với instance và boundary timer sau parallel gateway. Cả hai chạy giống nhau trong Verify và Engine, có Replay và hiển thị trong Modeler.
+
+![Boundary timer trên task Approve order](screenshots/events.png)
+
+Mẫu [order-events.yaml](../examples/order-events.yaml) chờ thanh toán song song với bước duyệt. Nếu sau 24 giờ chưa duyệt, task bị ngắt và chuyển sang Manager decision.
+
+```sh
+./orvex verify examples/order-events.yaml examples/order-events.yaml examples/order-events-suite.json
+```
+
+Ca `late-approval` đi qua `Approve.timeout → Escalate` và kết thúc ở giây 87000. Message đến sau 3600 giây và ghi `paid = 120`.
+
+## Message catch event · 5.12
+
+```yaml
+Payment:
+  type: message
+  message: payment-received
+  correlation: "= orderId"
+  results: {amount: int}
+  outputs: {paid: amount}
+  next: Join
+```
+
+- `correlation` là đường dẫn tới biến `string` hoặc `int` đã khai báo. Khi tới bước này, Engine lưu giá trị của biến làm khóa. Số nguyên được so theo dạng thập phân. Thiếu giá trị thì lệnh start hoặc complete trước đó bị từ chối.
+- Payload phải khai báo trong `results`, ghi về process qua `outputs` như với task. Message không khai báo results thì chỉ nhận payload rỗng.
+- BPMN dùng `intermediateCatchEvent` với `messageEventDefinition messageRef`. Phần tử `message` ở cấp definitions mang `name` và `zeebe:subscription correlationKey`, giống Camunda 8. Trong Modeler, chọn event để sửa **Message name**, **Correlation key** và **Payload types**.
+- Verify cần mock theo tên message: `{"payment-received": {"seconds": 3600, "output": {"amount": 120}}}`. `seconds` là thời điểm message đến trên đồng hồ ảo.
+
+Gửi message bằng quyền `publisher`:
+
+```sh
+curl -X POST http://127.0.0.1:8788/api/v1/tenants/demo/messages \
+  -H 'Content-Type: application/json' \
+  -d '{"Name":"payment-received","CorrelationKey":"O-7","Variables":{"amount":120}}'
+```
+
+HTTP 200 trả ID, BusinessKey, Revision và Status của instance, không kèm dữ liệu process. HTTP 404 nghĩa là không có instance nào đang chờ. Orvex **không lưu đệm message**. Nếu message có thể đến trước khi instance tới bước chờ, bên gửi phải thử lại hoặc ghi nhận lỗi. Mỗi message chỉ ghép với một wait, ưu tiên instance cũ nhất. Gửi lại lần hai trả 404. Host nhúng Go gọi `engine.Correlate`.
+
+## Boundary timer · 5.13
+
+```yaml
+Approve:
+  type: human
+  form: {approved: bool}
+  timeout: {seconds: 86400, next: Escalate}
+  next: Approved
+```
+
+- `timeout` chỉ dùng cho `job` và `human`, tối đa một timer mỗi task. Timer luôn là loại interrupting. BPMN dùng `boundaryEvent attachedToRef` với `timerEventDefinition` dạng `PT<n>S`. Native đặt tên node là `<task>.timeout`. `cancelActivity="false"` bị từ chối.
+- Khi hết hạn, task bị hủy và không ghi output. Lease của job bị thu hồi, nên worker gửi kết quả muộn nhận 409. Nhánh timer chỉ thấy các biến có trước khi task bắt đầu.
+- Verify chọn nhánh timer khi thời gian mock **lớn hơn** timeout. Hoàn thành đúng bằng timeout vẫn tính là kịp.
+- Engine lưu deadline tuyệt đối trong `orvex_waits.deadline`. `Tick` xử lý timer quá hạn, kể cả timer bị lỡ trong lúc dịch vụ dừng. Timeline ghi thao tác `timeout`.
+- Nhánh bình thường và nhánh timer phải gộp lại bằng `choice` trước parallel join. Nếu nhánh timer đi thẳng vào join, Validate báo `unmatched join`.
+
+Chưa hỗ trợ timer non-interrupting, timer gắn vào message event, receive task, event-based gateway và lưu đệm message. Các phần này nên làm theo mẫu từ pilot thực tế.
+
+## Nâng cấp
+
+Engine tự thêm cột `correlation` và `deadline` vào `orvex_waits`. Định nghĩa cũ không bị ảnh hưởng. Sao lưu PostgreSQL và dừng replica cũ trước khi nâng cấp, như hướng dẫn trong [mapping.md](mapping.md#chạy-thật-và-nâng-cấp).

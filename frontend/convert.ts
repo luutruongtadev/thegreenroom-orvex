@@ -16,6 +16,10 @@ type Step = {
   assignee?: string;
   candidateGroups?: string[];
   candidateUsers?: string[];
+  message?: string;
+  correlation?: string;
+  timeout?: { seconds: number; next: string };
+  attachedTo?: string;
   type: string;
   name?: string;
   worker?: string;
@@ -41,6 +45,8 @@ const kinds: Record<string, string> = {
   parallel: "parallelGateway",
   choice: "exclusiveGateway",
   timer: "intermediateCatchEvent",
+  message: "intermediateCatchEvent",
+  boundary: "boundaryEvent",
 };
 const esc = (s: string) =>
   s
@@ -54,8 +60,25 @@ const esc = (s: string) =>
 export function encodeNative(model: Native, format: Format) {
   if (format === ".yaml") return YAML.stringify(model);
   if (format === ".json") return JSON.stringify(model, null, 2);
-  const steps = Object.entries(model.spec.steps);
-  const taken = new Set([model.metadata.id, ...Object.keys(model.spec.steps)]);
+  // A timeout becomes an interrupting boundary timer named <step>.timeout.
+  const steps = Object.entries(model.spec.steps).flatMap(
+    ([id, s]): [string, Step][] =>
+      s.timeout
+        ? [
+            [id, s],
+            [
+              id + ".timeout",
+              {
+                type: "boundary",
+                seconds: s.timeout.seconds,
+                next: s.timeout.next,
+                attachedTo: id,
+              },
+            ],
+          ]
+        : [[id, s]],
+  );
+  const taken = new Set([model.metadata.id, ...steps.map(([id]) => id)]);
   if (
     taken.size !== steps.length + 1 ||
     [...taken].some((id) => !/^[\p{L}_][\p{L}\p{N}_.-]*$/u.test(id))
@@ -112,6 +135,7 @@ export function encodeNative(model: Native, format: Format) {
     .map(([id, s]) => {
       const kind = kinds[s.type];
       let xml = "<" + kind + ' id="' + id + '"';
+      if (s.attachedTo) xml += ' attachedToRef="' + s.attachedTo + '"';
       if (s.name || s.type === "human" || s.type === "job")
         xml += ' name="' + esc(s.name || id) + '"';
       if (defaults.has(id)) xml += ' default="' + defaults.get(id) + '"';
@@ -157,16 +181,34 @@ export function encodeNative(model: Native, format: Format) {
         ext += props(s.form ? "form" : "results", s.form || s.results);
       if (ext) xml += "<extensionElements>" + ext + "</extensionElements>";
       xml += incoming.get(id)! + outgoing.get(id)!;
-      if (s.type === "timer")
+      if (s.type === "timer" || s.type === "boundary")
         xml +=
           '<timerEventDefinition><timeDuration xsi:type="tFormalExpression">PT' +
           s.seconds +
           "S</timeDuration></timerEventDefinition>";
+      if (s.type === "message")
+        xml += '<messageEventDefinition messageRef="Message_' + id + '"/>';
       return xml + "</" + kind + ">";
     })
     .join("");
+  // Each message step gets its own definitions-level message.
+  const messages = steps
+    .filter(([, s]) => s.type === "message")
+    .map(
+      ([id, s]) =>
+        '<message id="Message_' +
+        id +
+        '" name="' +
+        esc(s.message || "") +
+        '"><extensionElements><zeebe:subscription correlationKey="' +
+        esc(s.correlation || "") +
+        '"/></extensionElements></message>',
+    )
+    .join("");
   return (
-    '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:orvex"><process id="' +
+    '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:orvex">' +
+    messages +
+    '<process id="' +
     model.metadata.id +
     '" isExecutable="true">' +
     (model.spec.variables
