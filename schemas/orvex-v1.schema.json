@@ -51,6 +51,8 @@
         "outputs": {"$ref":"#/$defs/mapping"},
         "results": {"$ref":"#/$defs/types"},
         "assignee": {"$ref":"#/$defs/text"},
+        "candidateGroups": {"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","pattern":"^[^,=\\s]([^,=]*[^,=\\s])?$","maxLength":256}},
+        "candidateUsers": {"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","pattern":"^[^,=\\s]([^,=]*[^,=\\s])?$","maxLength":256}},
         "form": {"type":"object","minProperties":1,"additionalProperties":{"enum":["string","bool","int"]}},
         "worker": {"$ref": "#/$defs/text"},
         "retries": {"type": "integer", "minimum": 0, "maximum": 4294967295},
@@ -77,7 +79,7 @@
         },
         {
           "if": {"properties":{"type":{"const":"human"}}},
-          "else": {"properties":{"form":false,"assignee":false}}
+          "else": {"properties":{"form":false,"assignee":false,"candidateGroups":false,"candidateUsers":false}}
         },
         {
           "if": {"required":["outputs"]},

@@ -45,8 +45,15 @@ func overlap(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")
 }
 func checkBinding(s *ir.Step, types map[string]string) error {
-	if s.Kind != "userTask" && (s.Form != nil || s.Assignee != "") {
+	if s.Kind != "userTask" && (s.Form != nil || s.Assignee != "" || s.CandidateGroups != nil || s.CandidateUsers != nil) {
 		return fmt.Errorf("only user tasks support forms and assignment")
+	}
+	for _, names := range [][]string{s.CandidateGroups, s.CandidateUsers} {
+		for i, x := range names {
+			if x == "" || len(x) > 256 || x != strings.TrimSpace(x) || strings.ContainsAny(x, ",=") || slices.Contains(names[:i], x) {
+				return fmt.Errorf("invalid or duplicate candidate %q", x)
+			}
+		}
 	}
 	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || s.Outputs != nil || s.Results != nil) {
 		return fmt.Errorf("mapping requires a service or user task")

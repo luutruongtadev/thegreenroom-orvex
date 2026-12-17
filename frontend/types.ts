@@ -31,9 +31,28 @@ export type Run = {
   Started: string;
   Tokens: Token[];
 };
+export type Assignment = {
+  Step: string;
+  Status: string;
+  Revision: number;
+  Assignee?: string;
+  CandidateGroups?: string[] | null;
+  CandidateUsers?: string[] | null;
+  Claimed?: boolean;
+};
+export type Me = {
+  Subject: string;
+  Roles: string[] | null;
+  Groups: string[] | null;
+  Supervisor: boolean;
+};
 export type Snapshot = {
   Form?: Record<string, string>;
   Assignee?: string;
+  CandidateGroups?: string[] | null;
+  CandidateUsers?: string[] | null;
+  Claimed?: boolean;
+  Waits?: Assignment[] | null;
   Handled?: string;
   ID: string;
   Process: string;
@@ -54,6 +73,22 @@ export type Snapshot = {
   Path: string[];
 };
 export type Detail = Graph & { Instance: Snapshot; Tokens: Token[] };
+export function candidates(a: Assignment) {
+  return [...(a.CandidateGroups || []), ...(a.CandidateUsers || [])];
+}
+// Mirrors the engine: owners act, pooled or claimed tasks can be released,
+// and supervisors may release or reassign any user task.
+export function permissions(a: Assignment, me?: Me) {
+  const mine = !!me && !!a.Assignee && a.Assignee === me.Subject;
+  const pool = candidates(a).length > 0;
+  return {
+    mine,
+    claim: !!me?.Subject && !a.Assignee,
+    release: !!a.Assignee && (a.Claimed || pool) && (mine || !!me?.Supervisor),
+    assign: mine || !!me?.Supervisor,
+    complete: !a.Assignee || mine,
+  };
+}
 export function aggregate(tokens: Token[]) {
   const counts = new Map<string, Counts>();
   for (const t of tokens) {

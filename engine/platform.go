@@ -65,6 +65,30 @@ func (e *Engine) Definition(ctx context.Context, tenant string, version int64) (
 }
 
 type actorKey struct{}
+type groupsKey struct{}
+type supervisorKey struct{}
+type membership struct {
+	names []string
+	all   bool
+}
+
+// WithGroups sets the caller's candidate groups. all matches every group and
+// is meant only for local development.
+func WithGroups(ctx context.Context, groups []string, all bool) context.Context {
+	return context.WithValue(ctx, groupsKey{}, membership{groups, all})
+}
+
+// WithSupervisor lets the caller release or reassign any user task.
+func WithSupervisor(ctx context.Context) context.Context {
+	return context.WithValue(ctx, supervisorKey{}, true)
+}
+
+// Caller returns the subject and groups stored in ctx.
+func Caller(ctx context.Context) (string, []string) {
+	actor, _ := ctx.Value(actorKey{}).(string)
+	g, _ := ctx.Value(groupsKey{}).(membership)
+	return actor, g.names
+}
 
 func WithActor(ctx context.Context, subject string) context.Context {
 	return context.WithValue(ctx, actorKey{}, subject)

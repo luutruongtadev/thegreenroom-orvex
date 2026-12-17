@@ -22,7 +22,7 @@ func (e *Engine) Diagram(ctx context.Context, t, id string, humanOnly bool, step
 	if humanOnly || len(step) > 0 && step[0] != "" {
 		found := false
 		for _, w := range i.Waits {
-			if w.Status == "human" && canAct(ctx, w.Assignee) && (len(step) == 0 || step[0] == "" || step[0] == w.Step) {
+			if w.Status == "human" && eligible(ctx, w) && (len(step) == 0 || step[0] == "" || step[0] == w.Step) {
 				i, err = i.taskView(w.Step)
 				found = true
 				break

@@ -59,3 +59,37 @@ func TestTimerProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestCandidates(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="x">
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="T"/>
+<userTask id="T"><extensionElements><zeebe:assignmentDefinition candidateGroups="finance, audit" candidateUsers="carol"/></extensionElements></userTask>
+<sequenceFlow id="b" sourceRef="T" targetRef="E"/><endEvent id="E"/></process></definitions>`
+	g, err := Parse(strings.NewReader(src), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := Native(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(model)
+	if !strings.Contains(string(data), `"candidateGroups":["finance","audit"],"candidateUsers":["carol"]`) {
+		t.Fatal(string(data))
+	}
+	round, err := Parse(bytes.NewReader(data), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range round.Nodes {
+		if n.ID == "T" && (len(n.CandidateGroups) != 2 || n.CandidateUsers[0] != "carol") {
+			t.Fatal(n)
+		}
+	}
+	for _, bad := range []string{"candidateGroups: finance", "candidateGroups: []", "candidateGroups: [1]"} {
+		y := "apiVersion: orvex/v1\nkind: Workflow\nmetadata: {id: P}\nspec:\n  start: T\n  steps:\n    T: {type: human, " + bad + ", next: E}\n    E: {type: end}\n"
+		if _, err := Parse(strings.NewReader(y), ".yaml"); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}

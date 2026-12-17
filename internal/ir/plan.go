@@ -12,6 +12,9 @@ type Binding struct {
 	Results  map[string]string `json:"results,omitempty"`
 	Form     map[string]string `json:"form,omitempty"`
 	Assignee string            `json:"assignee,omitempty"`
+	// Candidates may see and claim an unassigned user task.
+	CandidateGroups []string `json:"candidateGroups,omitempty"`
+	CandidateUsers  []string `json:"candidateUsers,omitempty"`
 }
 type Step struct {
 	Binding

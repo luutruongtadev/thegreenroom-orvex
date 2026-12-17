@@ -105,3 +105,16 @@ spec:
 		t.Fatal(trace)
 	}
 }
+
+func TestCandidateValidation(t *testing.T) {
+	for _, step := range []string{
+		"{type: job, worker: w, candidateGroups: [a], next: E}",
+		"{type: human, candidateGroups: [a, a], next: E}",
+		`{type: human, candidateUsers: ["=x"], next: E}`,
+	} {
+		y := "apiVersion: orvex/v1\nkind: Workflow\nmetadata: {id: P}\nspec:\n  start: T\n  steps:\n    T: " + step + "\n    E: {type: end}\n"
+		if _, err := Compile(Source{".yaml", y}, nil); err == nil {
+			t.Fatal("accepted", step)
+		}
+	}
+}

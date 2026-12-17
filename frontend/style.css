@@ -661,3 +661,39 @@ summary {
   stroke: var(--teal) !important;
   stroke-width: 2.4px !important;
 }
+
+/* User task assignment */
+.assignment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  margin: 0 0 12px;
+  border: 1px solid var(--border);
+  background: #f7f9fc;
+}
+.assignment > span {
+  flex: 1 1 220px;
+}
+.assignment small {
+  display: block;
+  color: var(--muted);
+}
+.assignment form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.assignment input {
+  width: 150px;
+  padding: 6px 8px;
+}
+.inbox .taskView {
+  gap: 6px;
+  justify-content: flex-start;
+}
+.inbox .taskView button {
+  padding: 4px 10px;
+  font-size: 13px;
+}

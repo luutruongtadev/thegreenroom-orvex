@@ -17,6 +17,7 @@ type identity struct {
 	Subject string   `json:"sub"`
 	Tenant  string   `json:"tenant"`
 	Roles   []string `json:"roles"`
+	Groups  []string `json:"groups"`
 }
 
 type authenticate func(context.Context, string) (identity, error)
@@ -54,7 +55,8 @@ func identify(auth authenticate) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if auth == nil {
-			c.Request = c.Request.WithContext(engine.WithActor(c.Request.Context(), "dev"))
+			// Development mode belongs to every candidate group.
+			c.Request = c.Request.WithContext(engine.WithGroups(engine.WithActor(c.Request.Context(), "dev"), nil, true))
 			c.Set("platform", true)
 			return
 		}
@@ -83,12 +85,15 @@ func access(e *engine.Engine) gin.HandlerFunc {
 			deny(c)
 			return
 		}
-		roles, err := e.Roles(c.Request.Context(), c.Param("tenant"), user.Subject, user.Roles)
+		roles, groups, err := e.Access(c.Request.Context(), c.Param("tenant"), user.Subject, user.Roles, user.Groups)
 		if err != nil {
 			deny(c)
 			return
 		}
 		c.Set("roles", roles)
+		if _, ok := c.Get("identity"); ok {
+			c.Request = c.Request.WithContext(engine.WithGroups(c.Request.Context(), groups, false))
+		}
 	}
 }
 func deny(c *gin.Context) { c.AbortWithStatusJSON(403, gin.H{"error": "forbidden"}) }

@@ -22,7 +22,7 @@ Dữ liệu mẫu chỉ được tạo ở chế độ phát triển cho tenant 
 
 Cấu hình [OIDC](platform.md) và đặt ORVEX_PLATFORM_ADMINS thành danh sách giá trị sub phân cách bằng dấu phẩy, không có khoảng trắng. Chỉ cấp cho quản trị viên nền tảng tin cậy. Họ thấy mọi tenant, quản lý và mở khóa được tenant, mặc định có quyền admin trên mọi tenant. Quyền quản trị nền tảng chỉ thu hồi bằng cấu hình host và khởi động lại.
 
-Trong **Users & roles**, nhập sub chính xác, chọn quyền rồi lưu. Người dùng phải có token chứa tenant tương ứng. Nếu chưa có bản ghi, quyền lấy từ token. Khi đã lưu, danh sách trong database thay thế quyền token ở yêu cầu tiếp theo. Danh sách trống không cấp quyền. Disabled chặn truy cập nghiệp vụ. Quản lý tài khoản, đăng nhập và mật khẩu thuộc nhà cung cấp danh tính. Tenant admin không có quyền quản lý registry. Chế độ dev bỏ qua định danh nên cần OIDC để kiểm tra quyền người dùng thực.
+Trong **Users & roles**, nhập sub chính xác, chọn quyền rồi lưu. Người dùng phải có token chứa tenant tương ứng. Nếu chưa có bản ghi, quyền lấy từ token. Khi đã lưu, danh sách trong database thay thế quyền token ở yêu cầu tiếp theo. Danh sách trống không cấp quyền. Disabled chặn truy cập nghiệp vụ. Quản lý tài khoản, đăng nhập và mật khẩu thuộc nhà cung cấp danh tính. Tenant admin không có quyền quản lý registry. Ô Groups ghi đè claim `groups` của token và quyết định ai được nhận User Task, xem [tasks.md](tasks.md). Chế độ dev bỏ qua định danh nên cần OIDC để kiểm tra quyền người dùng thực.
 
 ## API
 

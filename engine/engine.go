@@ -49,6 +49,9 @@ type Instance struct {
 	Waits                 []Wait
 	Arrivals              map[string]int
 	Handled, Assignee     string
+	CandidateGroups       []string `json:",omitempty"`
+	CandidateUsers        []string `json:",omitempty"`
+	Claimed               bool     `json:",omitempty"`
 	Input                 map[string]any
 	Form                  map[string]string
 	Actor                 string
@@ -63,9 +66,10 @@ type Instance struct {
 	Due                                   *time.Time
 }
 type Command struct {
-	Lease, Reason, Step string
-	Revision            int64
-	Output              map[string]any
+	// Assignee is the new owner for AssignTask.
+	Lease, Reason, Step, Assignee string
+	Revision                      int64
+	Output                        map[string]any
 }
 
 func Open(ctx context.Context, url string) (*Engine, error) {
@@ -201,6 +205,23 @@ func (e *Engine) Start(ctx context.Context, tenant string, r StartRequest) (Inst
 func (e *Engine) Complete(ctx context.Context, tenant, id string, c Command) (Instance, error) {
 	return e.change(ctx, tenant, Instance{ID: id}, "complete", c)
 }
+
+// ClaimTask makes the caller the assignee of an unassigned user task it is
+// a candidate for. Pass Step and the task Revision.
+func (e *Engine) ClaimTask(ctx context.Context, tenant, id string, c Command) (Instance, error) {
+	return e.change(ctx, tenant, Instance{ID: id}, "claim", c)
+}
+
+// ReleaseTask returns a claimed or pooled task to its candidates.
+func (e *Engine) ReleaseTask(ctx context.Context, tenant, id string, c Command) (Instance, error) {
+	return e.change(ctx, tenant, Instance{ID: id}, "unclaim", c)
+}
+
+// AssignTask hands a task to c.Assignee. The current assignee may delegate.
+// A context from WithSupervisor may reassign any user task.
+func (e *Engine) AssignTask(ctx context.Context, tenant, id string, c Command) (Instance, error) {
+	return e.change(ctx, tenant, Instance{ID: id}, "assign", c)
+}
 func (e *Engine) Cancel(ctx context.Context, tenant, id string, revision int64) (Instance, error) {
 	return e.change(ctx, tenant, Instance{ID: id}, "cancel", Command{Revision: revision})
 }
@@ -229,7 +250,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			} else if err := i.focus(c.Step, c.Revision); err != nil {
 				return err
 			}
-			if action == "complete" && i.Status == "human" && (c.Lease != "" || !canAct(ctx, i.Assignee)) {
+			if action == "complete" && i.Status == "human" && (c.Lease != "" || !eligible(ctx, i.wait())) {
 				return ErrConflict
 			}
 			if action == "complete" && i.Status != "human" && i.Status != "job" {
@@ -274,6 +295,10 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				i.Status = "retry"
 				i.Due = &due
 			}
+		case "claim", "unclaim", "assign":
+			if err := i.reassign(ctx, action, c.Assignee); err != nil {
+				return err
+			}
 		case "resolve":
 			if i.Status != "incident" {
 				return ErrConflict
@@ -287,6 +312,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			i.Branches = nil
 			i.Form = nil
 			i.Assignee = ""
+			i.CandidateGroups, i.CandidateUsers, i.Claimed = nil, nil, false
 			i.Input = nil
 			i.Status = "cancelled"
 			i.Worker = ""

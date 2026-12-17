@@ -140,7 +140,7 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers")
 	if err != nil {
 		return err
 	}
@@ -160,6 +160,21 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 			return fmt.Errorf("invalid assignee")
 		}
 		step.Assignee = v.Value
+	}
+	for key, dst := range map[string]*[]string{"candidateGroups": &step.CandidateGroups, "candidateUsers": &step.CandidateUsers} {
+		v := f[key]
+		if v == nil {
+			continue
+		}
+		if v.Kind != yaml.SequenceNode || len(v.Content) == 0 {
+			return fmt.Errorf("%s must be a nonempty list", key)
+		}
+		for _, item := range v.Content {
+			if !isString(item) {
+				return fmt.Errorf("invalid %s entry", key)
+			}
+			*dst = append(*dst, item.Value)
+		}
 	}
 	if v := f["seconds"]; v != nil || step.Kind == "timer" {
 		if step.Kind != "timer" || v == nil || v.Tag != "!!int" {

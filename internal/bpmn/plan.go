@@ -156,8 +156,10 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				continue
 			} else if depth == 4 && current != nil && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "assignmentDefinition"}) && current.Assignee == "" {
 				current.Assignee = attr(t, "", "assignee")
-				if current.Assignee == "" {
-					return nil, fmt.Errorf("assignee required")
+				current.CandidateGroups = list(attr(t, "", "candidateGroups"))
+				current.CandidateUsers = list(attr(t, "", "candidateUsers"))
+				if current.Assignee == "" && current.CandidateGroups == nil && current.CandidateUsers == nil {
+					return nil, fmt.Errorf("assignee or candidates required")
 				}
 			} else if depth == 4 && current != nil && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "ioMapping"}) {
 				var io struct {
@@ -254,4 +256,15 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 		}
 	}
 	return g, nil
+}
+
+// list splits Zeebe's comma-separated candidate attributes.
+func list(v string) []string {
+	var out []string
+	for _, x := range strings.Split(v, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
 }

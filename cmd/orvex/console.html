@@ -32,8 +32,8 @@ article b{margin-right:auto}pre{background:#e9f1f3;padding:16px;overflow:auto}ou
 <label>Version limit<input name="versions" type="number" min="0" required></label>
 <label>Access<select name="locked"><option value="false">Active</option><option value="true">Locked</option></select></label>
 <button class="primary">Save settings</button></form><small>Zero means unlimited. Locking pauses workflow access and scheduled work.</small></details>
-<details id="users"><summary>Users &amp; roles</summary><p>Assign roles by OIDC subject. Saving replaces token roles for this tenant.</p>
-<form id="member"><div class="row"><input name="subject" required placeholder="OIDC subject"><label><span><input name="disabledUser" type="checkbox"> Disabled</span></label><button class="primary">Save user</button></div><div id="roles"></div></form>
+<details id="users"><summary>Users &amp; roles</summary><p>Assign roles by OIDC subject. Saving replaces token roles for this tenant. Groups decide who may claim user tasks. Leave Groups empty to use the token groups claim.</p>
+<form id="member"><div class="row"><input name="subject" required placeholder="OIDC subject"><input name="groups" placeholder="Groups, comma separated" aria-label="Candidate groups"><label><span><input name="disabledUser" type="checkbox"> Disabled</span></label><button class="primary">Save user</button></div><div id="roles"></div></form>
 <div id="members"></div></details>
 <section id="queues"><div class="row"><h2>Instances</h2><select id="queue" aria-label="Queue"><option value="human">Approvals</option><option>incident</option><option>retry</option><option>job</option><option>timer</option><option>completed</option><option>cancelled</option></select>
 <button id="refresh">Refresh</button></div><div id="rows"></div><pre hidden></pre></section>
@@ -69,6 +69,7 @@ function memberForm(m){
  const f=$('#member').elements
  f.subject.value=m.Subject
  f.disabledUser.checked=m.Disabled
+ f.groups.value=(m.Groups||[]).join(', ')
  for(const input of document.querySelectorAll('#roles input'))input.checked=m.Roles.includes(input.value)
 }
 async function load(id=picker.value||new URLSearchParams(location.search).get('tenant')){
@@ -107,7 +108,7 @@ async function load(id=picker.value||new URLSearchParams(location.search).get('t
  for(const m of members){
  const row=node($('#members'),'article','','row')
  node(row,'b',m.Subject)
- node(row,'small',m.Disabled?'Disabled':m.Roles.join(', ')||'No roles')
+ node(row,'small',m.Disabled?'Disabled':(m.Roles.join(', ')||'No roles')+(m.Groups?' · groups: '+(m.Groups.join(', ')||'none'):''))
  node(row,'button','Edit').onclick=()=>memberForm(m)
  }
  }
@@ -143,7 +144,8 @@ $('#edit').onsubmit=run(async()=>{
 })
 $('#member').onsubmit=run(async()=>{
  const f=$('#member').elements
- await request(endpoint()+'/members','PUT',{Subject:f.subject.value,Disabled:f.disabledUser.checked,Roles:[...document.querySelectorAll('#roles input:checked')].map(x=>x.value)})
+ const groups=f.groups.value.split(',').map(x=>x.trim()).filter(Boolean)
+ await request(endpoint()+'/members','PUT',{Subject:f.subject.value,Disabled:f.disabledUser.checked,Groups:groups.length?groups:null,Roles:[...document.querySelectorAll('#roles input:checked')].map(x=>x.value)})
  await load()
 })
 $('#jwt').oninput=()=>{

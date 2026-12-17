@@ -14,6 +14,8 @@ type Step = {
   form?: Fields;
   results?: Fields;
   assignee?: string;
+  candidateGroups?: string[];
+  candidateUsers?: string[];
   type: string;
   name?: string;
   worker?: string;
@@ -121,9 +123,17 @@ export function encodeNative(model: Native, format: Format) {
           (s.retries != null ? ' retries="' + s.retries + '"' : "") +
           "/>"
         : "";
-      if (s.assignee)
+      if (s.assignee || s.candidateGroups || s.candidateUsers)
         ext +=
-          '<zeebe:assignmentDefinition assignee="' + esc(s.assignee) + '"/>';
+          "<zeebe:assignmentDefinition" +
+          (s.assignee ? ' assignee="' + esc(s.assignee) + '"' : "") +
+          (s.candidateGroups
+            ? ' candidateGroups="' + esc(s.candidateGroups.join(",")) + '"'
+            : "") +
+          (s.candidateUsers
+            ? ' candidateUsers="' + esc(s.candidateUsers.join(",")) + '"'
+            : "") +
+          "/>";
       const rules = (tag: string, m?: Fields) =>
         Object.entries(m || {})
           .map(

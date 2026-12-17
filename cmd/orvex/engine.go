@@ -154,15 +154,34 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 			return
 		}
 		v, err := e.Complete(c.Request.Context(), c.Param("tenant"), c.Param("id"), input)
-		if !allowed(c, "operator") {
-			v.Branches = nil
-			v.Variables = nil
-			v.Waits = nil
-			v.Input = nil
-			v.Form = nil
-			v.Assignee = ""
-		}
-		respond(c, v, err)
+		respond(c, redact(c, v), err)
+	})
+	// Claim, release and reassign a user task. Operators supervise every task.
+	for action, fn := range map[string]func(context.Context, string, string, engine.Command) (engine.Instance, error){
+		"claim": e.ClaimTask, "unclaim": e.ReleaseTask, "assign": e.AssignTask,
+	} {
+		g.POST("/instances/:id/"+action, func(c *gin.Context) {
+			if !allowed(c, "approver") && !allowed(c, "operator") {
+				deny(c)
+				return
+			}
+			var input engine.Command
+			if err := decode(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10), &input); err != nil {
+				respond(c, nil, err)
+				return
+			}
+			ctx := c.Request.Context()
+			if allowed(c, "operator") {
+				ctx = engine.WithSupervisor(ctx)
+			}
+			v, err := fn(ctx, c.Param("tenant"), c.Param("id"), engine.Command{Step: input.Step, Revision: input.Revision, Assignee: input.Assignee})
+			respond(c, redact(c, v), err)
+		})
+	}
+	g.GET("/me", func(c *gin.Context) {
+		subject, groups := engine.Caller(c.Request.Context())
+		roles, _ := c.Get("roles")
+		respond(c, gin.H{"Subject": subject, "Roles": roles, "Groups": groups, "Supervisor": allowed(c, "operator")}, nil)
 	})
 	g.POST("/instances/:id/cancel", role("operator"), post(func(ctx context.Context, t, id string, c struct{ Revision int64 }) (engine.Instance, error) {
 		return e.Cancel(ctx, t, id, c.Revision)
@@ -196,4 +215,18 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	operate(router, g, e)
 	router.GET("/admin", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", console) })
 	return router
+}
+
+// redact hides process data from approvers, who only see their task view.
+func redact(c *gin.Context, v engine.Instance) engine.Instance {
+	if !allowed(c, "operator") {
+		v.Branches = nil
+		v.Variables = nil
+		v.Waits = nil
+		v.Input = nil
+		v.Form = nil
+		v.Assignee = ""
+		v.CandidateGroups, v.CandidateUsers = nil, nil
+	}
+	return v
 }

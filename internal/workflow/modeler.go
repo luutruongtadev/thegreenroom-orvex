@@ -44,6 +44,12 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 		if n.Assignee != "" {
 			step["assignee"] = n.Assignee
 		}
+		if n.CandidateGroups != nil {
+			step["candidateGroups"] = n.CandidateGroups
+		}
+		if n.CandidateUsers != nil {
+			step["candidateUsers"] = n.CandidateUsers
+		}
 		if n.Name != "" {
 			step["name"] = n.Name
 		}

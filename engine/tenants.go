@@ -28,6 +28,8 @@ type Member struct {
 	Subject  string
 	Roles    []string
 	Disabled bool
+	// Groups replaces the token groups claim when not nil.
+	Groups []string
 }
 
 func (e *Engine) SaveTenant(ctx context.Context, t Tenant, create bool) (Tenant, error) {
@@ -61,7 +63,7 @@ func (e *Engine) Tenants(ctx context.Context, only string) ([]Summary, error) {
 }
 
 func (e *Engine) Members(ctx context.Context, t string) ([]Member, error) {
-	rows, err := e.db.Query(ctx, "SELECT subject,roles,disabled FROM orvex_members WHERE tenant=$1 ORDER BY subject", t)
+	rows, err := e.db.Query(ctx, "SELECT subject,roles,disabled,groups FROM orvex_members WHERE tenant=$1 ORDER BY subject", t)
 	if err != nil {
 		return nil, err
 	}
@@ -79,27 +81,42 @@ func (e *Engine) SaveMember(ctx context.Context, t string, m Member) (Member, er
 			return m, fmt.Errorf("unknown role %q", r)
 		}
 	}
-	_, err := e.db.Exec(ctx, `INSERT INTO orvex_members(tenant,subject,roles,disabled) VALUES($1,$2,$3,$4)
- ON CONFLICT(tenant,subject) DO UPDATE SET roles=excluded.roles,disabled=excluded.disabled`, t, m.Subject, m.Roles, m.Disabled)
+	for i, g := range m.Groups {
+		if g == "" || len(g) > 256 || g != strings.TrimSpace(g) || strings.ContainsAny(g, ",=") || slices.Contains(m.Groups[:i], g) {
+			return m, fmt.Errorf("invalid or duplicate group %q", g)
+		}
+	}
+	_, err := e.db.Exec(ctx, `INSERT INTO orvex_members(tenant,subject,roles,disabled,groups) VALUES($1,$2,$3,$4,$5)
+ ON CONFLICT(tenant,subject) DO UPDATE SET roles=excluded.roles,disabled=excluded.disabled,groups=excluded.groups`, t, m.Subject, m.Roles, m.Disabled, m.Groups)
 	return m, err
 }
 
 // An explicit database assignment replaces token roles, including an empty set.
 func (e *Engine) Roles(ctx context.Context, t, subject string, claims []string) ([]string, error) {
+	roles, _, err := e.Access(ctx, t, subject, claims, nil)
+	return roles, err
+}
+
+// Access resolves roles and candidate groups. A member record replaces the
+// token roles; its groups replace the token groups unless they are NULL.
+func (e *Engine) Access(ctx context.Context, t, subject string, roleClaims, groupClaims []string) ([]string, []string, error) {
 	var blocked bool
-	var roles []string
-	err := e.db.QueryRow(ctx, `SELECT t.locked OR coalesce(m.disabled,false),m.roles FROM orvex_tenants t
- LEFT JOIN orvex_members m ON t.id=m.tenant AND m.subject=$2 WHERE t.id=$1`, t, subject).Scan(&blocked, &roles)
+	var roles, groups []string
+	err := e.db.QueryRow(ctx, `SELECT t.locked OR coalesce(m.disabled,false),m.roles,m.groups FROM orvex_tenants t
+ LEFT JOIN orvex_members m ON t.id=m.tenant AND m.subject=$2 WHERE t.id=$1`, t, subject).Scan(&blocked, &roles, &groups)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if blocked {
-		return nil, ErrLocked
+		return nil, nil, ErrLocked
 	}
-	if roles != nil {
-		return roles, nil
+	if roles == nil {
+		roles = roleClaims
 	}
-	return claims, nil
+	if groups == nil {
+		groups = groupClaims
+	}
+	return roles, groups, nil
 }
 
 // Serialize deployments and quota-limited starts per tenant. Other transitions

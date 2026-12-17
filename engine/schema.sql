@@ -63,3 +63,8 @@ INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,lease,expires)
  SELECT tenant,id,snapshot->>'Step',revision,status,worker,due,lease,expires
  FROM orvex_instances WHERE status NOT IN ('completed','cancelled') AND NOT snapshot ? 'Waits'
  ON CONFLICT DO NOTHING;
+
+-- Phase 5.11: candidate pools for user tasks. NULL groups use the token claim.
+ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS candidate_groups text[] NOT NULL DEFAULT '{}',
+ ADD COLUMN IF NOT EXISTS candidate_users text[] NOT NULL DEFAULT '{}';
+ALTER TABLE orvex_members ADD COLUMN IF NOT EXISTS groups text[];

@@ -1,4 +1,5 @@
 import Lineage from "./Lineage";
+import { AssignmentBar } from "./Assignment";
 import {
   lazy,
   Suspense,
@@ -28,6 +29,9 @@ const Diagram = lazy(() =>
 );
 import {
   aggregate,
+  candidates,
+  permissions,
+  type Me,
   type Detail,
   type Overview,
   type Process,
@@ -646,8 +650,12 @@ function Instance({
     [busy, setBusy] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [output, setOutput] = useState("{}");
+  const { data: me } = useData<Me>("/me");
   if (!data) return <Feedback error={error} />;
   const i = data.Instance;
+  const supervised = inbox
+    ? []
+    : (i.Waits || []).filter((w) => w.Status === "human");
   const selected = data.Nodes.find((n) => n.ID === step);
   const choose = (s: string) => {
     pick(s);
@@ -742,6 +750,16 @@ function Instance({
         )}
       </div>
       {message && <p role="status">{message}</p>}
+      {me?.Supervisor &&
+        supervised.map((w) => (
+          <AssignmentBar
+            key={w.Step + ":" + w.Revision}
+            path={path}
+            task={w}
+            me={me}
+            onChange={setMessage}
+          />
+        ))}
       <section className="inspect">
         <aside>
           <h3>Flow nodes</h3>
@@ -877,12 +895,18 @@ function Instance({
           <Timeline path={path} tab={tab} />
         )}
         {inbox && i.Status === "human" && (
+          <AssignmentBar
+            key={i.Step + ":" + i.Revision}
+            path={path}
+            task={i}
+            me={me}
+            onChange={setMessage}
+          />
+        )}
+        {inbox && i.Status === "human" && (
           <div className="row">
             {i.Form ? (
               <>
-                <strong>
-                  {i.Step} · {i.Assignee || "Open"}
-                </strong>
                 {Object.entries(i.Form).map(([k, t]) => (
                   <label key={k}>
                     {k}
@@ -922,7 +946,7 @@ function Instance({
             )}
             <span className="spacer" />
             <Button
-              disabled={busy || submitted}
+              disabled={busy || submitted || !permissions(i, me).complete}
               onClick={() => action("complete")}
             >
               Complete task
@@ -953,6 +977,9 @@ function Timeline({ path, tab }: { path: string; tab: string }) {
           </strong>
           <span>
             {h.Handled || h.Step} {h.Worker && " / " + h.Worker}
+            {["claim", "assign"].includes(h.Action) &&
+              h.Assignee &&
+              " → " + h.Assignee}
           </span>
           <Status value={h.Status} />
           <small>
@@ -970,14 +997,21 @@ function Timeline({ path, tab }: { path: string; tab: string }) {
 }
 function Inbox() {
   const { data, error } = useData<Snapshot[]>("/tasks");
+  const { data: me } = useData<Me>("/me");
   const [q, set] = useState(""),
+    [view, setView] = useState("all"),
     [selected, select] = useState(query().get("id"));
   if (!data) return <Feedback error={error} />;
-  const rows = data.filter((i) =>
-    [i.BusinessKey, i.Step, i.Process]
-      .join(" ")
-      .toLowerCase()
-      .includes(q.toLowerCase()),
+  const rows = data.filter(
+    (i) =>
+      (view === "all" ||
+        (view === "mine"
+          ? !!i.Assignee && i.Assignee === me?.Subject
+          : !i.Assignee)) &&
+      [i.BusinessKey, i.Step, i.Process, i.Assignee, ...candidates(i)]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.toLowerCase()),
   );
   const active =
     rows.find((i) => i.ID + ":" + i.Step === selected || i.ID === selected) ||
@@ -989,6 +1023,22 @@ function Inbox() {
           <h2>Tasks · {rows.length}</h2>
           <SearchBox value={q} set={set} />
         </div>
+        <div className="row taskView" role="group" aria-label="Task filter">
+          {[
+            ["all", "All"],
+            ["mine", "Assigned to me"],
+            ["open", "Unassigned"],
+          ].map(([k, label]) => (
+            <button
+              key={k}
+              className={view === k ? "picked" : ""}
+              aria-pressed={view === k}
+              onClick={() => setView(k)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         {rows.map((i) => (
           <button
             key={i.ID + ":" + i.Step}
@@ -999,7 +1049,14 @@ function Inbox() {
               {i.Process} · v{i.Version}
             </small>
             <strong>{i.BusinessKey}</strong>
-            {i.Step} {i.Assignee && "· " + i.Assignee}
+            {i.Step} ·{" "}
+            {i.Assignee
+              ? i.Assignee === me?.Subject
+                ? "You"
+                : i.Assignee
+              : candidates(i).length
+                ? "Open · " + candidates(i).join(", ")
+                : "Open"}
           </button>
         ))}
       </section>

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,15 +19,22 @@ type Wait struct {
 	Revision                                int64
 	Input                                   map[string]any
 	Form                                    map[string]string
+	CandidateGroups, CandidateUsers         []string `json:",omitempty"`
+	// Claimed marks an assignee taken from the candidate pool, which may be
+	// released again. A definition assignee without candidates cannot.
+	Claimed bool `json:",omitempty"`
 }
 
 func (i *Instance) selectWait(w Wait) {
 	i.Step, i.Status, i.Worker, i.Failure = w.Step, w.Status, w.Worker, w.Failure
 	i.Failures, i.MaxAttempts, i.Due = w.Failures, w.MaxAttempts, w.Due
 	i.Assignee, i.Form, i.Input = w.Assignee, w.Form, w.Input
+	i.CandidateGroups, i.CandidateUsers, i.Claimed = w.CandidateGroups, w.CandidateUsers, w.Claimed
 }
 func (i Instance) wait() Wait {
-	return Wait{i.Step, i.Status, i.Worker, i.Failure, i.Assignee, i.Failures, i.MaxAttempts, i.Due, i.Revision + 1, i.Input, i.Form}
+	return Wait{Step: i.Step, Status: i.Status, Worker: i.Worker, Failure: i.Failure, Assignee: i.Assignee,
+		Failures: i.Failures, MaxAttempts: i.MaxAttempts, Due: i.Due, Revision: i.Revision + 1, Input: i.Input, Form: i.Form,
+		CandidateGroups: i.CandidateGroups, CandidateUsers: i.CandidateUsers, Claimed: i.Claimed}
 }
 func (i *Instance) focus(step string, revision int64) error {
 	for k, w := range i.Waits {
@@ -70,7 +78,8 @@ func (i Instance) syncWaits(ctx context.Context, tx pgx.Tx, t string) error {
 		if w.Revision != i.Revision {
 			continue
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,assignee) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", t, i.ID, w.Step, w.Revision, w.Status, w.Worker, w.Due, w.Assignee); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,assignee,candidate_groups,candidate_users) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+			t, i.ID, w.Step, w.Revision, w.Status, w.Worker, w.Due, w.Assignee, names(w.CandidateGroups), names(w.CandidateUsers)); err != nil {
 			return err
 		}
 	}
@@ -101,6 +110,7 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		return err
 	}
 	i.Assignee = ""
+	i.CandidateGroups, i.CandidateUsers, i.Claimed = nil, nil, false
 	i.Form = nil
 	i.Input = nil
 	i.Failures, i.MaxAttempts, i.Failure = 0, 0, ""
@@ -141,6 +151,7 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				if err != nil {
 					return fmt.Errorf("%s: %w", id, err)
 				}
+				w.CandidateGroups, w.CandidateUsers = s.CandidateGroups, s.CandidateUsers
 				if s.Kind == "serviceTask" {
 					w.Status = "job"
 					w.Worker = s.Worker
@@ -188,7 +199,67 @@ func (i Instance) taskView(step string) (Instance, error) {
 	}
 	return Instance{}, ErrConflict
 }
-func canAct(ctx context.Context, assignee string) bool {
+func names(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+// eligible reports whether the caller may view and complete a user task.
+// An assignee owns the task. Otherwise candidates restrict the open pool,
+// and a task without candidates stays open to every approver.
+func eligible(ctx context.Context, w Wait) bool {
 	actor, _ := ctx.Value(actorKey{}).(string)
-	return assignee == "" || actor == assignee
+	if w.Assignee != "" {
+		return actor == w.Assignee
+	}
+	if len(w.CandidateGroups) == 0 && len(w.CandidateUsers) == 0 {
+		return true
+	}
+	g, _ := ctx.Value(groupsKey{}).(membership)
+	if g.all || actor != "" && slices.Contains(w.CandidateUsers, actor) {
+		return true
+	}
+	for _, name := range g.names {
+		if slices.Contains(w.CandidateGroups, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// reassign applies claim, unclaim or assign to the focused user task.
+func (i *Instance) reassign(ctx context.Context, action, target string) error {
+	actor, _ := ctx.Value(actorKey{}).(string)
+	supervisor, _ := ctx.Value(supervisorKey{}).(bool)
+	pool := len(i.CandidateGroups) > 0 || len(i.CandidateUsers) > 0
+	if i.Status != "human" {
+		return ErrConflict
+	}
+	switch action {
+	case "claim":
+		if actor == "" || i.Assignee != "" || !eligible(ctx, i.wait()) {
+			return ErrConflict
+		}
+		i.Assignee, i.Claimed = actor, true
+	case "unclaim":
+		if i.Assignee == "" || !(i.Claimed || pool) || (i.Assignee != actor && !supervisor) {
+			return ErrConflict
+		}
+		i.Assignee, i.Claimed = "", false
+	case "assign":
+		target = strings.TrimSpace(target)
+		if target == "" || len(target) > 512 {
+			return fmt.Errorf("assignee required")
+		}
+		if !supervisor && (i.Assignee == "" || i.Assignee != actor) {
+			return ErrConflict
+		}
+		// The new owner may return a pooled or claimed task to the pool.
+		i.Assignee, i.Claimed = target, i.Claimed || pool
+	default:
+		return ErrConflict
+	}
+	return nil
 }

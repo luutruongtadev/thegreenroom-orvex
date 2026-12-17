@@ -36,9 +36,12 @@ export function useBinding(bo: BO) {
   const [schema, setSchema] = useState(() =>
     Object.entries(property(bo, field)),
   );
-  const [assignee, assign] = useState<string>(
-    extension(bo, "AssignmentDefinition")?.assignee || "",
+  const definition = extension(bo, "AssignmentDefinition");
+  const [assignee, assign] = useState<string>(definition?.assignee || "");
+  const [groups, setGroups] = useState<string>(
+    definition?.candidateGroups || "",
   );
+  const [users, setUsers] = useState<string>(definition?.candidateUsers || "");
   return {
     inputs,
     setInputs,
@@ -48,6 +51,10 @@ export function useBinding(bo: BO) {
     setSchema,
     assignee,
     assign,
+    groups,
+    setGroups,
+    users,
+    setUsers,
     field,
   };
 }
@@ -73,8 +80,26 @@ export function writeBinding(bo: BO, b: Binding, m: Factory, worker?: BO) {
       throw Error("Complete each mapping and use unique targets.");
   }
   if (worker) values.push(worker);
-  if (b.assignee)
-    values.push(create("AssignmentDefinition", { assignee: b.assignee }));
+  // Zeebe stores candidates as comma-separated attributes.
+  const list = (raw: string) =>
+    [
+      ...new Set(
+        raw
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+      ),
+    ].join(",") || undefined;
+  const candidateGroups = list(b.groups),
+    candidateUsers = list(b.users);
+  if (b.assignee || candidateGroups || candidateUsers)
+    values.push(
+      create("AssignmentDefinition", {
+        assignee: b.assignee || undefined,
+        candidateGroups,
+        candidateUsers,
+      }),
+    );
   if (b.inputs.length || b.outputs.length) {
     const params = (name: string, pairs: Pair[]) =>
       pairs.map(([target, source]) => create(name, { target, source }));
@@ -264,6 +289,30 @@ export function Mapping({
             onChange={b.assign}
           />
         </label>
+      )}
+      {b.field === "form" && (
+        <>
+          <label>
+            Candidate groups
+            <input
+              placeholder="finance, managers"
+              value={b.groups}
+              onChange={(e) => b.setGroups(e.target.value)}
+            />
+          </label>
+          <label>
+            Candidate users
+            <input
+              placeholder="alice, bob"
+              value={b.users}
+              onChange={(e) => b.setUsers(e.target.value)}
+            />
+          </label>
+          <small className="exprNote">
+            Candidates may claim the task while no one is assigned. Leave all
+            three empty to offer it to every approver.
+          </small>
+        </>
       )}
       {rows("Inputs", b.inputs, b.setInputs, "path")}
       <details open>

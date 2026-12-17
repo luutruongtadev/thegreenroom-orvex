@@ -43,10 +43,13 @@ func (e *Engine) Pending(ctx context.Context, tenant, status, worker string) ([]
 		return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Instance, error) { return read(r) })
 	}
 	actor, _ := ctx.Value(actorKey{}).(string)
+	g, _ := ctx.Value(groupsKey{}).(membership)
+	// Mirrors eligible: owners, then candidates, then open tasks.
 	rows, err := e.db.Query(ctx, `SELECT w.step,i.snapshot FROM orvex_waits w JOIN orvex_instances i USING(tenant,id)
  WHERE w.tenant=$1 AND ($3='' OR w.worker=$3) AND (w.status=$2 OR ($2='jobs' AND w.status IN ('job','retry')))
- AND (w.assignee='' OR w.assignee=$4)
- ORDER BY i.snapshot->>'At' DESC,w.id,w.step LIMIT 100`, tenant, status, worker, actor)
+ AND (w.assignee=$4 AND $4<>'' OR w.assignee='' AND (cardinality(w.candidate_groups)+cardinality(w.candidate_users)=0
+  OR $6 OR $4<>'' AND $4=ANY(w.candidate_users) OR w.candidate_groups && $5::text[]))
+ ORDER BY i.snapshot->>'At' DESC,w.id,w.step LIMIT 100`, tenant, status, worker, actor, names(g.names), g.all)
 	if err != nil {
 		return nil, err
 	}
