@@ -321,3 +321,43 @@ func TestNonInterruptingVerify(t *testing.T) {
 		}
 	}
 }
+
+const tiers = `apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Tiers}
+spec:
+  variables: {amount: int, vip: bool, tier: string, limit: int}
+  start: Tier
+  steps:
+    Tier:
+      type: decision
+      results: {tier: string, limit: int}
+      rules:
+        - {when: "vip", then: {tier: gold, limit: 50}}
+        - {when: "amount > 1000", then: {tier: silver, limit: 10}}
+        - {then: {tier: basic, limit: 1}}
+      next: Done
+    Done: {type: end}
+`
+
+func TestDecisionVerify(t *testing.T) {
+	src := Source{".yaml", tiers}
+	suite := Suite{Cases: []Case{
+		{ID: "vip", Variables: map[string]any{"amount": int64(1), "vip": true}},
+		{ID: "small", Variables: map[string]any{"amount": int64(1), "vip": false}},
+	}}
+	r, err := Compare(context.Background(), Request{src, src, suite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vip, small := r.Cases[0].After, r.Cases[1].After
+	if vip.Variables["tier"] != "gold" || vip.Variables["limit"] != int64(50) || !slices.Equal(vip.Decisions, []string{"Tier.rules[0]"}) {
+		t.Fatal(vip)
+	}
+	if small.Variables["tier"] != "basic" || !slices.Equal(small.Decisions, []string{"Tier.rules[2]"}) {
+		t.Fatal(small)
+	}
+	if !slices.Contains(r.Untested["after"], "Tier.rules[1]") || slices.Contains(r.Untested["after"], "Tier.rules[0]") {
+		t.Fatal(r.Untested)
+	}
+}

@@ -49,3 +49,33 @@ func TestJoinWaitsForBothBranches(t *testing.T) {
 		t.Fatal("join must follow work exactly once")
 	}
 }
+
+func TestEmbeddedSubprocess(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="x">
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="Sub"/>
+<subProcess id="Sub" name="Review"><incoming>a</incoming><outgoing>b</outgoing>
+<startEvent id="SubStart"/><sequenceFlow id="c" sourceRef="SubStart" targetRef="Inner"/>
+<subProcess id="Inner"><startEvent id="InnerStart"/><sequenceFlow id="e" sourceRef="InnerStart" targetRef="Work"/><task id="Work"/><sequenceFlow id="f" sourceRef="Work" targetRef="InnerEnd"/><endEvent id="InnerEnd"/></subProcess>
+<sequenceFlow id="d" sourceRef="Inner" targetRef="SubEnd"/><endEvent id="SubEnd"/></subProcess>
+<sequenceFlow id="b" sourceRef="Sub" targetRef="E"/><endEvent id="E"/></process></definitions>`
+	p, err := Compile(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, s := range p.Steps {
+		order = append(order, s.ID+":"+s.Kind)
+	}
+	if got := strings.Join(order, " "); got != "S:startEvent SubStart:task InnerStart:task Work:task InnerEnd:task SubEnd:task E:endEvent" {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{
+		strings.Replace(src, `<endEvent id="SubEnd"/>`, `<endEvent id="SubEnd"/><endEvent id="Extra"/>`, 1),
+		strings.Replace(src, `<subProcess id="Inner">`, `<subProcess id="Inner" triggeredByEvent="true">`, 1),
+		strings.Replace(src, `<endEvent id="E"/>`, `<endEvent id="E"/><boundaryEvent id="B" attachedToRef="Sub"><timerEventDefinition><timeDuration>PT5S</timeDuration></timerEventDefinition></boundaryEvent>`, 1),
+	} {
+		if _, err := Compile(strings.NewReader(bad)); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}

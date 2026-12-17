@@ -202,6 +202,17 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				w.Race = s.ID
 				i.Waits = append(i.Waits, w)
 			}
+		case "businessRuleTask":
+			// A decision table runs at once and writes its results.
+			out, rule, err := p.Decide(ctx, id, local, now.Unix())
+			if err != nil {
+				return err
+			}
+			i.Decisions = append(i.Decisions, rule)
+			if i.Variables, err = p.Commit(s, i.Variables, out, i.Branches); err != nil {
+				return fmt.Errorf("%s: %w", id, err)
+			}
+			queue = append(queue, s.Next...)
 		case "exclusiveGateway":
 			vars := maps.Clone(local)
 			if vars == nil {

@@ -56,8 +56,31 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			}
 		}
 	}
-	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || (s.Kind != "message" && (s.Outputs != nil || s.Results != nil))) {
+	writes := s.Kind == "message" || s.Kind == "businessRuleTask"
+	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || (!writes && (s.Outputs != nil || s.Results != nil))) {
 		return fmt.Errorf("mapping requires a service or user task")
+	}
+	if s.Kind == "businessRuleTask" {
+		if len(s.Results) == 0 {
+			return fmt.Errorf("decision requires results")
+		}
+		for i, r := range s.Rules {
+			if (r.When == nil) != (i == len(s.Rules)-1) {
+				return fmt.Errorf("rule %d: only the last rule has no condition", i)
+			}
+			if len(r.Then) != len(s.Results) {
+				return fmt.Errorf("rule %d: set every result %v", i, slices.Sorted(maps.Keys(s.Results)))
+			}
+			for k, v := range r.Then {
+				n, err := Normalize(v)
+				if err != nil || !matches(n, s.Results[k]) || s.Results[k] == "array" || s.Results[k] == "object" {
+					return fmt.Errorf("rule %d: %s must be a %s literal", i, k, s.Results[k])
+				}
+				r.Then[k] = n
+			}
+		}
+	} else if s.Rules != nil {
+		return fmt.Errorf("rules require a decision")
 	}
 	if s.Kind == "message" {
 		if s.Message == "" || len(s.Message) > 256 || strings.TrimSpace(s.Message) != s.Message {

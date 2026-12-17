@@ -202,3 +202,40 @@ func TestEventGatewayBPMN(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionBPMN(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="x">
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="D"/>
+<businessRuleTask id="D"><extensionElements><zeebe:properties>
+<zeebe:property name="orvex.results" value='{"tier":"string"}'/>
+<zeebe:property name="orvex.rules" value='[{"when":"= amount &gt; 10","then":{"tier":"big"}},{"then":{"tier":"small"}}]'/>
+</zeebe:properties></extensionElements></businessRuleTask>
+<sequenceFlow id="b" sourceRef="D" targetRef="E"/><endEvent id="E"/></process></definitions>`
+	g, err := Parse(strings.NewReader(src), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Topology(); err != nil {
+		t.Fatal(err)
+	}
+	model, err := Native(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(model)
+	if !strings.Contains(string(data), `"type":"decision"`) || !strings.Contains(string(data), `"rules":[`) {
+		t.Fatal(string(data))
+	}
+	back, err := Parse(bytes.NewReader(data), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := back.Topology(); err != nil {
+		t.Fatal(err)
+	}
+	// DMN references are not supported yet.
+	bad := strings.Replace(src, `<zeebe:properties>`, `<zeebe:calledDecision decisionId="x" resultVariable="r"/><zeebe:properties>`, 1)
+	if _, err := Parse(strings.NewReader(bad), ".bpmn"); err == nil {
+		t.Fatal("accepted calledDecision")
+	}
+}

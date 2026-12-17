@@ -45,7 +45,7 @@
       "additionalProperties": false,
       "required": ["type"],
       "properties": {
-        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "event", "timer", "message", "end"]},
+        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "event", "decision", "timer", "message", "end"]},
         "name": {"$ref": "#/$defs/text"},
         "inputs": {"$ref":"#/$defs/mapping"},
         "outputs": {"$ref":"#/$defs/mapping"},
@@ -70,6 +70,14 @@
           ]
         },
         "seconds": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "rules": {
+          "type": "array", "minItems": 1,
+          "description": "Decision table: the first rule whose condition holds sets every result. Only the last rule may omit when.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["then"],
+            "properties": {"when": {"$ref": "#/$defs/text"}, "then": {"type": "object", "minProperties": 1, "additionalProperties": {"type": ["string", "integer", "number", "boolean"]}}}
+          }
+        },
         "routes": {
           "type": "array", "minItems": 2,
           "description": "Ordered guards followed by exactly one unconditional default. Verify checks ordering.",
@@ -82,7 +90,7 @@
       "allOf": [
         {
           "if": {"properties":{"type":{"enum":["job","human"]}}},
-          "else": {"if": {"properties":{"type":{"const":"message"}}}, "then": {"properties":{"inputs":false}}, "else": {"properties":{"inputs":false,"outputs":false,"results":false}}}
+          "else": {"if": {"properties":{"type":{"enum":["message","decision"]}}}, "then": {"properties":{"inputs":false}}, "else": {"properties":{"inputs":false,"outputs":false,"results":false}}}
         },
         {
           "if": {"properties":{"type":{"const":"message"}}},
@@ -100,6 +108,11 @@
         {
           "if": {"required":["outputs"]},
           "then": {"oneOf":[{"required":["results"]},{"required":["form"]}]}
+        },
+        {
+          "if": {"properties": {"type": {"const": "decision"}}},
+          "then": {"required": ["rules", "results"]},
+          "else": {"properties": {"rules": false}}
         },
         {
           "if": {"properties": {"type": {"const": "timer"}}},

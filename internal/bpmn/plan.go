@@ -80,6 +80,14 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 	root := false
 	type message struct{ name, key string }
 	messages := map[string]message{}
+	// Embedded subprocesses are flattened: their start and end become
+	// pass-through tasks and the subprocess's flows attach to them.
+	type scope struct {
+		id    string
+		nodes int
+	}
+	var subs []scope
+	entry, exit := map[string]string{}, map[string]string{}
 	for {
 		line, col := d.InputPos()
 		token, err := d.Token()
@@ -95,6 +103,26 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				return nil, fmt.Errorf("text outside definitions")
 			}
 		case xml.EndElement:
+			if len(stack) == 2 && len(subs) > 0 && t.Name == (xml.Name{Space: model, Local: "subProcess"}) {
+				sub := subs[len(subs)-1]
+				subs = subs[:len(subs)-1]
+				var starts, ends []*ir.Step
+				for i := sub.nodes; i < len(g.Nodes); i++ {
+					switch n := &g.Nodes[i]; n.Kind {
+					case "startEvent":
+						starts = append(starts, n)
+					case "endEvent":
+						ends = append(ends, n)
+					}
+				}
+				if len(starts) != 1 || len(ends) != 1 {
+					return nil, fmt.Errorf("%s: an embedded subprocess needs one start and one end event", sub.id)
+				}
+				starts[0].Kind, ends[0].Kind = "task", "task"
+				entry[sub.id], exit[sub.id] = starts[0].ID, ends[0].ID
+				current = nil
+				continue
+			}
 			if len(stack) == 3 {
 				current = nil
 			}
@@ -170,6 +198,23 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 						if err := json.Unmarshal([]byte(x.Value), &current.Form); err != nil {
 							return nil, err
 						}
+					case depth == 4 && current != nil && current.Kind == "businessRuleTask" && x.Name == "orvex.rules" && current.Rules == nil:
+						var rows []struct {
+							When *string
+							Then map[string]any
+						}
+						dec := json.NewDecoder(strings.NewReader(x.Value))
+						dec.UseNumber()
+						if err := dec.Decode(&rows); err != nil {
+							return nil, fmt.Errorf("%s: orvex.rules: %w", current.ID, err)
+						}
+						for _, r := range rows {
+							rule := ir.Rule{Then: r.Then}
+							if r.When != nil {
+								rule.When = &expression.Expression{Language: language, Source: *r.When, Line: line, Column: col}
+							}
+							current.Rules = append(current.Rules, rule)
+						}
 					case depth == 4 && current != nil && x.Name == "orvex.results" && current.Results == nil:
 						if err := json.Unmarshal([]byte(x.Value), &current.Results); err != nil {
 							return nil, err
@@ -216,14 +261,35 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					(*dst)[r.Target] = r.Source
 				}
 				continue
+			} else if depth == 2 && len(subs) > 0 && t.Name.Space == model && (key == "incoming" || key == "outgoing" || key == "documentation" || key == "extensionElements") {
+				// Children of the open subprocess element itself.
+				if key == "extensionElements" {
+					return nil, fmt.Errorf("%s: subprocess extensions are not supported", subs[len(subs)-1].id)
+				}
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
 			} else if depth == 2 {
 				if t.Name.Space != model || id == "" {
 					return nil, fmt.Errorf("unexpected namespace or missing id on %s", key)
 				}
 				switch key {
+				case "subProcess":
+					if v := attr(t, "", "triggeredByEvent"); v == "true" {
+						return nil, fmt.Errorf("%s: event subprocesses are not supported", id)
+					}
+					for _, a := range t.Attr {
+						if a.Name.Local != "id" && a.Name.Local != "name" && a.Name.Local != "triggeredByEvent" && a.Name.Space != "xmlns" && a.Name.Local != "xmlns" {
+							return nil, fmt.Errorf("%s: unsupported %s", id, a.Name.Local)
+						}
+					}
+					subs = append(subs, scope{id, len(g.Nodes)})
+					current = nil
+					continue
 				case "sequenceFlow":
 					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "eventBasedGateway":
+				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "eventBasedGateway", "businessRuleTask":
 					current, err = newStep(t, id)
 					if err != nil {
 						return nil, err
@@ -286,6 +352,20 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				return nil, fmt.Errorf("unsupported %s under %s", key, stack[depth-1].Local)
 			}
 			stack = append(stack, t.Name)
+		}
+	}
+	for i := range g.Edges {
+		e := &g.Edges[i]
+		if v, ok := entry[e.Target]; ok {
+			e.Target = v
+		}
+		if v, ok := exit[e.Source]; ok {
+			e.Source = v
+		}
+	}
+	for i := range g.Nodes {
+		if _, ok := entry[g.Nodes[i].AttachedTo]; ok {
+			return nil, fmt.Errorf("%s: boundary events on subprocesses are not supported", g.Nodes[i].ID)
 		}
 	}
 	for i := range g.Nodes {

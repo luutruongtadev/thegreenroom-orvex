@@ -28,6 +28,7 @@ type Step = {
   seconds?: number;
   next?: string | string[];
   routes?: { next: string; when?: string }[];
+  rules?: { when?: string; then: Record<string, unknown> }[];
 };
 export type Native = {
   metadata: { id: string };
@@ -46,6 +47,7 @@ const kinds: Record<string, string> = {
   parallel: "parallelGateway",
   choice: "exclusiveGateway",
   event: "eventBasedGateway",
+  decision: "businessRuleTask",
   timer: "intermediateCatchEvent",
   message: "intermediateCatchEvent",
   boundary: "boundaryEvent",
@@ -128,12 +130,14 @@ export function encodeNative(model: Native, format: Format) {
         "</sequenceFlow>";
     }
   }
-  const props = (key: string, data?: Fields) =>
+  const props = (key: string, data?: unknown, more = "") =>
     '<zeebe:properties><zeebe:property name="orvex.' +
     key +
     '" value="' +
     esc(JSON.stringify(data)) +
-    '"/></zeebe:properties>';
+    '"/>' +
+    more +
+    "</zeebe:properties>";
   const nodes = steps
     .map(([id, s]) => {
       const kind = kinds[s.type];
@@ -182,7 +186,15 @@ export function encodeNative(model: Native, format: Format) {
           rules("output", s.outputs) +
           "</zeebe:ioMapping>";
       if (s.form || s.results)
-        ext += props(s.form ? "form" : "results", s.form || s.results);
+        ext += props(
+          s.form ? "form" : "results",
+          s.form || s.results,
+          s.rules
+            ? '<zeebe:property name="orvex.rules" value="' +
+                esc(JSON.stringify(s.rules)) +
+                '"/>'
+            : "",
+        );
       if (ext) xml += "<extensionElements>" + ext + "</extensionElements>";
       xml += incoming.get(id)! + outgoing.get(id)!;
       if (s.type === "timer" || s.type === "boundary")

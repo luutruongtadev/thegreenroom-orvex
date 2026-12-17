@@ -230,7 +230,12 @@ function Properties({
   );
   const bindable =
     catcher ||
-    ["bpmn:Process", "bpmn:UserTask", "bpmn:ServiceTask"].includes(bo.$type);
+    [
+      "bpmn:Process",
+      "bpmn:UserTask",
+      "bpmn:ServiceTask",
+      "bpmn:BusinessRuleTask",
+    ].includes(bo.$type);
   const worker = bo.extensionElements?.values?.find(
     (v: { $type: string }) => v.$type === "zeebe:TaskDefinition",
   );

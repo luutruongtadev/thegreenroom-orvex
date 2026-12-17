@@ -70,6 +70,8 @@ type Program struct {
 	Degree map[string]int
 	plan   *ir.Plan
 	routes map[string][]route
+	// rules holds the compiled rows of each decision table.
+	rules map[string][]route
 }
 
 func Compile(src Source, types map[string]string) (Program, error) {
@@ -93,7 +95,7 @@ func Compile(src Source, types map[string]string) (Program, error) {
 		return Program{}, err
 	}
 	types = schema
-	m := Program{plan: p, routes: map[string][]route{}, Types: types, Degree: map[string]int{}}
+	m := Program{plan: p, routes: map[string][]route{}, rules: map[string][]route{}, Types: types, Degree: map[string]int{}}
 	if err := m.scopes(); err != nil {
 		return Program{}, err
 	}
@@ -110,6 +112,16 @@ func Compile(src Source, types map[string]string) (Program, error) {
 	for _, s := range p.Steps {
 		if err := checkBinding(s, types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
+		}
+		for i, rule := range s.Rules {
+			r := route{Edge: ir.Edge{ID: fmt.Sprintf("%s.rules[%d]", s.ID, i), Source: s.ID}}
+			if x := rule.When; x != nil {
+				r.test, err = (expression.Compiler{}).CompileCondition(*x, types)
+				if err != nil {
+					return Program{}, fmt.Errorf("%s at %d:%d (%s): %w", r.ID, x.Line, x.Column, x.Language, err)
+				}
+			}
+			m.rules[s.ID] = append(m.rules[s.ID], r)
 		}
 		rs := m.routes[s.ID]
 		choice := s.Kind == "exclusiveGateway" && len(rs) > 1
@@ -166,6 +178,17 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			// The wait was already counted on the task it interrupts.
 			duration = 0
 		}
+		if s.Kind == "businessRuleTask" {
+			out, rule, err := m.Decide(ctx, s.ID, local, at)
+			if err != nil {
+				return t, err
+			}
+			t.Decisions = append(t.Decisions, rule)
+			if vars, err = m.Commit(s, vars, out, branches); err != nil {
+				return t, fmt.Errorf("%s: %w", s.ID, err)
+			}
+			t.Outputs[s.ID] = m.projected(s, vars, out)
+		}
 		if s.Kind == "serviceTask" || s.Kind == "userTask" || s.Kind == "message" {
 			var err error
 			if s.Kind == "message" {
@@ -211,18 +234,7 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 			} else if onSide {
 				// Side steps never write variables.
 			} else if vars, err = m.Commit(s, vars, mock.Output, branches); err == nil {
-				projected := map[string]any{}
-				if s.Outputs != nil {
-					for k := range s.Outputs {
-						v, _ := lookup(vars, k)
-						put(projected, k, v)
-					}
-				} else {
-					for k := range mock.Output {
-						projected[k] = vars[k]
-					}
-				}
-				t.Outputs[s.ID] = projected
+				t.Outputs[s.ID] = m.projected(s, vars, mock.Output)
 			}
 			if err != nil {
 				return t, fmt.Errorf("%s: %w", s.ID, err)
@@ -267,6 +279,46 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 	return t, nil
 }
 
+// projected reports what a step wrote to the process variables.
+func (m Program) projected(s *ir.Step, vars, raw map[string]any) map[string]any {
+	out := map[string]any{}
+	if s.Outputs != nil {
+		for k := range s.Outputs {
+			v, _ := lookup(vars, k)
+			put(out, k, v)
+		}
+		return out
+	}
+	for k := range raw {
+		out[k] = vars[k]
+	}
+	return out
+}
+
+// Decide evaluates a decision table in order and returns the results of
+// the first rule that holds, with the rule's ID. now is the clock in
+// seconds, as for gateway conditions.
+func (m Program) Decide(ctx context.Context, step string, vars map[string]any, now int64) (map[string]any, string, error) {
+	vars = maps.Clone(vars)
+	if vars == nil {
+		vars = map[string]any{}
+	}
+	vars["now"] = now
+	for i, r := range m.rules[step] {
+		if r.test != nil {
+			ok, err := r.test.Evaluate(ctx, vars)
+			if err != nil {
+				return nil, "", fmt.Errorf("%s: %w", r.ID, err)
+			}
+			if !ok {
+				continue
+			}
+		}
+		return maps.Clone(m.nodes[step].Rules[i].Then), r.ID, nil
+	}
+	return nil, "", fmt.Errorf("%s: no rule matched", step)
+}
+
 // race picks the event that fires first after an event-based gateway: a
 // timer after its seconds, a message after its mock's seconds. A message
 // without a mock never arrives. Ties go to the earlier outgoing flow.
@@ -306,7 +358,10 @@ func (m Program) untested(cases []Result, after bool) []string {
 	missing := []string{}
 	for _, s := range m.plan.Steps {
 		rs := m.routes[s.ID]
-		if (s.Kind == "exclusiveGateway" || s.Kind == "eventBasedGateway") && len(rs) > 1 {
+		if s.Kind == "businessRuleTask" {
+			rs = m.rules[s.ID]
+		}
+		if (s.Kind == "exclusiveGateway" || s.Kind == "eventBasedGateway" || s.Kind == "businessRuleTask") && len(rs) > 1 {
 			for _, r := range rs {
 				if !covered[r.ID] {
 					missing = append(missing, r.ID)

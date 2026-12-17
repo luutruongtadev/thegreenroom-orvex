@@ -71,6 +71,22 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 		if kind == "message" {
 			step["message"], step["correlation"] = n.Message, n.Correlation
 		}
+		if kind == "decision" {
+			var rules []map[string]any
+			for _, r := range n.Rules {
+				row := map[string]any{"then": r.Then}
+				if x := r.When; x != nil {
+					lang := strings.ToLower(x.Language)
+					if (lang != "cel" && lang != "feel") || (spec["expressionLanguage"] != nil && spec["expressionLanguage"] != lang) {
+						return nil, fmt.Errorf("%s: choose a single supported expression language", n.ID)
+					}
+					spec["expressionLanguage"] = lang
+					row["when"] = x.Source
+				}
+				rules = append(rules, row)
+			}
+			step["rules"] = rules
+		}
 		if n.Name != "" {
 			step["name"] = n.Name
 		}

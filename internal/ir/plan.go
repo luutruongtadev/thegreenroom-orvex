@@ -38,6 +38,15 @@ type Step struct {
 	// NonInterrupting boundary timers leave the task running and start a
 	// side path that must end on its own and never write variables.
 	NonInterrupting bool `json:",omitempty"`
+	// Rules form the decision table of a businessRuleTask: the first rule
+	// whose condition holds sets the results. The last has no condition.
+	Rules []Rule `json:",omitempty"`
+}
+
+// Rule is one row of a decision table.
+type Rule struct {
+	When *expression.Expression `json:",omitempty"`
+	Then map[string]any
 }
 
 type Plan struct {
@@ -117,7 +126,7 @@ func (g *Workflow) Topology() (*Plan, error) {
 			valid = in == 0 && out == 1
 		case "endEvent":
 			valid = in == 1 && out == 0
-		case "task", "userTask", "serviceTask", "message":
+		case "task", "userTask", "serviceTask", "message", "businessRuleTask":
 		case "timer":
 			valid = valid && n.Seconds > 0
 		case "boundaryTimer":

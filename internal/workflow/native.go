@@ -139,10 +139,10 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message", "event": "eventBasedGateway"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules")
 	if err != nil {
 		return err
 	}
@@ -214,6 +214,31 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		}
 	} else if f["worker"] != nil || f["retries"] != nil {
 		return fmt.Errorf("worker and retries require job")
+	}
+	if v := f["rules"]; v != nil || step.Kind == "businessRuleTask" {
+		if step.Kind != "businessRuleTask" || v == nil || v.Kind != yaml.SequenceNode || len(v.Content) == 0 {
+			return fmt.Errorf("decision requires a nonempty rules list")
+		}
+		for i, item := range v.Content {
+			r, err := mapping(item, "rule", "when", "then")
+			if err != nil {
+				return err
+			}
+			rule := ir.Rule{}
+			if r["then"] == nil || r["then"].Kind != yaml.MappingNode {
+				return fmt.Errorf("rule %d requires then", i)
+			}
+			if err := r["then"].Decode(&rule.Then); err != nil {
+				return fmt.Errorf("rule %d: %w", i, err)
+			}
+			if x := r["when"]; x != nil {
+				if !isString(x) {
+					return fmt.Errorf("rule %d: invalid when", i)
+				}
+				rule.When = &expression.Expression{Language: lang, Source: x.Value, Line: x.Line, Column: x.Column}
+			}
+			step.Rules = append(step.Rules, rule)
+		}
 	}
 	g.Nodes = append(g.Nodes, step)
 	// timeout becomes an interrupting boundary timer named <step>.timeout.
