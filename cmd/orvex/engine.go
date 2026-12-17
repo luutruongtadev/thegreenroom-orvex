@@ -39,7 +39,7 @@ func serveEngine() error {
 		return err
 	}
 	defer e.Close()
-	if auth == nil {
+	if auth == nil && os.Getenv("ORVEX_NO_DEMO") != "1" {
 		if err := e.SeedDemo(ctx); err != nil {
 			return err
 		}
