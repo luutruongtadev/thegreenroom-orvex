@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Giai đoạn 5.1](tenants.md) bổ sung quản lý tenant, thành viên, giới hạn tài nguyên và dữ liệu demo. Cần thử nghiệm với đội ERP và nhà cung cấp danh tính thực trước khi chọn phạm vi giai đoạn 6.
+**Hiện tại** · Ưu tiên [Operations 5.2–5.5](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. Runtime vẫn có một token, API đọc và giao diện sử dụng danh sách token.
 
 ## Ba sản phẩm dùng chung một lõi
 
@@ -24,7 +24,13 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 3 · Engine, tháng 3–5 | PostgreSQL, phiên bản bất biến, phân tách tenant, instance, biến, token, lịch sử, user task, hủy, timer và worker Go. Thêm gRPC khi worker chạy ngoài tiến trình | Instance chờ duyệt vẫn tiếp tục đúng phiên bản sau restart. Hai yêu cầu hoàn thành đồng thời chỉ tạo một chuyển trạng thái. Kết quả khớp Verify trên cùng kịch bản |
 | 4 · Phục hồi và vận hành, tháng 5–7 | Lease, heartbeat, retry, incident, outbox, replay, Console, audit, OpenTelemetry, Docker Compose và backup/restore | Dừng worker trước và sau commit. Giao lại job khi cần, từ chối kết quả từ lease cũ. Đối soát tác dụng phụ qua mock có khóa idempotency. Khôi phục sang DB sạch và đối chiếu instance, job, timer |
 | 5 · Embedded Platform, tháng 7–9 | SDK, Studio và Inbox nhúng, OIDC, phân quyền, quy tắc bắt buộc theo tenant và quản lý phiên bản | Developer bên ngoài tích hợp phê duyệt mẫu trong một ngày. Hai tenant dùng quy trình khác nhau, kiểm thử quyền truy cập chéo và chặn cấu hình bỏ qua bước duyệt bắt buộc |
-| 6 · Mở rộng theo nhu cầu, tháng 9–12 | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
+| 5.1 · Tenant Management | Tenant, thành viên, hạn mức, demo | Kiểm tra cô lập và hạn mức khi khởi tạo đồng thời |
+| 5.2 · Nền tảng giao diện | React, TypeScript, Vite, Carbon, điều hướng Operations và Inbox | Build cùng Go và Docker, lọc theo tenant và quyền |
+| 5.3 · Viewer | bpmn-js, tọa độ DI, tự bố trí, zoom, overlay token | Kiểm tra BPMN, YAML, JSON và dữ liệu giả lập nhiều token |
+| 5.4 · Process Overview | Dashboard, thống kê theo phiên bản và node, phân trang, lọc hồ sơ | Chọn node để xem đúng instance đang dừng ở đó |
+| 5.5 · Instance Detail | Flow nodes, variables, path, timeline, jobs, incidents, replay | Xem đúng phiên bản đã ghim và trạng thái kết thúc không còn token |
+| Sau 5.5 | Phân công task, biểu mẫu, multi-token runtime và đồng bộ gateway | Chỉ triển khai sau khi kiểm chứng mô hình chuyển trạng thái và khôi phục |
+| 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine
 

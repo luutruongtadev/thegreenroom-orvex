@@ -120,6 +120,9 @@ spec:
 	check(json.Unmarshal(request(starter, "/instances", engine.StartRequest{Deployment: dep, BusinessKey: "valid"}, 200), &i))
 	diagramPath := "/instances/" + i.ID + "/diagram"
 	request(author, diagramPath, nil, 403)
+	request(approver, "/processes", nil, 403)
+	request(token(other, "operator", "orvex"), "/processes", nil, 403)
+	request(token(tenant, "operator", "orvex"), "/processes", nil, 200)
 	request(token(other, "admin", "orvex"), diagramPath, nil, 403)
 	var graph engine.Diagram
 	check(json.Unmarshal(request(approver, diagramPath, nil, 200), &graph))

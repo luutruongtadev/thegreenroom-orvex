@@ -1,3 +1,9 @@
+FROM node:24-alpine AS frontend
+WORKDIR /app
+COPY package*.json ./
+RUN --mount=type=secret,id=ca,target=/run/secrets/ca if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; npm ci --ignore-scripts --no-audit --no-fund
+COPY frontend frontend
+RUN npm run build
 FROM golang:1.24-alpine AS build
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -5,6 +11,7 @@ RUN --mount=type=secret,id=ca,target=/run/secrets/ca if [ -f /run/secrets/ca ]; 
 COPY cmd cmd
 COPY internal internal
 COPY engine engine
+COPY --from=frontend /app/cmd/orvex/web cmd/orvex/web
 RUN CGO_ENABLED=0 go build -o /orvex ./cmd/orvex
 FROM scratch
 COPY --from=build /orvex /orvex

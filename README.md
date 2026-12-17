@@ -2,6 +2,12 @@
 
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. Studio chỉnh sửa BPMN trên máy cá nhân.
 
+## Operations 5.2–5.5
+
+[Dashboard](docs/screenshots/dashboard.png) · [Process overview](docs/screenshots/operations.png) · [Instance detail](docs/screenshots/instance.png) · [Inbox](docs/screenshots/inbox.png)
+
+Chọn quy trình và phiên bản, nhấn vào node để lọc hồ sơ đang chờ, rồi mở hồ sơ để xem các bước đã đi qua và dữ liệu. Docker tự build giao diện. Khi build thủ công, chạy `npm ci --ignore-scripts` và `npm run build` trước `go build` để nhúng giao diện React vào binary.
+
 ## Tenant Management
 
 [Hướng dẫn quản lý tenant và người dùng](docs/tenants.md) · Mở [Operations](http://localhost:8788/) để theo dõi token và [Inbox](http://localhost:8788/inbox) để duyệt hồ sơ. [Designer](http://localhost:8788/designer) và [quản lý tenant](http://localhost:8788/admin) có trang riêng. [Hướng dẫn xem sơ đồ](docs/operations.md#instance-monitor).
@@ -31,16 +37,17 @@ Ví dụ cố ý trả mã 1. Bốn đơn đổi đường đi, hai đơn 25 và
 
 ## Chạy từ thư mục gốc
 
-Dùng Go 1.24.6 và Node.js 22+ với npm. CLI chỉ cần Go.
+Dùng Go 1.24.6 và Node.js 24 với npm. CLI chỉ cần Go.
 
 ```sh
+npm ci --ignore-scripts
+npm run build
 go build -o orvex ./cmd/orvex
 ./orvex validate examples/payment.bpmn
 ./orvex simulate examples/payment.bpmn
 ./orvex simulate examples/payment.orvex.yaml
 ./orvex simulate examples/payment.orvex.json
 go test ./...
-npm ci
 ./orvex studio
 ```
 

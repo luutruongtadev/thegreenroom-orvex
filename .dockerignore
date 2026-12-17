@@ -4,3 +4,8 @@
 !cmd
 !internal
 !engine
+
+!frontend
+!package*.json
+cmd/orvex/web/assets
+cmd/orvex/web/index.html

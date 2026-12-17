@@ -5,6 +5,8 @@
 With DATABASE_URL set to a dedicated PostgreSQL database, run the following from the repository root. Development mode grants all roles in all tenants. Use it only on a trusted local machine.
 
 ```sh
+npm ci --ignore-scripts
+npm run build
 go build -o orvex ./cmd/orvex
 export ORVEX_DEV=1
 export ORVEX_POLICIES='{"demo":{"Approval":"Manager","Workers":["pay"]}}'

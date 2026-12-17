@@ -5,6 +5,8 @@ Local development runtime for acyclic workflows with one active token. Use a ded
 ```sh
 export DATABASE_URL='postgres://user:password@localhost:5432/orvex'
 export ORVEX_DEV=1
+npm ci --ignore-scripts
+npm run build
 go build -o orvex ./cmd/orvex
 ./orvex engine
 ```

@@ -117,7 +117,7 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	g := registry.Group("/:tenant", access(e))
 	router.GET("/embed.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", sdk) })
 	router.GET("/monitor.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", monitor) })
-	for _, path := range []string{"/", "/inbox", "/embed"} {
+	for _, path := range []string{"/legacy"} {
 		router.GET(path, func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", workspace) })
 	}
 	router.GET("/designer", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", demo) })
@@ -186,6 +186,7 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 		respond(c, v, err)
 	})
 	operations(g, e)
+	operate(router, g, e)
 	router.GET("/admin", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", console) })
 	return router
 }

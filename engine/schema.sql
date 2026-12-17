@@ -43,3 +43,5 @@ CREATE TABLE IF NOT EXISTS orvex_members (
  roles text[] NOT NULL, disabled boolean NOT NULL, PRIMARY KEY(tenant,subject)
 );
 CREATE INDEX IF NOT EXISTS orvex_active ON orvex_instances(tenant) WHERE status NOT IN ('completed','cancelled');
+CREATE INDEX IF NOT EXISTS orvex_version_status ON orvex_instances(tenant,version,status);
+CREATE INDEX IF NOT EXISTS orvex_history_day ON orvex_history(tenant,recorded_at);

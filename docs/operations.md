@@ -1,4 +1,4 @@
-# Phase 4 operations
+# Operations
 
 For trusted local development only. The following example enables unrestricted development mode. See [authenticated deployment](platform.md) for OIDC. Protect database credentials, logs, history and backups. Stop previous engines and drain old workers before upgrading. Job completion now requires a claim. Existing snapshots remain readable but lack replay timestamps and historical outbox events.
 
@@ -11,7 +11,7 @@ export ORVEX_DEV=1
 docker compose up -d --build
 ```
 
-The helper creates a private, Git-ignored .env once. If you already have a .env, add ORVEX_DB_PASSWORD there yourself. Keep this file across restarts. A shell export overrides the file. To use a known existing password, configure it in .env before starting Compose. The Console at http://127.0.0.1:8788/ lists up to 100 instances per status and tenant. Use history to inspect variables and failure reasons. Retry job requeues an incident after you fix its cause. The address inside the Compose network is accessible to other containers on that network.
+The helper creates a private, Git-ignored .env once. If you already have a .env, add ORVEX_DB_PASSWORD there yourself. Keep this file across restarts. A shell export overrides the file. To use a known existing password, configure it in .env before starting Compose. The Console at http://127.0.0.1:8788/ lists processes and their versions. Use history to inspect variables and failure reasons. Retry job requeues an incident after you fix its cause. The address inside the Compose network is accessible to other containers on that network.
 
 If the build requires a trusted private CA, build with Docker BuildKit using `docker build --secret id=ca,src=/path/to/ca-bundle.pem -t thegreenroom-orvex-engine .` and run `docker compose up -d --no-build` from the default project directory. For local traces set ORVEX_TRACE=1 before starting the engine binary. It emits OpenTelemetry transition spans to stdout. Database history records actions and timestamps. The orvex_lease_audit table records claims and renewals without lease tokens.
 
@@ -32,15 +32,18 @@ Keep the same Compose project name and volume. Avoid docker compose down -v, whi
 
 ## Instance monitor
 
-[Operations screenshot](screenshots/operations.png) · [Inbox screenshot](screenshots/inbox.png)
+[Dashboard](screenshots/dashboard.png) · [Process overview](screenshots/operations.png) · [Instance detail](screenshots/instance.png) · [Inbox](screenshots/inbox.png)
 
-Open / for Operations and /inbox for the task queue. The /embed alias opens Inbox. Use /designer for authoring and /admin for tenant settings. In authenticated mode, each page accepts a token separately.
+The standalone Operations and Inbox pages use React, TypeScript, Carbon buttons and icons, and bpmn-js NavigatedViewer. Docker builds the assets automatically. For local development use Node 24, run `npm ci --ignore-scripts`, `npm test`, `npm run build` and then rebuild the Go binary. Rebuild after editing frontend files. CLI-only builds still work without npm. The separate designer, tenant administration and embedded SDK retain their existing implementation.
 
-Select an instance to see the graph from its deployed version. Blue marks the current token, red marks a blocked incident, green shows visited steps and grey shows unvisited steps. Completed and cancelled instances have no live token. Select a node for its ID, type and outgoing steps. Center returns the viewport to the current or last step. Layout is generated from the graph and can differ from the original BPMN diagram. Complex routes may overlap. Path shows the recorded sequence; History shows persisted revisions.
+1. Open / with operator access. The dashboard groups versions and counts incidents as a subset of active instances. The chart shows starts and completions per UTC day, including today. Select Show all versions to inspect earlier deployments.
+2. Choose a process and version. Each node badge counts active instances. Red indicates incidents. Select a task or badge to filter by current position. Clear the filter with the chip. Search matches business key or ID. The server returns 25 entries per page.
+3. Open an instance. Green shows visited steps. Blue indicates current tokens and red indicates incidents. Select a step in Flow nodes or on the diagram for outgoing links. Variables shows the current snapshot. Timeline, Jobs and Incidents use persisted revision history. Manual refresh is the default. Optional polling intervals are 10, 30 and 60 seconds.
+4. Open /inbox (also /embed) with approver access to complete pending human tasks. The inbox lists the first 100 matching tasks. Use /designer for authoring and /admin for tenant settings. Supply credentials separately on each page.
 
-Operations loads up to 100 instances per queue. Search filters the loaded records. Manual and optional 10, 30 or 60 second refresh keep the selected instance pinned when it leaves the queue. Changing filters releases the pin. Inbox refreshes on request and after completion to avoid interrupting edits. Step names do not imply assignment to a specific person.
+The read API is relative to /api/v1/tenants/{tenant}. GET /processes returns per-version totals, /trend returns seven daily buckets, /processes/{version} returns a graph with node counts, and /processes/{version}/instances accepts node, status, q and offset. These APIs require operator access. GET /instances/{id}/diagram also allows approvers for active human tasks only. Role checks omit raw definitions and conditions from diagram responses.
 
-GET /api/v1/tenants/{tenant}/instances/{id}/diagram returns the instance snapshot and the version's node IDs, names, types and outgoing references. Operators can inspect all instances. Approvers can inspect pending human tasks. The diagram omits expression text and deployment source.
+The graph uses supported BPMN shape bounds and flow waypoints from the pinned definition. Native workflows and incomplete DI use bpmn-auto-layout. Labels and unsupported decorative elements may differ from the original model. Token projections use an array of ID, NodeID and Status. The current runtime projects one active token or an empty array after termination. The viewer groups multiple tokens per node. Future parallel execution will require persistent token records, joins, independent task completion and distinct-instance SQL counts. Dashboard, diagram and list queries are separate reads and may briefly differ during transitions.
 
 ## Delivery contract
 
