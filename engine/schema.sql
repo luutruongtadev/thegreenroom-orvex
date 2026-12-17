@@ -72,6 +72,30 @@ CREATE INDEX IF NOT EXISTS orvex_wait_messages ON orvex_waits(tenant,worker,corr
 ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS deadline timestamptz;
 CREATE INDEX IF NOT EXISTS orvex_wait_deadline ON orvex_waits(deadline) WHERE deadline IS NOT NULL;
 
+-- Phase 5.15: messages published before any instance waits for them. A wait
+-- that matches name and correlation consumes the oldest one in its
+-- transaction. failure keeps a payload the wait rejected out of matching.
+CREATE TABLE IF NOT EXISTS orvex_messages (
+ tenant text NOT NULL, seq bigserial, name text NOT NULL, correlation text NOT NULL,
+ message_id text NOT NULL DEFAULT '', variables jsonb NOT NULL DEFAULT '{}',
+ published timestamptz NOT NULL DEFAULT now(), expires timestamptz NOT NULL,
+ failure text NOT NULL DEFAULT '',
+ PRIMARY KEY (tenant, seq));
+CREATE INDEX IF NOT EXISTS orvex_message_match ON orvex_messages(tenant,name,correlation,seq) WHERE failure='';
+CREATE UNIQUE INDEX IF NOT EXISTS orvex_message_id ON orvex_messages(tenant,message_id) WHERE message_id<>'';
+CREATE INDEX IF NOT EXISTS orvex_message_expiry ON orvex_messages(expires);
+
+-- Phase 5.18: workers choose the lease duration when they claim; heartbeats
+-- renew by the same amount.
+ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS lease_seconds int NOT NULL DEFAULT 30;
+
+-- Phase 5.18: tenant API keys for machine clients. Only a SHA-256 hash of
+-- the secret is stored.
+CREATE TABLE IF NOT EXISTS orvex_keys (
+ tenant text NOT NULL, id text NOT NULL, name text NOT NULL, hash bytea NOT NULL,
+ roles text[] NOT NULL, created timestamptz NOT NULL DEFAULT now(), last_used timestamptz,
+ PRIMARY KEY (tenant, id), UNIQUE (id));
+
 -- The most recent entry per environment is its active immutable version.
 CREATE TABLE IF NOT EXISTS orvex_releases (
  tenant text NOT NULL, process text NOT NULL, environment text NOT NULL

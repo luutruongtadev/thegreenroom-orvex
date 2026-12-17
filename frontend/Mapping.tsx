@@ -19,6 +19,24 @@ export function property(bo: BO, name: string): Record<string, string> {
     return {};
   }
 }
+// A decision rule as edited: a condition and its results as JSON text.
+type Row = { when: string; then: string };
+function decisionRows(bo: BO): Row[] {
+  const value = extension(bo, "Properties")?.properties?.find(
+    (p: BO) => p.name === "orvex.rules",
+  )?.value;
+  try {
+    const data = JSON.parse(value || "[]");
+    return Array.isArray(data)
+      ? data.map((r) => ({
+          when: r?.when ?? "",
+          then: JSON.stringify(r?.then ?? {}),
+        }))
+      : [];
+  } catch {
+    return [];
+  }
+}
 const rules = (bo: BO, key: string): Pair[] =>
   (extension(bo, "IoMapping")?.[key + "Parameters"] || []).map((r: Rule) => [
     r.target,
@@ -42,7 +60,12 @@ export function useBinding(bo: BO) {
     definition?.candidateGroups || "",
   );
   const [users, setUsers] = useState<string>(definition?.candidateUsers || "");
+  const decision = bo.$type === "bpmn:BusinessRuleTask";
+  const [table, setTable] = useState(() => decisionRows(bo));
   return {
+    decision,
+    table,
+    setTable,
     inputs,
     setInputs,
     outputs,
@@ -112,8 +135,26 @@ export function writeBinding(bo: BO, b: Binding, m: Factory, worker?: BO) {
     values.push(io);
   }
   const properties = (extension(bo, "Properties")?.properties || []).filter(
-    (p: BO) => p.name !== "orvex." + b.field,
+    (p: BO) =>
+      p.name !== "orvex." + b.field &&
+      (!b.decision || p.name !== "orvex.rules"),
   );
+  if (b.decision && b.table.length) {
+    const table = b.table.map((r, i) => {
+      let then: unknown;
+      try {
+        then = JSON.parse(r.then);
+      } catch {
+        throw Error("Rule " + (i + 1) + ": results must be a JSON object.");
+      }
+      if (!then || typeof then !== "object" || Array.isArray(then))
+        throw Error("Rule " + (i + 1) + ": results must be a JSON object.");
+      return r.when.trim() ? { when: r.when, then } : { then };
+    });
+    properties.push(
+      create("Property", { name: "orvex.rules", value: JSON.stringify(table) }),
+    );
+  }
   if (b.schema.length)
     properties.push(
       create("Property", {
@@ -146,6 +187,8 @@ export function Mapping({
   scope: Scope;
 }) {
   const bo = node.businessObject;
+  // Message events take no inputs; their payload has result types.
+  const event = !!bo.eventDefinitions?.length;
   // Output sources read the task's own result or form fields.
   const results = useMemo(
     (): Scope => ({ ...scope, fields: b.schema }),
@@ -314,7 +357,64 @@ export function Mapping({
           </small>
         </>
       )}
-      {bo.$type !== "bpmn:IntermediateCatchEvent" && (
+      {b.decision && (
+        <div className="mappingRows">
+          <div>
+            <strong>Rules</strong>
+            <button
+              type="button"
+              aria-label="Add rule"
+              onClick={() => {
+                b.setTable([...b.table, { when: "", then: "{}" }]);
+                pending();
+              }}
+            >
+              +
+            </button>
+          </div>
+          {b.table.map((r, i) => {
+            const update = (row: Row) =>
+              b.setTable(b.table.map((x, j) => (i === j ? row : x)));
+            return (
+              <fieldset key={i}>
+                <OrvexExpressionEditor
+                  label={"Rule " + (i + 1) + " condition"}
+                  placeholder={
+                    i === b.table.length - 1
+                      ? "Default (empty)"
+                      : "= amount > 1000"
+                  }
+                  mode="condition"
+                  scope={scope}
+                  value={r.when}
+                  onChange={(x) => update({ ...r, when: x })}
+                />
+                <input
+                  aria-label={"Rule " + (i + 1) + " results"}
+                  placeholder='{"tier": "gold"}'
+                  value={r.then}
+                  onChange={(e) => update({ ...r, then: e.target.value })}
+                />
+                <button
+                  type="button"
+                  aria-label={"Remove rule " + (i + 1)}
+                  onClick={() => {
+                    b.setTable(b.table.filter((_, j) => j !== i));
+                    pending();
+                  }}
+                >
+                  ×
+                </button>
+              </fieldset>
+            );
+          })}
+          <small className="exprNote">
+            The first rule whose condition holds sets every result type. The
+            last rule is the default and leaves its condition empty.
+          </small>
+        </div>
+      )}
+      {!event && !b.decision && (
         <>
           {rows("Inputs", b.inputs, b.setInputs, "path")}
           <details open>
@@ -334,7 +434,7 @@ export function Mapping({
       {rows(
         b.field === "form"
           ? "Form fields"
-          : bo.$type === "bpmn:IntermediateCatchEvent"
+          : event
             ? "Payload types"
             : "Result types",
         b.schema,

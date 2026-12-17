@@ -39,8 +39,9 @@ func (e *Engine) changed() <-chan struct{} {
 // waits up to wait for the first one, then returns what it claimed; an
 // empty result is not an error. Transitions in this process wake it at
 // once. It also polls every second, for jobs created by other replicas.
-// Each claim has its own lease: heartbeat, complete or fail them one by one.
-func (e *Engine) Activate(ctx context.Context, tenant, worker string, max int, wait time.Duration) ([]Claim, error) {
+// Each claim has its own lease of the given duration (zero means
+// DefaultLease): heartbeat, complete or fail them one by one.
+func (e *Engine) Activate(ctx context.Context, tenant, worker string, max int, wait, lease time.Duration) ([]Claim, error) {
 	if worker == "" {
 		return nil, fmt.Errorf("worker required")
 	}
@@ -50,6 +51,12 @@ func (e *Engine) Activate(ctx context.Context, tenant, worker string, max int, w
 	if wait < 0 || wait > MaxWait {
 		return nil, fmt.Errorf("wait must be between 0 and %s", MaxWait)
 	}
+	if lease == 0 {
+		lease = DefaultLease
+	}
+	if lease < MinLease || lease > MaxLease || lease%time.Second != 0 {
+		return nil, fmt.Errorf("lease must be whole seconds between %s and %s", MinLease, MaxLease)
+	}
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	for {
@@ -57,7 +64,7 @@ func (e *Engine) Activate(ctx context.Context, tenant, worker string, max int, w
 		ready := e.changed()
 		jobs := []Claim{}
 		for len(jobs) < max {
-			j, err := e.Claim(ctx, tenant, worker)
+			j, err := e.claim(ctx, tenant, worker, lease)
 			if errors.Is(err, pgx.ErrNoRows) {
 				break
 			}

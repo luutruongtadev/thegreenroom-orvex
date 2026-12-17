@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:orvex">
+  <message id="Msg_cancel" name="cancel-order"><extensionElements><zeebe:subscription correlationKey="= orderId"/></extensionElements></message>
+  <message id="Msg_withdraw" name="withdraw"><extensionElements><zeebe:subscription correlationKey="= orderId"/></extensionElements></message>
+  <process id="Scoped" isExecutable="true">
+    <extensionElements><zeebe:properties><zeebe:property name="orvex.variables" value="{&quot;orderId&quot;:&quot;string&quot;,&quot;approved&quot;:&quot;bool&quot;}"/></zeebe:properties></extensionElements>
+    <startEvent id="Start"/>
+    <sequenceFlow id="f1" sourceRef="Start" targetRef="Review"/>
+    <subProcess id="Review">
+      <startEvent id="ReviewStart"/>
+      <sequenceFlow id="f2" sourceRef="ReviewStart" targetRef="Approve"/>
+      <userTask id="Approve"><extensionElements><zeebe:properties><zeebe:property name="orvex.form" value="{&quot;approved&quot;:&quot;bool&quot;}"/></zeebe:properties></extensionElements></userTask>
+      <sequenceFlow id="f3" sourceRef="Approve" targetRef="ReviewEnd"/>
+      <endEvent id="ReviewEnd"/>
+      <subProcess id="Withdraw" triggeredByEvent="true">
+        <startEvent id="Withdrawn"><messageEventDefinition messageRef="Msg_withdraw"/></startEvent>
+        <sequenceFlow id="f4" sourceRef="Withdrawn" targetRef="WithdrawEnd"/>
+        <endEvent id="WithdrawEnd"/>
+      </subProcess>
+    </subProcess>
+    <boundaryEvent id="Late" attachedToRef="Review"><timerEventDefinition><timeDuration>PT3600S</timeDuration></timerEventDefinition></boundaryEvent>
+    <sequenceFlow id="f5" sourceRef="Review" targetRef="Merge"/>
+    <sequenceFlow id="f6" sourceRef="Late" targetRef="Escalate"/>
+    <task id="Escalate"/>
+    <sequenceFlow id="f7" sourceRef="Escalate" targetRef="Merge"/>
+    <exclusiveGateway id="Merge"/>
+    <sequenceFlow id="f8" sourceRef="Merge" targetRef="Done"/>
+    <endEvent id="Done"/>
+    <subProcess id="OnCancel" triggeredByEvent="true">
+      <startEvent id="Cancel"><messageEventDefinition messageRef="Msg_cancel"/></startEvent>
+      <sequenceFlow id="f9" sourceRef="Cancel" targetRef="Cancelled"/>
+      <endEvent id="Cancelled"/>
+    </subProcess>
+  </process>
+</definitions>

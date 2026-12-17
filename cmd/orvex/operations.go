@@ -38,8 +38,8 @@ func operations(g *gin.RouterGroup, e *engine.Engine) {
 	// Long-poll variant for workers without gRPC. The HTTP write timeout is
 	// 20 seconds, so the wait stops at 15.
 	g.POST("/jobs/activate", role("worker"), post(func(ctx context.Context, t, _ string, r struct {
-		Worker               string
-		MaxJobs, WaitSeconds int
+		Worker                             string
+		MaxJobs, WaitSeconds, LeaseSeconds int
 	}) ([]engine.Claim, error) {
 		if r.MaxJobs == 0 {
 			r.MaxJobs = 1
@@ -47,7 +47,7 @@ func operations(g *gin.RouterGroup, e *engine.Engine) {
 		if r.WaitSeconds < 0 || r.WaitSeconds > 15 {
 			return nil, fmt.Errorf("waitSeconds must be between 0 and 15")
 		}
-		return e.Activate(ctx, t, r.Worker, r.MaxJobs, time.Duration(r.WaitSeconds)*time.Second)
+		return e.Activate(ctx, t, r.Worker, r.MaxJobs, time.Duration(r.WaitSeconds)*time.Second, time.Duration(r.LeaseSeconds)*time.Second)
 	}))
 	g.POST("/instances/:id/heartbeat", role("worker"), post(e.Heartbeat))
 	g.POST("/instances/:id/fail", role("worker"), post(func(ctx context.Context, t, id string, c engine.Command) (engine.Instance, error) {

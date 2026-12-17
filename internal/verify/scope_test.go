@@ -19,7 +19,7 @@ func TestScopeParallel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := Source{".yaml", string(b)}
+	src := Source{Format: ".yaml", Source: string(b)}
 	for at, want := range map[string]map[string]string{
 		"Fork":   {"score": "later:int:Risk", "customer.id": "available:string:Process", "approved": "later:bool:Review"},
 		"Risk":   {"customer.level": "elsewhere:string:Loyalty", "score": "later:int:Risk"},
@@ -40,7 +40,7 @@ func TestScopeParallel(t *testing.T) {
 }
 
 func TestScopeExclusive(t *testing.T) {
-	src := Source{".yaml", `apiVersion: orvex/v1
+	src := Source{Format: ".yaml", Source: `apiVersion: orvex/v1
 kind: Workflow
 metadata: {id: Pay}
 spec:

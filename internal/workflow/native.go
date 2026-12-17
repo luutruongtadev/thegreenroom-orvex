@@ -6,22 +6,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/bpmn"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/dmn"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 	"gopkg.in/yaml.v3"
 )
 
+// Compile parses a workflow and orders its steps. It checks structure only;
+// engine.Definition.Check applies the deploy rules.
 func Compile(r io.Reader, format string) (*ir.Plan, error) {
 	g, err := Parse(r, format)
 	if err != nil {
 		return nil, err
 	}
-	return g.Compile()
+	return g.Topology()
 }
 
 func Parse(r io.Reader, format string) (*ir.Workflow, error) {
@@ -137,10 +141,10 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules")
 	if err != nil {
 		return err
 	}
@@ -213,15 +217,47 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 	} else if f["worker"] != nil || f["retries"] != nil {
 		return fmt.Errorf("worker and retries require job")
 	}
+	if v := f["rules"]; v != nil || step.Kind == "businessRuleTask" {
+		if step.Kind != "businessRuleTask" || v == nil || v.Kind != yaml.SequenceNode || len(v.Content) == 0 {
+			return fmt.Errorf("decision requires a nonempty rules list")
+		}
+		for i, item := range v.Content {
+			r, err := mapping(item, "rule", "when", "then")
+			if err != nil {
+				return err
+			}
+			rule := ir.Rule{}
+			if r["then"] == nil || r["then"].Kind != yaml.MappingNode {
+				return fmt.Errorf("rule %d requires then", i)
+			}
+			if err := r["then"].Decode(&rule.Then); err != nil {
+				return fmt.Errorf("rule %d: %w", i, err)
+			}
+			if x := r["when"]; x != nil {
+				if !isString(x) {
+					return fmt.Errorf("rule %d: invalid when", i)
+				}
+				rule.When = &expression.Expression{Language: lang, Source: x.Value, Line: x.Line, Column: x.Column}
+			}
+			step.Rules = append(step.Rules, rule)
+		}
+	}
 	g.Nodes = append(g.Nodes, step)
 	// timeout becomes an interrupting boundary timer named <step>.timeout.
 	if v := f["timeout"]; v != nil {
 		if step.Kind != "serviceTask" && step.Kind != "userTask" {
 			return fmt.Errorf("timeout requires job or human")
 		}
-		t, err := mapping(v, "timeout", "seconds", "next")
+		t, err := mapping(v, "timeout", "seconds", "next", "interrupting")
 		if err != nil {
 			return err
+		}
+		interrupting := true
+		if x := t["interrupting"]; x != nil {
+			if x.Tag != "!!bool" {
+				return fmt.Errorf("timeout interrupting must be a boolean")
+			}
+			interrupting = strings.EqualFold(x.Value, "true")
 		}
 		var seconds int64
 		if n := t["seconds"]; n != nil && n.Tag == "!!int" {
@@ -231,7 +267,7 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 			return fmt.Errorf("timeout requires positive seconds and next")
 		}
 		b := id + ".timeout"
-		g.Nodes = append(g.Nodes, ir.Step{ID: b, Kind: "boundaryTimer", AttachedTo: id, Seconds: seconds})
+		g.Nodes = append(g.Nodes, ir.Step{ID: b, Kind: "boundaryTimer", AttachedTo: id, Seconds: seconds, NonInterrupting: !interrupting})
 		g.Edges = append(g.Edges, ir.Edge{ID: b + ".next", Source: b, Target: t["next"].Value})
 	}
 	if routes := f["routes"]; routes != nil {
@@ -272,8 +308,8 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 	}
 	targets := []*yaml.Node{next}
 	if next.Kind == yaml.SequenceNode {
-		if step.Kind != "parallelGateway" || len(next.Content) == 0 {
-			return fmt.Errorf("expected one next step or nonempty parallel list")
+		if step.Kind != "parallelGateway" && step.Kind != "eventBasedGateway" || len(next.Content) == 0 {
+			return fmt.Errorf("expected one next step, or a list for parallel and event")
 		}
 		targets = next.Content
 	}
@@ -309,4 +345,86 @@ func declarations(n *yaml.Node) (map[string]string, error) {
 		out[k] = v.Value
 	}
 	return out, nil
+}
+
+// ParseWith parses a workflow and links the decisions it calls from the
+// given DMN documents. types adds declarations made outside the workflow.
+func ParseWith(r io.Reader, format string, decisions []string, types map[string]string) (*ir.Workflow, error) {
+	g, err := Parse(r, format)
+	if err != nil {
+		return nil, err
+	}
+	return g, Link(g, decisions, types)
+}
+
+// Link replaces each called decision with its rule table. The decision's
+// outputs become the step's results, written to the result variable: the
+// value itself for one output, or an object with one field per output.
+// Undeclared result variables are declared from the output types.
+func Link(g *ir.Workflow, sources []string, types map[string]string) error {
+	decisions := map[string]dmn.Decision{}
+	for i, src := range sources {
+		ds, err := dmn.Parse(strings.NewReader(src))
+		if err != nil {
+			return fmt.Errorf("decision file %d: %w", i+1, err)
+		}
+		for id, d := range ds {
+			if _, ok := decisions[id]; ok {
+				return fmt.Errorf("decision %q defined twice", id)
+			}
+			decisions[id] = d
+		}
+	}
+	declare := func(name, kind string) error {
+		if g.Variables == nil {
+			g.Variables = map[string]string{}
+		}
+		if t := g.Variables[name]; t != "" && t != kind {
+			return fmt.Errorf("result variable %s is declared %s, the decision returns %s", name, t, kind)
+		}
+		g.Variables[name] = kind
+		return nil
+	}
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		if n.Decision == "" {
+			continue
+		}
+		d, ok := decisions[n.Decision]
+		if !ok {
+			return fmt.Errorf("%s: decision %q not found; add the DMN file that defines it", n.ID, n.Decision)
+		}
+		if n.Rules != nil || n.Results != nil || n.Outputs != nil || n.Inputs != nil {
+			return fmt.Errorf("%s: a called decision defines its own rules and results", n.ID)
+		}
+		known := maps.Clone(types)
+		if known == nil {
+			known = map[string]string{}
+		}
+		maps.Copy(known, g.Variables)
+		rules, err := d.Table(known)
+		if err != nil {
+			return fmt.Errorf("%s: %w", n.ID, err)
+		}
+		n.Rules, n.Unique = rules, d.Hit == "UNIQUE"
+		n.Results, n.Outputs = map[string]string{}, map[string]string{}
+		rv := n.ResultVariable
+		for _, o := range d.Outputs {
+			n.Results[o.Key()] = o.Type
+			target := rv + "." + o.Key()
+			if len(d.Outputs) == 1 {
+				target = rv
+			}
+			n.Outputs[target] = o.Key()
+			if err := declare(target, o.Type); err != nil {
+				return fmt.Errorf("%s: %w", n.ID, err)
+			}
+		}
+		if len(d.Outputs) > 1 {
+			if err := declare(rv, "object"); err != nil {
+				return fmt.Errorf("%s: %w", n.ID, err)
+			}
+		}
+	}
+	return nil
 }

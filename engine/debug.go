@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -130,9 +131,12 @@ func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
 				continue
 			}
 			seen[w.Step] = true
+			if w.Status == "message" && w.Scope != "" && !slices.ContainsFunc(h[n+1:], func(next Instance) bool { return next.Handled == w.Step && next.Action == "correlate" }) {
+				continue
+			}
 			key := w.Worker
 			if key == "" {
-				key = w.Step
+				key = base(w.Step)
 			}
 			if _, exists := f.Suite.Mocks[key]; exists {
 				f.Warnings = append(f.Warnings, "Shared mock key: "+key)
@@ -155,6 +159,13 @@ func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
 						found = true
 					}
 					mock.Seconds = int64(next.At.Sub(s.At) / time.Second)
+					if w.Status == "message" && w.Scope != "" {
+						for _, extra := range h[n+1:] {
+							if extra.Revision > next.Revision && extra.Handled == w.Step && extra.Action == "correlate" {
+								mock.RepeatAt = append(mock.RepeatAt, int64(extra.At.Sub(s.At)/time.Second))
+							}
+						}
+					}
 					break
 				}
 			}

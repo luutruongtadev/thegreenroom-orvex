@@ -82,7 +82,7 @@ func respond(c *gin.Context, v any, err error) {
 		code = 403
 	case errors.Is(err, engine.ErrLimit):
 		code = 429
-	case errors.Is(err, engine.ErrConflict):
+	case errors.Is(err, engine.ErrConflict), errors.Is(err, engine.ErrDuplicateMessage):
 		code = 409
 	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, engine.ErrNoSubscription):
 		code = 404
@@ -114,7 +114,7 @@ var monitor []byte
 func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
-	registry := router.Group("/api/v1/tenants", identify(auth))
+	registry := router.Group("/api/v1/tenants", identify(auth, e))
 	tenantRoutes(registry, e)
 	g := registry.Group("/:tenant", access(e))
 	releaseRoutes(router, g, e)
@@ -185,14 +185,30 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 			respond(c, redact(c, v), err)
 		})
 	}
-	// Publishers resume message waits. The response omits process data.
-	g.POST("/messages", role("publisher"), post(func(ctx context.Context, t, _ string, m engine.Message) (gin.H, error) {
-		i, err := e.Correlate(ctx, t, m)
-		if err != nil {
-			return nil, err
+	// Publishers resume message waits, or buffer the message with a
+	// timeToLive. The response omits process data.
+	g.POST("/messages", role("publisher"), func(c *gin.Context) {
+		var m engine.Message
+		if err := decode(http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20), &m); err != nil {
+			respond(c, nil, err)
+			return
 		}
-		return gin.H{"ID": i.ID, "BusinessKey": i.BusinessKey, "Process": i.Process, "Version": i.Version, "Revision": i.Revision, "Status": i.Status}, nil
-	}))
+		p, err := e.PublishMessage(c.Request.Context(), c.Param("tenant"), m)
+		if err != nil {
+			respond(c, nil, err)
+			return
+		}
+		if p.Buffered {
+			c.JSON(202, gin.H{"Buffered": true, "Expires": p.Expires})
+			return
+		}
+		i := p.Instance
+		respond(c, gin.H{"ID": i.ID, "BusinessKey": i.BusinessKey, "Process": i.Process, "Version": i.Version, "Revision": i.Revision, "Status": i.Status}, nil)
+	})
+	g.GET("/messages", role("operator"), func(c *gin.Context) {
+		v, err := e.Messages(c.Request.Context(), c.Param("tenant"))
+		respond(c, v, err)
+	})
 	g.GET("/me", func(c *gin.Context) {
 		subject, groups := engine.Caller(c.Request.Context())
 		roles, _ := c.Get("roles")
@@ -228,6 +244,7 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	})
 	operations(g, e)
 	operate(router, g, e)
+	keyRoutes(g, e)
 	router.GET("/admin", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", console) })
 	return router
 }

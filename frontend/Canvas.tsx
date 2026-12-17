@@ -42,6 +42,30 @@ export function focusOf(node?: Element) {
   return bo.id as string;
 }
 // Reserve room for the bpmn-js palette and top-right controls.
+// Read the seconds of an ISO 8601 duration such as PT1H30M or P1D, and the
+// repetitions of a cycle such as R3/PT1H: "" for none, "-1" until done.
+export function timerOf(def?: {
+  timeDuration?: { body?: string };
+  timeCycle?: { body?: string };
+}) {
+  let text = (def?.timeDuration?.body || def?.timeCycle?.body || "").trim();
+  let repeat = "";
+  const cycle = /^R(\d*)\/(P.+)$/.exec(text);
+  if (def?.timeCycle && cycle) {
+    repeat = cycle[1] || "-1";
+    text = cycle[2];
+  }
+  const m =
+    /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(
+      text,
+    );
+  const units = [604800, 86400, 3600, 60, 1];
+  const seconds = m
+    ? units.reduce((sum, u, i) => sum + Number(m[i + 1] || 0) * u, 0)
+    : 0;
+  return { seconds: seconds || "", repeat, text };
+}
+
 function fit(canvas: Canvas) {
   const { inner, outer } = canvas.viewbox();
   if (!outer.width || !outer.height) return;
@@ -110,6 +134,13 @@ export function Editor({
           onFocus?.(focusOf(newSelection[0]));
         },
       );
+      // Subprocess planes open framed on their content the first time.
+      const seen = new Set<string>();
+      m.on("root.set", ({ element }: { element: Element }) => {
+        if (seen.has(element.id)) return;
+        seen.add(element.id);
+        setTimeout(() => fit(canvas));
+      });
       m.on("commandStack.changed", () => {
         connection.changed = true;
         onChange();
@@ -221,7 +252,17 @@ function Properties({
   const message = bo.eventDefinitions?.find(
     (x: { $type: string }) => x.$type === "bpmn:MessageEventDefinition",
   );
-  const catcher = bo.$type === "bpmn:IntermediateCatchEvent" && !!message;
+  // Event subprocesses start with a timer or message event of their scope.
+  const triggered =
+    bo.$type === "bpmn:StartEvent" && !!bo.$parent?.triggeredByEvent;
+  const catcher =
+    !!message &&
+    (["bpmn:IntermediateCatchEvent", "bpmn:BoundaryEvent"].includes(bo.$type) ||
+      triggered);
+  const called = bo.extensionElements?.values?.find(
+    (v: { $type: string }) => v.$type === "zeebe:CalledDecision",
+  );
+  const [dmn, setDmn] = useState<boolean>(!!called);
   const subscription = message?.messageRef?.extensionElements?.values?.find(
     (v: { $type: string }) => v.$type === "zeebe:Subscription",
   );
@@ -230,13 +271,20 @@ function Properties({
   );
   const bindable =
     catcher ||
-    ["bpmn:Process", "bpmn:UserTask", "bpmn:ServiceTask"].includes(bo.$type);
+    [
+      "bpmn:Process",
+      "bpmn:UserTask",
+      "bpmn:ServiceTask",
+      "bpmn:BusinessRuleTask",
+    ].includes(bo.$type);
   const worker = bo.extensionElements?.values?.find(
     (v: { $type: string }) => v.$type === "zeebe:TaskDefinition",
   );
   const timer = bo.eventDefinitions?.find(
     (x: { $type: string }) => x.$type === "bpmn:TimerEventDefinition",
   );
+  const schedule = timerOf(timer);
+  const [repeat, setRepeat] = useState(schedule.repeat);
   const [expr, setExpr] = useState<string>(bo.conditionExpression?.body || "");
   const [lang, setLang] = useState<Language>(() => {
     const l = String(
@@ -255,16 +303,34 @@ function Properties({
   const at = focusOf(node);
   const [resolved, setResolved] = useState<ScopeVar[]>();
   const [scopeError, setScopeError] = useState("");
+  // Follow edits elsewhere in the diagram, undo and redo, and type changes.
+  const [edits, setEdits] = useState(0);
+  useEffect(() => {
+    const bus = model.get<{
+      on: (e: string, fn: () => void) => void;
+      off: (e: string, fn: () => void) => void;
+    }>("eventBus");
+    const bump = () => setEdits((n) => n + 1);
+    bus.on("commandStack.changed", bump);
+    return () => bus.off("commandStack.changed", bump);
+  }, [model]);
   useEffect(() => {
     if (!at || !(flow || bindable)) return;
     let live = true;
-    scope(at)
-      .then((v) => live && setResolved(v))
-      .catch((e) => live && setScopeError(String(e)));
+    const timer = setTimeout(() => {
+      scope(at)
+        .then((v) => {
+          if (!live) return;
+          setResolved(v);
+          setScopeError("");
+        })
+        .catch((e) => live && setScopeError(String(e)));
+    }, 300);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [at]);
+  }, [at, edits, types]);
   const context = useMemo((): Scope => {
     const registry = model.get<{ getAll: () => Element[] }>("elementRegistry");
     const labels: Record<string, string> = {};
@@ -316,7 +382,38 @@ function Properties({
             retries: data.get("retries") || undefined,
           })
         : undefined;
-      props.extensionElements = writeBinding(bo, binding, moddle, w);
+      if (bo.$type === "bpmn:BusinessRuleTask" && dmn) {
+        const decisionId = String(data.get("decisionId")).trim();
+        const resultVariable = String(data.get("resultVariable")).trim();
+        if (!decisionId || !resultVariable)
+          throw Error("Decision ID and result variable are required");
+        // A called decision brings its own rules and result types.
+        const keep = (bo.extensionElements?.values || []).filter(
+          (v: { $type: string }) =>
+            ![
+              "zeebe:CalledDecision",
+              "zeebe:Properties",
+              "zeebe:IoMapping",
+            ].includes(v.$type),
+        );
+        const call = moddle.create("zeebe:CalledDecision", {
+          decisionId,
+          resultVariable,
+        });
+        const ext = moddle.create("bpmn:ExtensionElements", {
+          values: [...keep, call],
+        });
+        for (const v of ext.values) v.$parent = ext;
+        ext.$parent = bo;
+        props.extensionElements = ext;
+      } else {
+        const ext = writeBinding(bo, binding, moddle, w);
+        if (ext)
+          ext.values = ext.values.filter(
+            (v: { $type: string }) => v.$type !== "zeebe:CalledDecision",
+          );
+        props.extensionElements = ext?.values.length ? ext : undefined;
+      }
     }
     if (catcher) {
       const name = String(data.get("message")).trim();
@@ -343,17 +440,28 @@ function Properties({
       });
     }
     if (data.has("seconds")) {
-      const timeDuration = moddle.create("bpmn:FormalExpression", {
-        body: "PT" + data.get("seconds") + "S",
+      // A repeating timer is a cycle, as Camunda writes it: R3/PT1H.
+      const every = "PT" + data.get("seconds") + "S";
+      const times = String(data.get("times") || "").trim();
+      const cyclic = repeat !== "";
+      if (cyclic && repeat !== "-1" && !/^[1-9]\d*$/.test(times))
+        throw Error("Enter how many times the timer fires");
+      const expression = moddle.create("bpmn:FormalExpression", {
+        body: cyclic
+          ? "R" + (repeat === "-1" ? "" : times) + "/" + every
+          : every,
       });
       const def = moddle.create("bpmn:TimerEventDefinition", {
         id: timer.id,
-        timeDuration,
+        [cyclic ? "timeCycle" : "timeDuration"]: expression,
       });
-      timeDuration.$parent = def;
+      expression.$parent = def;
       def.$parent = bo;
       props.eventDefinitions = [def];
     }
+    if (bo.$type === "bpmn:BoundaryEvent")
+      props.cancelActivity = data.get("interrupting") === "on";
+    if (triggered) props.isInterrupting = data.get("interrupting") === "on";
     if (flow) {
       if (!isDefault && expr.trim()) {
         const condition = moddle.create("bpmn:FormalExpression", {
@@ -410,7 +518,48 @@ function Properties({
           </label>
         </>
       )}
-      {bindable && (
+      {bo.$type === "bpmn:BusinessRuleTask" && (
+        <>
+          <label>
+            Decision source
+            <select
+              value={dmn ? "dmn" : "rules"}
+              onChange={(e) => setDmn(e.target.value === "dmn")}
+            >
+              <option value="rules">Rules in this diagram</option>
+              <option value="dmn">DMN decision</option>
+            </select>
+          </label>
+          {dmn && (
+            <>
+              <label>
+                Decision ID
+                <input
+                  name="decisionId"
+                  required
+                  placeholder="tier"
+                  defaultValue={called?.decisionId || ""}
+                />
+              </label>
+              <label>
+                Result variable
+                <input
+                  name="resultVariable"
+                  required
+                  placeholder="offer"
+                  defaultValue={called?.resultVariable || ""}
+                />
+              </label>
+              <small className="exprNote">
+                Open the .dmn file that defines this decision; it is deployed
+                with the diagram. One output is written to the result variable,
+                several to its fields. Hit policies UNIQUE and FIRST.
+              </small>
+            </>
+          )}
+        </>
+      )}
+      {bindable && !(bo.$type === "bpmn:BusinessRuleTask" && dmn) && (
         <Mapping
           node={node}
           b={binding}
@@ -448,9 +597,10 @@ function Properties({
         </>
       )}
       {timer &&
-        ["bpmn:IntermediateCatchEvent", "bpmn:BoundaryEvent"].includes(
+        (["bpmn:IntermediateCatchEvent", "bpmn:BoundaryEvent"].includes(
           bo.$type,
-        ) && (
+        ) ||
+          triggered) && (
           <label>
             Duration (seconds)
             <input
@@ -459,11 +609,75 @@ function Properties({
               max="2147483647"
               name="seconds"
               required
-              defaultValue={
-                timer.timeDuration?.body?.match(/^PT(\d+)S$/)?.[1] || ""
-              }
+              defaultValue={schedule.seconds}
             />
+            {schedule.text && !/^PT\d+S$/.test(schedule.text) && (
+              <small className="exprNote">
+                {schedule.seconds
+                  ? schedule.text + " in the source"
+                  : "Unsupported: " + schedule.text}
+              </small>
+            )}
           </label>
+        )}
+      {timer && (bo.$type === "bpmn:BoundaryEvent" || triggered) && (
+        <>
+          <label>
+            Repeat
+            <select
+              value={repeat === "" ? "" : repeat === "-1" ? "-1" : "n"}
+              onChange={(e) =>
+                setRepeat(
+                  e.target.value === "n"
+                    ? schedule.repeat || "2"
+                    : e.target.value,
+                )
+              }
+            >
+              <option value="">Fire once</option>
+              <option value="n">Fire a number of times</option>
+              <option value="-1">Until the task or scope ends</option>
+            </select>
+          </label>
+          {repeat !== "" && repeat !== "-1" && (
+            <label>
+              Times
+              <input type="number" min="2" name="times" defaultValue={repeat} />
+            </label>
+          )}
+          {repeat !== "" && (
+            <small className="exprNote">
+              Repeats only when not interrupting: each firing runs the event
+              path again.
+            </small>
+          )}
+        </>
+      )}
+      {(timer || message) &&
+        (bo.$type === "bpmn:BoundaryEvent" || triggered) && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                name="interrupting"
+                defaultChecked={
+                  triggered
+                    ? bo.isInterrupting !== false
+                    : bo.cancelActivity !== false
+                }
+              />{" "}
+              Interrupting
+            </label>
+            <small className="exprNote">
+              Interrupting cancels the{" "}
+              {bo.$type === "bpmn:BoundaryEvent"
+                ? "task or subprocess"
+                : "scope"}{" "}
+              and takes the event path. Otherwise the work keeps running and the
+              event path runs beside it, again for every message or timer cycle;
+              that path must end on its own and cannot write variables.
+            </small>
+          </>
         )}
       {flow && (
         <>

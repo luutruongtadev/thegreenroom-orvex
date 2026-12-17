@@ -6,6 +6,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -38,9 +40,7 @@ func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 	if key == "boundaryEvent" {
 		current.Kind = "boundaryTimer"
 		current.AttachedTo = attr(t, "", "attachedToRef")
-		if attr(t, "", "cancelActivity") == "false" {
-			return nil, fmt.Errorf("%s: only interrupting boundary timers are supported", id)
-		}
+		current.NonInterrupting = attr(t, "", "cancelActivity") == "false"
 	}
 	if key == "exclusiveGateway" {
 		current.Default = attr(t, "", "default")
@@ -64,12 +64,13 @@ func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 	return current, nil
 }
 
+// Compile parses BPMN and orders its steps. It checks structure only.
 func Compile(input io.Reader) (*ir.Plan, error) {
 	g, err := Parse(input)
 	if err != nil {
 		return nil, err
 	}
-	return g.Compile()
+	return g.Topology()
 }
 func Parse(input io.Reader) (*ir.Workflow, error) {
 	d := xml.NewDecoder(input)
@@ -81,6 +82,27 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 	root := false
 	type message struct{ name, key string }
 	messages := map[string]message{}
+	// Subprocesses are flattened. An embedded one's start and end become
+	// pass-through tasks that its flows attach to. An event subprocess's
+	// start becomes an event of the enclosing scope.
+	type scope struct {
+		id, start    string
+		event, cuts  bool
+		nodes, edges int
+	}
+	var subs []scope
+	entry, exit := map[string]string{}, map[string]string{}
+	// Ends of interrupting event subprocesses flow to the exit of the
+	// subprocess they interrupt, once it is known.
+	pending := map[string][]string{}
+	index := func(id string) *ir.Step {
+		for i := range g.Nodes {
+			if g.Nodes[i].ID == id {
+				return &g.Nodes[i]
+			}
+		}
+		return nil
+	}
 	for {
 		line, col := d.InputPos()
 		token, err := d.Token()
@@ -96,6 +118,55 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				return nil, fmt.Errorf("text outside definitions")
 			}
 		case xml.EndElement:
+			if len(stack) == 2 && len(subs) > 0 && t.Name == (xml.Name{Space: model, Local: "subProcess"}) {
+				sub := subs[len(subs)-1]
+				subs = subs[:len(subs)-1]
+				parent := ""
+				if len(subs) > 0 {
+					parent = subs[len(subs)-1].id
+				}
+				var starts, ends []string
+				for _, n := range g.Nodes[sub.nodes:] {
+					if n.Scope != sub.id {
+						continue
+					}
+					switch n.Kind {
+					case "startEvent":
+						starts = append(starts, n.ID)
+					case "endEvent":
+						ends = append(ends, n.ID)
+					}
+				}
+				if sub.event {
+					start := index(sub.start)
+					if start == nil || len(starts) > 0 || len(ends) != 1 {
+						return nil, fmt.Errorf("%s: an event subprocess needs one start and one end event", sub.id)
+					}
+					if start.Kind == "boundaryTimer" && start.Seconds == 0 {
+						return nil, fmt.Errorf("%s: an event subprocess starts with a timer or a message", sub.id)
+					}
+					if sub.cuts && parent != "" {
+						pending[parent] = append(pending[parent], ends[0])
+					}
+					g.Scopes = append(g.Scopes, ir.Scope{ID: sub.id, Parent: parent, Event: true})
+					current = nil
+					continue
+				}
+				if len(starts) != 1 || len(ends) != 1 {
+					return nil, fmt.Errorf("%s: an embedded subprocess needs one start and one end event", sub.id)
+				}
+				index(starts[0]).Kind, index(ends[0]).Kind = "task", "task"
+				for _, end := range pending[sub.id] {
+					// The interrupting event subprocess completes this one.
+					index(end).Kind = "task"
+					index(ends[0]).Kind = "exclusiveGateway"
+					g.Edges = append(g.Edges, ir.Edge{ID: end + ".done", Source: end, Target: ends[0]})
+				}
+				entry[sub.id], exit[sub.id] = starts[0], ends[0]
+				g.Scopes = append(g.Scopes, ir.Scope{ID: sub.id, Parent: parent, Entry: starts[0], Exit: ends[0]})
+				current = nil
+				continue
+			}
 			if len(stack) == 3 {
 				current = nil
 			}
@@ -171,6 +242,23 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 						if err := json.Unmarshal([]byte(x.Value), &current.Form); err != nil {
 							return nil, err
 						}
+					case depth == 4 && current != nil && current.Kind == "businessRuleTask" && x.Name == "orvex.rules" && current.Rules == nil:
+						var rows []struct {
+							When *string
+							Then map[string]any
+						}
+						dec := json.NewDecoder(strings.NewReader(x.Value))
+						dec.UseNumber()
+						if err := dec.Decode(&rows); err != nil {
+							return nil, fmt.Errorf("%s: orvex.rules: %w", current.ID, err)
+						}
+						for _, r := range rows {
+							rule := ir.Rule{Then: r.Then}
+							if r.When != nil {
+								rule.When = &expression.Expression{Language: language, Source: *r.When, Line: line, Column: col}
+							}
+							current.Rules = append(current.Rules, rule)
+						}
 					case depth == 4 && current != nil && x.Name == "orvex.results" && current.Results == nil:
 						if err := json.Unmarshal([]byte(x.Value), &current.Results); err != nil {
 							return nil, err
@@ -186,6 +274,12 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				current.CandidateUsers = list(attr(t, "", "candidateUsers"))
 				if current.Assignee == "" && current.CandidateGroups == nil && current.CandidateUsers == nil {
 					return nil, fmt.Errorf("assignee or candidates required")
+				}
+			} else if depth == 4 && current != nil && current.Kind == "businessRuleTask" && current.Decision == "" && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "calledDecision"}) {
+				current.Decision = attr(t, "", "decisionId")
+				current.ResultVariable = attr(t, "", "resultVariable")
+				if current.Decision == "" || current.ResultVariable == "" {
+					return nil, fmt.Errorf("%s: calledDecision needs decisionId and resultVariable", current.ID)
 				}
 			} else if depth == 4 && current != nil && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "ioMapping"}) {
 				var io struct {
@@ -217,17 +311,54 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					(*dst)[r.Target] = r.Source
 				}
 				continue
+			} else if depth == 2 && len(subs) > 0 && t.Name.Space == model && (key == "incoming" || key == "outgoing" || key == "documentation" || key == "extensionElements") {
+				// Children of the open subprocess element itself.
+				if key == "extensionElements" {
+					return nil, fmt.Errorf("%s: subprocess extensions are not supported", subs[len(subs)-1].id)
+				}
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
 			} else if depth == 2 {
 				if t.Name.Space != model || id == "" {
 					return nil, fmt.Errorf("unexpected namespace or missing id on %s", key)
 				}
 				switch key {
+				case "subProcess":
+					event := attr(t, "", "triggeredByEvent") == "true"
+					for _, a := range t.Attr {
+						if a.Name.Local != "id" && a.Name.Local != "name" && a.Name.Local != "triggeredByEvent" && a.Name.Space != "xmlns" && a.Name.Local != "xmlns" {
+							return nil, fmt.Errorf("%s: unsupported %s", id, a.Name.Local)
+						}
+					}
+					subs = append(subs, scope{id: id, event: event, nodes: len(g.Nodes)})
+					current = nil
+					continue
 				case "sequenceFlow":
 					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway":
+				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "eventBasedGateway", "businessRuleTask":
 					current, err = newStep(t, id)
 					if err != nil {
 						return nil, err
+					}
+					if len(subs) > 0 {
+						sub := &subs[len(subs)-1]
+						current.Scope = sub.id
+						if sub.event && key == "startEvent" {
+							if sub.start != "" {
+								return nil, fmt.Errorf("%s: an event subprocess needs one start", sub.id)
+							}
+							// The trigger is an event of the enclosing scope.
+							sub.start = id
+							sub.cuts = attr(t, "", "isInterrupting") != "false"
+							current.Kind = "boundaryTimer"
+							current.NonInterrupting = !sub.cuts
+							current.AttachedTo = g.Process
+							if len(subs) > 1 {
+								current.AttachedTo = subs[len(subs)-2].id
+							}
+						}
 					}
 
 					g.Nodes = append(g.Nodes, *current)
@@ -235,9 +366,9 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				default:
 					return nil, fmt.Errorf("%s: unsupported element %s", id, key)
 				}
-			} else if depth == 3 && current != nil && current.Kind == "timer" && current.Seconds == 0 && t.Name == (xml.Name{Space: model, Local: "messageEventDefinition"}) {
+			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer") && current.Seconds == 0 && t.Name == (xml.Name{Space: model, Local: "messageEventDefinition"}) {
 				// Resolved against definitions-level messages after parsing.
-				current.Kind = "message"
+				current.Kind = map[string]string{"timer": "message", "boundaryTimer": "boundaryMessage"}[current.Kind]
 				current.Message = "#" + attr(t, "", "messageRef")
 				if err := d.Skip(); err != nil {
 					return nil, err
@@ -246,20 +377,24 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer") && t.Name == (xml.Name{Space: model, Local: "timerEventDefinition"}) && current.Seconds == 0 {
 				var timer struct {
 					Duration []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeDuration"`
+					Cycle    []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeCycle"`
 					Other    []struct{} `xml:",any"`
 				}
 				if err := d.DecodeElement(&timer, &t); err != nil {
 					return nil, err
 				}
-				if len(timer.Duration) != 1 || len(timer.Other) > 0 {
-					return nil, fmt.Errorf("%s: only fixed timer durations supported", current.ID)
+				if len(timer.Duration)+len(timer.Cycle) != 1 || len(timer.Other) > 0 {
+					return nil, fmt.Errorf("%s: a timer needs one timeDuration or timeCycle; timeDate is not supported", current.ID)
 				}
-				value := strings.TrimSpace(timer.Duration[0])
-				seconds, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(value, "PT"), "S"), 10, 32)
-				if err != nil || seconds <= 0 || value != fmt.Sprintf("PT%dS", seconds) {
-					return nil, fmt.Errorf("%s: expected PT<n>S", current.ID)
+				value := strings.Join(append(timer.Duration, timer.Cycle...), "")
+				seconds, repeat, err := Timer(value, len(timer.Cycle) == 1)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", current.ID, err)
 				}
-				current.Seconds = seconds
+				if repeat != 0 && current.Kind == "timer" {
+					return nil, fmt.Errorf("%s: a timer catch event cannot repeat; use timeDuration", current.ID)
+				}
+				current.Seconds, current.Repeat = seconds, repeat
 				continue
 			} else if depth == 3 && stack[2].Local == "sequenceFlow" && t.Name == (xml.Name{Space: model, Local: "conditionExpression"}) {
 				e := &g.Edges[len(g.Edges)-1]
@@ -289,9 +424,18 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 			stack = append(stack, t.Name)
 		}
 	}
+	for i := range g.Edges {
+		e := &g.Edges[i]
+		if v, ok := entry[e.Target]; ok {
+			e.Target = v
+		}
+		if v, ok := exit[e.Source]; ok {
+			e.Source = v
+		}
+	}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
-		if n.Kind != "message" {
+		if n.Kind != "message" && n.Kind != "boundaryMessage" {
 			continue
 		}
 		m, ok := messages[strings.TrimPrefix(n.Message, "#")]
@@ -312,4 +456,53 @@ func list(v string) []string {
 		}
 	}
 	return out
+}
+
+var (
+	isoDuration = regexp.MustCompile(`^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$`)
+	isoCycle    = regexp.MustCompile(`^R(\d*)/(P.+)$`)
+)
+
+// Timer reads an ISO 8601 duration such as PT30S, PT1H30M, P1D or P2W, or a
+// cycle such as R3/PT1H. repeat counts the firings of a cycle: 0 for a
+// duration, n for Rn, -1 for R (until the task or scope ends). Months and
+// years have no fixed length and are refused, as are FEEL expressions.
+func Timer(value string, cycle bool) (seconds int64, repeat int, err error) {
+	value = strings.TrimSpace(value)
+	if cycle {
+		m := isoCycle.FindStringSubmatch(value)
+		if m == nil {
+			return 0, 0, fmt.Errorf("expected a cycle such as R3/PT1H, got %q", value)
+		}
+		repeat = -1
+		if m[1] != "" {
+			n, err := strconv.Atoi(m[1])
+			if err != nil || n < 1 || n > 10000 {
+				return 0, 0, fmt.Errorf("invalid repetition count in %q", value)
+			}
+			repeat = n
+		}
+		value = m[2]
+	}
+	m := isoDuration.FindStringSubmatch(value)
+	if m == nil || value == "P" || strings.HasSuffix(value, "T") {
+		return 0, 0, fmt.Errorf("expected an ISO 8601 duration such as PT30S, PT1H or P1D, got %q", value)
+	}
+	for i, unit := range []int64{7 * 86400, 86400, 3600, 60, 1} {
+		if m[i+1] == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(m[i+1], 10, 64)
+		if err != nil || n > math.MaxInt32 {
+			return 0, 0, fmt.Errorf("duration %q is too long", value)
+		}
+		seconds += n * unit
+	}
+	if seconds <= 0 || seconds > math.MaxInt32 {
+		return 0, 0, fmt.Errorf("duration %q must be between 1 second and about 68 years", value)
+	}
+	if repeat == 1 {
+		repeat = 0
+	}
+	return seconds, repeat, nil
 }

@@ -29,6 +29,14 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 		byID[n.ID] = n
 	}
 	for _, n := range p.Steps {
+		// YAML has no subprocesses: their events and called decisions stay
+		// in BPMN.
+		if n.Event() && byID[n.AttachedTo] == nil {
+			return nil, fmt.Errorf("%s: subprocess and event subprocess events can only be edited as BPMN", n.ID)
+		}
+		if n.Decision != "" {
+			return nil, fmt.Errorf("%s: called DMN decisions can only be edited as BPMN", n.ID)
+		}
 		// Boundary timers fold into the task's timeout field.
 		if n.Kind == "boundaryTimer" {
 			continue
@@ -62,10 +70,30 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 			if len(outgoing[b.ID]) != 1 {
 				return nil, fmt.Errorf("%s: boundary timer needs one outgoing flow", b.ID)
 			}
-			step["timeout"] = map[string]any{"seconds": b.Seconds, "next": outgoing[b.ID][0].Target}
+			timeout := map[string]any{"seconds": b.Seconds, "next": outgoing[b.ID][0].Target}
+			if b.NonInterrupting {
+				timeout["interrupting"] = false
+			}
+			step["timeout"] = timeout
 		}
 		if kind == "message" {
 			step["message"], step["correlation"] = n.Message, n.Correlation
+		}
+		if kind == "decision" {
+			var rules []map[string]any
+			for _, r := range n.Rules {
+				row := map[string]any{"then": r.Then}
+				if x := r.When; x != nil {
+					lang := strings.ToLower(x.Language)
+					if (lang != "cel" && lang != "feel") || (spec["expressionLanguage"] != nil && spec["expressionLanguage"] != lang) {
+						return nil, fmt.Errorf("%s: choose a single supported expression language", n.ID)
+					}
+					spec["expressionLanguage"] = lang
+					row["when"] = x.Source
+				}
+				rules = append(rules, row)
+			}
+			step["rules"] = rules
 		}
 		if n.Name != "" {
 			step["name"] = n.Name

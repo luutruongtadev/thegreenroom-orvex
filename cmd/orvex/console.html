@@ -35,6 +35,10 @@ article b{margin-right:auto}pre{background:#e9f1f3;padding:16px;overflow:auto}ou
 <details id="users"><summary>Users &amp; roles</summary><p>Assign roles by OIDC subject. Saving replaces token roles for this tenant. Groups decide who may claim user tasks. Leave Groups empty to use the token groups claim.</p>
 <form id="member"><div class="row"><input name="subject" required placeholder="OIDC subject"><input name="groups" placeholder="Groups, comma separated" aria-label="Candidate groups"><label><span><input name="disabledUser" type="checkbox"> Disabled</span></label><button class="primary">Save user</button></div><div id="roles"></div></form>
 <div id="members"></div></details>
+<details id="apikeys" hidden><summary>API keys</summary><p>Keys let workers and other systems call this tenant without OIDC. Send them as <code>Authorization: Bearer</code>. A key holds only worker, publisher or starter. The secret is shown once.</p>
+<form id="newkey" class="row"><input name="name" required maxlength="128" placeholder="Key name, such as payments-worker" aria-label="Key name">
+<label><span><input type="checkbox" name="worker" checked> worker</span></label><label><span><input type="checkbox" name="publisher"> publisher</span></label><label><span><input type="checkbox" name="starter"> starter</span></label><button class="primary">Create key</button></form>
+<pre id="secret" hidden></pre><div id="keylist"></div></details>
 <section id="queues"><div class="row"><h2>Instances</h2><select id="queue" aria-label="Queue"><option value="human">Approvals</option><option>incident</option><option>retry</option><option>job</option><option>timer</option><option>completed</option><option>cancelled</option></select>
 <button id="refresh">Refresh</button></div><div id="rows"></div><pre hidden></pre></section>
 </div></main>
@@ -112,6 +116,19 @@ async function load(id=picker.value||new URLSearchParams(location.search).get('t
  node(row,'button','Edit').onclick=()=>memberForm(m)
  }
  }
+ $('#keylist').replaceChildren();$('#secret').hidden=true
+ const keys=await request(endpoint()+'/keys').catch(()=>null)
+ if(gen!==generation)return
+ $('#apikeys').hidden=!keys
+ for(const k of keys||[]){
+ const row=node($('#keylist'),'article','','row')
+ node(row,'b',k.Name)
+ node(row,'small',k.ID+' · '+k.Roles.join(', ')+' · last used '+(k.LastUsed?new Date(k.LastUsed).toLocaleString():'never'))
+ node(row,'button','Revoke').onclick=run(async()=>{
+ if(!confirm('Revoke '+k.Name+'? Clients using it stop at once.'))return
+ await request(endpoint()+'/keys/'+encodeURIComponent(k.ID),'DELETE');await load()
+ })
+ }
  $('#view').hidden=false
  if(t.Locked)return
  const url=endpoint()
@@ -147,6 +164,13 @@ $('#member').onsubmit=run(async()=>{
  const groups=f.groups.value.split(',').map(x=>x.trim()).filter(Boolean)
  await request(endpoint()+'/members','PUT',{Subject:f.subject.value,Disabled:f.disabledUser.checked,Groups:groups.length?groups:null,Roles:[...document.querySelectorAll('#roles input:checked')].map(x=>x.value)})
  await load()
+})
+$('#newkey').onsubmit=run(async()=>{
+ const f=$('#newkey').elements
+ const roles=['worker','publisher','starter'].filter(r=>f[r].checked)
+ const {Secret}=await request(endpoint()+'/keys','POST',{Name:f.name.value,Roles:roles})
+ $('#newkey').reset();await load()
+ $('#secret').textContent='Copy this secret now. It is not shown again.\n'+Secret;$('#secret').hidden=false
 })
 $('#jwt').oninput=()=>{
  generation++

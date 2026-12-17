@@ -43,6 +43,15 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.12 · Message | Message catch event, khóa correlation, payload có kiểu, POST /messages | Ghép đúng instance, không tiêu thụ hai lần, Verify dùng mock theo tên message |
 | 5.13 · Boundary timer | Timer interrupting trên job và human, deadline bền, Tick sau restart | Thu hồi lease job, từ chối kết quả muộn, Replay khớp lịch sử |
 | 5.14 · Worker gRPC | Service gRPC ActivateJobs, Heartbeat, CompleteJob, FailJob, HTTP long-polling, client Go và worker mẫu | Job retry giữ idempotency key, lease mất thì hủy handler, token sai tenant bị từ chối |
+| BPMN · Lưu đệm message | TimeToLive, MessageID, giao khi wait xuất hiện, Tick dự phòng | Message đến trước start vẫn được ghép đúng một lần, payload sai kiểu không chặn wait |
+| BPMN · Event-based gateway | Chờ message hoặc timer, sự kiện đầu tiên thắng | Wait thua bị xóa cùng transaction, Verify và Engine chọn cùng nhánh |
+| BPMN · Timer non-interrupting | Nhắc việc không hủy task, nhánh phụ tự kết thúc | Lease và revision của task giữ nguyên, timer chỉ nổ một lần, nhánh phụ không ghi biến |
+| BPMN · Worker cho pilot | API key theo tenant, lease tùy chỉnh, client Node.js | Key thu hồi bị từ chối ngay, key không vượt quyền máy, heartbeat gia hạn đúng lease |
+| BPMN · Decision table | Bước `decision` và `businessRuleTask`, quy tắc đúng đầu tiên, kết quả có kiểu | Mỗi rule gán đủ kết quả, Verify và Engine chọn cùng rule, rule chưa thử hiện trong Untested |
+| BPMN · Embedded subprocess | Làm phẳng `subProcess` khi nạp BPMN, hỗ trợ lồng, Modeler mở dạng drill-down | Một start và một end, luồng vào và ra nối đúng vào bên trong |
+| BPMN · DMN | `zeebe:calledDecision`, file `.dmn` đi cùng deployment, hit policy UNIQUE và FIRST | Bảng gắn với version, literal đúng kiểu biến, rule chồng nhau bị báo với UNIQUE |
+| BPMN · Event của scope | Boundary timer và message trên subprocess, event subprocess cấp process và lồng, interrupting và non-interrupting | Interrupting hủy đúng phần trong scope, subscription hết khi scope kết thúc, Verify và Engine cắt cùng bước |
+| BPMN · Tương thích Camunda cho boundary | Nhiều boundary và message boundary trên task, `timeCycle`, thời lượng ISO 8601, message non-interrupting lặp, event subprocess giữ boundary của subprocess | Mỗi lần nổ chạy nhánh phụ riêng, subscription hết cùng task, Verify và Engine cắt cùng bước |
 | 5.15 · Verify Dashboard | So sánh, lọc ca, xuất HTML và JSON | CLI báo lỗi khi vi phạm và vẫn giữ báo cáo |
 | 5.16 · Camunda Migration Analyzer | Phân tích BPMN Camunda 7 và Zeebe | Phân biệt lỗi compile và hành vi cần thử |
 | 5.17 · Deployment Management | Phát hành theo kênh, lịch sử và rollback | Revision chống ghi đè, instance cũ giữ phiên bản |

@@ -687,7 +687,7 @@ function Instance({
   const displayTokens = historic
     ? (historic.Waits || []).map((w) => ({
         ID: w.Step,
-        NodeID: w.Step,
+        NodeID: w.Step.split("#")[0],
         Status: w.Status,
       }))
     : data.Tokens;

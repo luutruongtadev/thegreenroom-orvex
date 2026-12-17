@@ -6,6 +6,7 @@ export type Draft = {
   Source: string;
   Format: Format;
   Types?: Record<string, string>;
+  Decisions?: string[];
 };
 type Fields = Record<string, string>;
 type Step = {
@@ -18,7 +19,8 @@ type Step = {
   candidateUsers?: string[];
   message?: string;
   correlation?: string;
-  timeout?: { seconds: number; next: string };
+  timeout?: { seconds: number; next: string; interrupting?: boolean };
+  interrupting?: boolean;
   attachedTo?: string;
   type: string;
   name?: string;
@@ -27,6 +29,7 @@ type Step = {
   seconds?: number;
   next?: string | string[];
   routes?: { next: string; when?: string }[];
+  rules?: { when?: string; then: Record<string, unknown> }[];
 };
 export type Native = {
   metadata: { id: string };
@@ -44,6 +47,8 @@ const kinds: Record<string, string> = {
   task: "task",
   parallel: "parallelGateway",
   choice: "exclusiveGateway",
+  event: "eventBasedGateway",
+  decision: "businessRuleTask",
   timer: "intermediateCatchEvent",
   message: "intermediateCatchEvent",
   boundary: "boundaryEvent",
@@ -60,7 +65,7 @@ const esc = (s: string) =>
 export function encodeNative(model: Native, format: Format) {
   if (format === ".yaml") return YAML.stringify(model);
   if (format === ".json") return JSON.stringify(model, null, 2);
-  // A timeout becomes an interrupting boundary timer named <step>.timeout.
+  // A timeout becomes a boundary timer named <step>.timeout.
   const steps = Object.entries(model.spec.steps).flatMap(
     ([id, s]): [string, Step][] =>
       s.timeout
@@ -73,6 +78,7 @@ export function encodeNative(model: Native, format: Format) {
                 seconds: s.timeout.seconds,
                 next: s.timeout.next,
                 attachedTo: id,
+                interrupting: s.timeout.interrupting,
               },
             ],
           ]
@@ -125,17 +131,20 @@ export function encodeNative(model: Native, format: Format) {
         "</sequenceFlow>";
     }
   }
-  const props = (key: string, data?: Fields) =>
+  const props = (key: string, data?: unknown, more = "") =>
     '<zeebe:properties><zeebe:property name="orvex.' +
     key +
     '" value="' +
     esc(JSON.stringify(data)) +
-    '"/></zeebe:properties>';
+    '"/>' +
+    more +
+    "</zeebe:properties>";
   const nodes = steps
     .map(([id, s]) => {
       const kind = kinds[s.type];
       let xml = "<" + kind + ' id="' + id + '"';
       if (s.attachedTo) xml += ' attachedToRef="' + s.attachedTo + '"';
+      if (s.interrupting === false) xml += ' cancelActivity="false"';
       if (s.name || s.type === "human" || s.type === "job")
         xml += ' name="' + esc(s.name || id) + '"';
       if (defaults.has(id)) xml += ' default="' + defaults.get(id) + '"';
@@ -178,7 +187,15 @@ export function encodeNative(model: Native, format: Format) {
           rules("output", s.outputs) +
           "</zeebe:ioMapping>";
       if (s.form || s.results)
-        ext += props(s.form ? "form" : "results", s.form || s.results);
+        ext += props(
+          s.form ? "form" : "results",
+          s.form || s.results,
+          s.rules
+            ? '<zeebe:property name="orvex.rules" value="' +
+                esc(JSON.stringify(s.rules)) +
+                '"/>'
+            : "",
+        );
       if (ext) xml += "<extensionElements>" + ext + "</extensionElements>";
       xml += incoming.get(id)! + outgoing.get(id)!;
       if (s.type === "timer" || s.type === "boundary")
@@ -237,6 +254,33 @@ export async function withLayout(source: string) {
   );
   const diagram = generated.getElementsByTagNameNS(di, "BPMNDiagram")[0];
   if (!diagram) throw Error("Unable to generate diagram layout");
-  doc.documentElement.append(doc.importNode(diagram, true));
+  const main = doc.importNode(diagram, true) as Element;
+  doc.documentElement.append(main);
+  // The layout gives each subprocess's content its own coordinates but
+  // writes it to the main plane. Move it to a plane of the subprocess, which
+  // opens as a collapsed subprocess with drill-down.
+  const model = "http://www.omg.org/spec/BPMN/20100524/MODEL";
+  const owner = new Map<string, string>();
+  for (const sub of Array.from(doc.getElementsByTagNameNS(model, "subProcess")))
+    for (const child of Array.from(sub.children))
+      if (child.getAttribute("id"))
+        owner.set(child.getAttribute("id")!, sub.getAttribute("id")!);
+  const planes = new Map<string, Element>();
+  const plane = main.getElementsByTagNameNS(di, "BPMNPlane")[0];
+  for (const shape of Array.from(plane?.children || [])) {
+    const sub = owner.get(shape.getAttribute("bpmnElement") || "");
+    if (!sub) continue;
+    if (!planes.has(sub)) {
+      const d = doc.createElementNS(di, "bpmndi:BPMNDiagram");
+      d.setAttribute("id", "BPMNDiagram_" + sub);
+      const p = doc.createElementNS(di, "bpmndi:BPMNPlane");
+      p.setAttribute("id", "BPMNPlane_" + sub);
+      p.setAttribute("bpmnElement", sub);
+      d.append(p);
+      doc.documentElement.append(d);
+      planes.set(sub, p);
+    }
+    planes.get(sub)!.append(shape);
+  }
   return new XMLSerializer().serializeToString(doc);
 }

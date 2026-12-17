@@ -27,7 +27,7 @@ type Variable struct {
 // Verify and Engine execute. It needs an acyclic graph but no valid routes,
 // so a draft can be inspected while its conditions are still being written.
 func Scope(src Source, types map[string]string, at string) ([]Variable, error) {
-	g, err := workflow.Parse(strings.NewReader(src.Source), src.Format)
+	g, err := workflow.ParseWith(strings.NewReader(src.Source), src.Format, src.Decisions, types)
 	if err != nil {
 		return nil, err
 	}
@@ -56,10 +56,27 @@ func Scope(src Source, types map[string]string, at string) ([]Variable, error) {
 		preds[e.Target] = append(preds[e.Target], e.Source)
 		next[e.Source] = append(next[e.Source], e.Target)
 	}
+	// Scope events see what was available when their scope was entered.
+	entries := map[string]string{}
+	for _, sc := range g.Scopes {
+		entries[sc.ID] = sc.Entry
+	}
+	for _, n := range g.Nodes {
+		if n.Kind == "startEvent" {
+			entries[g.Process] = n.ID
+		}
+	}
 	for id, s := range nodes {
-		if s.Kind == "boundaryTimer" && nodes[s.AttachedTo] != nil {
-			preds[id] = append(preds[id], s.AttachedTo)
-			next[s.AttachedTo] = append(next[s.AttachedTo], id)
+		if !s.Event() {
+			continue
+		}
+		from := s.AttachedTo
+		if nodes[from] == nil {
+			from = entries[from]
+		}
+		if nodes[from] != nil {
+			preds[id] = append(preds[id], from)
+			next[from] = append(next[from], id)
 		}
 	}
 	order, waiting := []string{}, map[string]int{}
@@ -94,7 +111,7 @@ func Scope(src Source, types map[string]string, at string) ([]Variable, error) {
 	for _, id := range order {
 		m, p := writers{}, writers{}
 		join := nodes[id].Kind == "parallelGateway" && len(preds[id]) > 1
-		if b := nodes[id]; b.Kind == "boundaryTimer" && must[b.AttachedTo] != nil {
+		if b := nodes[id]; b.Event() && nodes[b.AttachedTo] != nil && must[b.AttachedTo] != nil {
 			// The interrupted task wrote nothing, so the timer path sees
 			// only what was available when the task started.
 			must[id], may[id] = maps.Clone(must[b.AttachedTo]), maps.Clone(may[b.AttachedTo])

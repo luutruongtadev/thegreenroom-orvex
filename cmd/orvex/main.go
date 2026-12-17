@@ -62,8 +62,12 @@ func check(command string, args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 1 {
-		return fmt.Errorf("usage: orvex %s [-types name=type,...] FILE.{bpmn,yaml,json}", command)
+	if flags.NArg() < 1 {
+		return fmt.Errorf("usage: orvex %s [-types name=type,...] FILE.{bpmn,yaml,json} [DECISIONS.dmn...]", command)
+	}
+	decisions, err := readDecisions(flags.Args()[1:])
+	if err != nil {
+		return err
 	}
 	types, err := parseTypes(*declared)
 	if err != nil {
@@ -73,7 +77,7 @@ func check(command string, args []string) error {
 	if err != nil {
 		return err
 	}
-	plan, err := engine.Definition{Format: filepath.Ext(flags.Arg(0)), Source: string(source), Types: types}.Check()
+	plan, err := engine.Definition{Format: filepath.Ext(flags.Arg(0)), Source: string(source), Types: types, Decisions: decisions}.Check()
 	if err != nil {
 		return hint(err)
 	}
@@ -151,4 +155,20 @@ func preview(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, plan)
+}
+
+// readDecisions loads the DMN files a workflow calls.
+func readDecisions(paths []string) ([]string, error) {
+	var out []string
+	for _, p := range paths {
+		if !strings.EqualFold(filepath.Ext(p), ".dmn") {
+			return nil, fmt.Errorf("%s: expected a .dmn decision file", p)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, string(data))
+	}
+	return out, nil
 }

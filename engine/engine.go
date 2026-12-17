@@ -43,6 +43,9 @@ type Engine struct {
 type Definition struct {
 	Format, Source string
 	Types          map[string]string
+	// Decisions holds the DMN documents deployed with the workflow. They
+	// are bound at deploy time, so a version never changes its tables.
+	Decisions []string `json:",omitempty"`
 }
 type Deployment struct {
 	Process string
@@ -54,15 +57,25 @@ type StartRequest struct {
 	Variables   map[string]any
 }
 type Instance struct {
-	Branches              verify.Branches
-	Waits                 []Wait
-	Arrivals              map[string]int
-	Handled, Assignee     string
-	CandidateGroups       []string   `json:",omitempty"`
-	CandidateUsers        []string   `json:",omitempty"`
-	Claimed               bool       `json:",omitempty"`
-	Correlation           string     `json:",omitempty"`
-	Deadline              *time.Time `json:",omitempty"`
+	Branches          verify.Branches
+	Waits             []Wait
+	Arrivals          map[string]int
+	Handled, Assignee string
+	CandidateGroups   []string   `json:",omitempty"`
+	CandidateUsers    []string   `json:",omitempty"`
+	Claimed           bool       `json:",omitempty"`
+	Correlation       string     `json:",omitempty"`
+	Deadline          *time.Time `json:",omitempty"`
+	Race              string     `json:",omitempty"`
+	// Fired counts the firings of each non-interrupting scope event, and
+	// Spawned numbers the side paths of repeated firings.
+	Deferred []string       `json:",omitempty"`
+	Fired    map[string]int `json:",omitempty"`
+	Spawned  int            `json:",omitempty"`
+	// focused is the wait the current transition acts on. kept names a
+	// wait a non-interrupting timer left running.
+	focused               Wait
+	kept                  string
 	Input                 map[string]any
 	Form                  map[string]string
 	Actor                 string
@@ -80,7 +93,9 @@ type Command struct {
 	// Assignee is the new owner for AssignTask.
 	Lease, Reason, Step, Assignee string
 	Revision                      int64
-	Output                        map[string]any
+	// Buffered consumes a buffered message for a correlate transition.
+	Buffered int64 `json:"-"`
+	Output   map[string]any
 }
 
 func Open(ctx context.Context, url string) (*Engine, error) {
@@ -131,7 +146,7 @@ func (d Definition) program() (verify.Program, error) {
 		}
 		types[k] = v
 	}
-	p, err := verify.Compile(verify.Source{Format: d.Format, Source: d.Source}, types)
+	p, err := verify.Compile(verify.Source{Format: d.Format, Source: d.Source, Decisions: d.Decisions}, types)
 	if err != nil {
 		return p, err
 	}
@@ -316,6 +331,24 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			}
 		}
 
+		if action == "correlate" && c.Buffered != 0 {
+			// Consume the buffered message in the transition that uses it.
+			var raw []byte
+			err := tx.QueryRow(ctx, `DELETE FROM orvex_messages WHERE tenant=$1 AND seq=$2 AND name=$3 AND correlation=$4 AND failure='' AND expires>$5 RETURNING variables`,
+				tenant, c.Buffered, i.Worker, i.Correlation, now).Scan(&raw)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrConflict
+			}
+			if err != nil {
+				return err
+			}
+			d := json.NewDecoder(bytes.NewReader(raw))
+			d.UseNumber()
+			if err := d.Decode(&c.Output); err != nil {
+				return err
+			}
+		}
+
 		moved := false
 		switch action {
 		case "fail", "expire":
@@ -346,12 +379,14 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			i.Failure = ""
 		case "cancel":
 			i.Waits = nil
+			i.Deferred = nil
 			i.Arrivals = nil
 			i.Branches = nil
 			i.Form = nil
 			i.Assignee = ""
 			i.CandidateGroups, i.CandidateUsers, i.Claimed, i.Correlation = nil, nil, false, ""
 			i.Deadline = nil
+			i.Race = ""
 			i.Input = nil
 			i.Status = "cancelled"
 			i.Worker = ""
@@ -430,5 +465,15 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		return Instance{}, err
 	}
 	e.signal()
+	// The outer delivery loop owns its batch. Avoid recursively draining
+	// the buffer when a non-interrupting subscription re-arms.
+	if c.Buffered != 0 {
+		return i, nil
+	}
+	for _, w := range i.Waits {
+		if w.Status == "message" && w.Revision == i.Revision {
+			return e.deliver(ctx, tenant, i), nil
+		}
+	}
 	return i, nil
 }

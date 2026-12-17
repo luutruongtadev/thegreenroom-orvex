@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 )
 
 func TestNativeProjection(t *testing.T) {
@@ -53,7 +56,14 @@ func TestTimerProjection(t *testing.T) {
 	if _, err := Native(g); err != nil || g.Nodes[1].Seconds != 60 {
 		t.Fatal(err, g)
 	}
-	for _, bad := range []string{"PT0S", "PT-2S", "P2D", "=now"} {
+	// Camunda models use any ISO 8601 duration with a fixed length.
+	for value, seconds := range map[string]int64{"PT1H": 3600, "PT1H30M": 5400, "P1D": 86400, "P1W": 604800, "P1DT2S": 86402} {
+		g, err := Parse(strings.NewReader(strings.Replace(src, "PT60S", value, 1)), ".bpmn")
+		if err != nil || g.Nodes[1].Seconds != seconds {
+			t.Error(value, err)
+		}
+	}
+	for _, bad := range []string{"PT0S", "PT-2S", "P1M", "P1Y", "PT", "P", "PT1.5S", "=now"} {
 		if _, err := Parse(strings.NewReader(strings.Replace(src, "PT60S", bad, 1)), ".bpmn"); err == nil {
 			t.Error(bad)
 		}
@@ -137,15 +147,102 @@ func TestBoundaryBPMN(t *testing.T) {
 	if _, err := Parse(bytes.NewReader(data), ".json"); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`attachedToRef="T"`, `attachedToRef="S"`} {
-		s := strings.Replace(src, `attachedToRef="T"`, bad+` cancelActivity="false"`, 1)
-		if bad == `attachedToRef="S"` {
-			s = strings.Replace(src, `attachedToRef="T"`, bad, 1)
+	// Boundary timers attach to tasks only.
+	if g, err := Parse(strings.NewReader(strings.Replace(src, `attachedToRef="T"`, `attachedToRef="S"`, 1)), ".bpmn"); err == nil {
+		if _, err = g.Topology(); err == nil {
+			t.Fatal("accepted a timer on the start event")
 		}
-		if g, err := Parse(strings.NewReader(s), ".bpmn"); err == nil {
-			if _, err = g.Topology(); err == nil {
-				t.Fatal("accepted", bad)
-			}
+	}
+	// cancelActivity="false" becomes a non-interrupting timeout and back.
+	g, err = Parse(strings.NewReader(strings.Replace(src, `attachedToRef="T"`, `attachedToRef="T" cancelActivity="false"`, 1)), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model, err = Native(g); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = json.Marshal(model)
+	if !strings.Contains(string(data), `"timeout":{"interrupting":false,"next":"X","seconds":60}`) {
+		t.Fatal(string(data))
+	}
+	back, err := Parse(bytes.NewReader(data), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := back.Topology(); err != nil || !slices.ContainsFunc(p.Steps, func(s *ir.Step) bool { return s.NonInterrupting }) {
+		t.Fatal(err)
+	}
+}
+
+func TestEventGatewayBPMN(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="x">
+<message id="M1" name="payment-received"><extensionElements><zeebe:subscription correlationKey="= orderId"/></extensionElements></message>
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="G"/>
+<eventBasedGateway id="G"/><sequenceFlow id="b" sourceRef="G" targetRef="W"/><sequenceFlow id="c" sourceRef="G" targetRef="T"/>
+<intermediateCatchEvent id="W"><messageEventDefinition messageRef="M1"/></intermediateCatchEvent>
+<intermediateCatchEvent id="T"><timerEventDefinition><timeDuration>PT60S</timeDuration></timerEventDefinition></intermediateCatchEvent>
+<sequenceFlow id="d" sourceRef="W" targetRef="E"/><sequenceFlow id="e" sourceRef="T" targetRef="X"/><endEvent id="E"/><endEvent id="X"/></process></definitions>`
+	g, err := Parse(strings.NewReader(src), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := Native(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(model)
+	if !strings.Contains(string(data), `"G":{"next":["W","T"],"type":"event"}`) {
+		t.Fatal(string(data))
+	}
+	back, err := Parse(bytes.NewReader(data), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := back.Topology(); err != nil {
+		t.Fatal(err)
+	}
+	// A task cannot follow an event-based gateway.
+	bad := strings.Replace(src, `<intermediateCatchEvent id="T"><timerEventDefinition><timeDuration>PT60S</timeDuration></timerEventDefinition></intermediateCatchEvent>`, `<userTask id="T"/>`, 1)
+	if g, err := Parse(strings.NewReader(bad), ".bpmn"); err == nil {
+		if _, err := g.Topology(); err == nil {
+			t.Fatal("accepted a task after an event gateway")
 		}
+	}
+}
+
+func TestDecisionBPMN(t *testing.T) {
+	src := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="x">
+<process id="P"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="D"/>
+<businessRuleTask id="D"><extensionElements><zeebe:properties>
+<zeebe:property name="orvex.results" value='{"tier":"string"}'/>
+<zeebe:property name="orvex.rules" value='[{"when":"= amount &gt; 10","then":{"tier":"big"}},{"then":{"tier":"small"}}]'/>
+</zeebe:properties></extensionElements></businessRuleTask>
+<sequenceFlow id="b" sourceRef="D" targetRef="E"/><endEvent id="E"/></process></definitions>`
+	g, err := Parse(strings.NewReader(src), ".bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Topology(); err != nil {
+		t.Fatal(err)
+	}
+	model, err := Native(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(model)
+	if !strings.Contains(string(data), `"type":"decision"`) || !strings.Contains(string(data), `"rules":[`) {
+		t.Fatal(string(data))
+	}
+	back, err := Parse(bytes.NewReader(data), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := back.Topology(); err != nil {
+		t.Fatal(err)
+	}
+	// A called decision needs its DMN file.
+	bad := strings.Replace(src, `<zeebe:properties>`, `<zeebe:calledDecision decisionId="x" resultVariable="r"/><zeebe:properties>`, 1)
+	if _, err := ParseWith(strings.NewReader(bad), ".bpmn", nil, nil); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatal("linked a missing decision", err)
 	}
 }

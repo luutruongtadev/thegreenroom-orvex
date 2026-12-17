@@ -132,4 +132,20 @@ spec:
 		t.Fatal(s)
 	}
 	request(person("bus", "publisher"), "/messages", msg, 404)
+
+	// With timeToLive an early message is buffered: 202, then 409 for the same ID.
+	early := map[string]any{"name": "payment-received", "correlationKey": "O-2", "variables": map[string]any{"amount": 9}, "timeToLive": 60, "messageId": "m-2"}
+	if s := request(person("bus", "publisher"), "/messages", early, 202); !strings.Contains(s, `"Buffered":true`) {
+		t.Fatal(s)
+	}
+	request(person("bus", "publisher"), "/messages", early, 409)
+	request(person("bus", "publisher"), "/messages", nil, 403)
+	if s := request(person("ops", "operator"), "/messages", nil, 200); !strings.Contains(s, `"MessageID":"m-2"`) || strings.Contains(s, "amount") {
+		t.Fatal(s)
+	}
+	started, err := e.Start(ctx, tenant, engine.StartRequest{Deployment: dep, BusinessKey: "O2", Variables: map[string]any{"orderId": "O-2"}})
+	check(err)
+	if started.Variables["paid"] != int64(9) {
+		t.Fatal(started.Variables)
+	}
 }

@@ -56,10 +56,34 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			}
 		}
 	}
-	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || (s.Kind != "message" && (s.Outputs != nil || s.Results != nil))) {
+	writes := s.Kind == "message" || s.Kind == "businessRuleTask" || s.Kind == "boundaryMessage"
+	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || (!writes && (s.Outputs != nil || s.Results != nil))) {
 		return fmt.Errorf("mapping requires a service or user task")
 	}
-	if s.Kind == "message" {
+	if s.Kind == "businessRuleTask" {
+		if len(s.Results) == 0 {
+			return fmt.Errorf("decision requires results")
+		}
+		for i, r := range s.Rules {
+			// A called DMN table may leave inputs unmatched; Decide reports it.
+			if (r.When == nil) != (i == len(s.Rules)-1) && s.Decision == "" {
+				return fmt.Errorf("rule %d: only the last rule has no condition", i)
+			}
+			if len(r.Then) != len(s.Results) {
+				return fmt.Errorf("rule %d: set every result %v", i, slices.Sorted(maps.Keys(s.Results)))
+			}
+			for k, v := range r.Then {
+				n, err := Normalize(v)
+				if err != nil || !matches(n, s.Results[k]) || s.Results[k] == "array" || s.Results[k] == "object" {
+					return fmt.Errorf("rule %d: %s must be a %s literal", i, k, s.Results[k])
+				}
+				r.Then[k] = n
+			}
+		}
+	} else if s.Rules != nil {
+		return fmt.Errorf("rules require a decision")
+	}
+	if s.Kind == "message" || s.Kind == "boundaryMessage" {
 		if s.Message == "" || len(s.Message) > 256 || strings.TrimSpace(s.Message) != s.Message {
 			return fmt.Errorf("invalid message name")
 		}
@@ -250,7 +274,7 @@ func Input(s *ir.Step, vars map[string]any) (map[string]any, string, error) {
 func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
 	results := s.Results
 	// Message payloads come from outside callers, so only declared results pass.
-	if s.Kind == "message" && results == nil && len(raw) > 0 {
+	if (s.Kind == "message" || s.Kind == "boundaryMessage") && results == nil && len(raw) > 0 {
 		return nil, fmt.Errorf("%s: declare results for the message payload", s.ID)
 	}
 	if s.Form != nil {
@@ -343,8 +367,14 @@ func (p *Program) scopes() error {
 	p.joins = map[string][]string{}
 	scopes := map[string][][]frame{}
 	writes := map[string]map[string]int{}
+	// Paths after non-interrupting timers end on their own, even inside a
+	// parallel branch; Compile checks they never merge back.
+	side := map[string]bool{}
 	for _, s := range p.plan.Steps {
 		p.nodes[s.ID] = s
+		if s.Event() && s.NonInterrupting {
+			side[s.ID] = true
+		}
 		in := scopes[s.ID]
 		p.Degree[s.ID] = len(in)
 		var path []frame
@@ -374,7 +404,7 @@ func (p *Program) scopes() error {
 				}
 			}
 		}
-		if len(path) > 0 && s.Kind == "endEvent" {
+		if len(path) > 0 && s.Kind == "endEvent" && !side[s.ID] {
 			return fmt.Errorf("%s: parallel branches require a join", s.ID)
 		}
 		for _, f := range path {
@@ -398,11 +428,28 @@ func (p *Program) scopes() error {
 				writes[f.fork][k] = f.branch
 			}
 		}
+		// Events of a subprocess run in the branch that entered it.
+		for _, sc := range p.plan.Scopes {
+			if sc.Entry != s.ID || sc.Event {
+				continue
+			}
+			for _, e := range p.plan.Steps {
+				if e.Event() && e.AttachedTo == sc.ID {
+					scopes[e.ID] = append(scopes[e.ID], path)
+				}
+			}
+		}
 		// A boundary timer leaves the task in the task's own scope.
 		if s.Boundary != "" {
 			scopes[s.Boundary] = append(scopes[s.Boundary], path)
+			if side[s.ID] {
+				side[s.Boundary] = true
+			}
 		}
 		for i, next := range s.Next {
+			if side[s.ID] {
+				side[next] = true
+			}
 			q := path
 			if s.Kind == "parallelGateway" && len(s.Next) > 1 {
 				q = append(slices.Clone(path), frame{s.ID, i, len(s.Next)})

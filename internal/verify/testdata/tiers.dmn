@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" id="Tiers" name="Tiers" namespace="urn:orvex">
+  <decision id="tier" name="Customer tier">
+    <decisionTable id="T" hitPolicy="UNIQUE">
+      <input id="i1" label="Amount"><inputExpression typeRef="integer"><text>amount</text></inputExpression></input>
+      <input id="i2" label="Country"><inputExpression typeRef="string"><text>customer.country</text></inputExpression></input>
+      <output id="o1" name="tier" typeRef="string"/>
+      <output id="o2" name="limit" typeRef="integer"/>
+      <rule id="gold"><inputEntry><text>&gt;= 1000</text></inputEntry><inputEntry><text>"VN","SG"</text></inputEntry><outputEntry><text>"gold"</text></outputEntry><outputEntry><text>50</text></outputEntry></rule>
+      <rule id="silver"><inputEntry><text>[100..1000)</text></inputEntry><inputEntry><text>-</text></inputEntry><outputEntry><text>"silver"</text></outputEntry><outputEntry><text>10</text></outputEntry></rule>
+      <rule id="abroad"><inputEntry><text>&gt;= 1000</text></inputEntry><inputEntry><text>not("VN","SG")</text></inputEntry><outputEntry><text>"export"</text></outputEntry><outputEntry><text>20</text></outputEntry></rule>
+    </decisionTable>
+  </decision>
+</definitions>

@@ -50,6 +50,7 @@ type Saved = {
   variables: string;
   mocks: string;
   suite: string;
+  decisions?: { name: string; source: string }[];
 };
 const json = (obj: unknown) => JSON.stringify(obj, null, 2);
 const empty =
@@ -76,6 +77,11 @@ export default function Modeler({ offline }: { offline: boolean }) {
   const [error, fail] = useState("");
   const [types, setTypes] = useState("{}"),
     [variables, setVariables] = useState("{}");
+  // DMN files that Business Rule Tasks call, deployed with the diagram.
+  const [decisions, setDecisions] = useState<
+    { name: string; source: string }[]
+  >([]);
+  const tables = decisions.map((d) => d.source);
   const [mocks, setMocks] = useState('{"check-invoice":{"seconds":1}}');
   const [suite, setSuite] = useState("{}");
   const [process, setProcess] = useState("Invoice");
@@ -112,6 +118,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
         const preview = await api<Plan>("/modeler/preview", {
           ...d,
           Types: object(types),
+          Decisions: tables,
         });
         if (live) {
           showStructure(preview);
@@ -124,7 +131,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [revision, panel, draft, tab, key, types]);
+  }, [revision, panel, draft, tab, key, types, decisions]);
   const [result, report] = useState<Report>();
   const [expression, setExpression] = useState("amount > 10000000"),
     [language, setLanguage] = useState<Language>("cel");
@@ -230,7 +237,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
     const draft = await current();
     sessionStorage.setItem(
       storage,
-      json({ draft, process, types, variables, mocks, suite }),
+      json({ draft, process, types, variables, mocks, suite, decisions }),
     );
     mark(false);
     say("Draft saved in this tab for " + tenant);
@@ -248,13 +255,11 @@ export default function Modeler({ offline }: { offline: boolean }) {
   }
   async function validate() {
     const d = await current();
-    const id = await api<string>("/modeler/validate", {
-      ...d,
-      Types: object(types),
-    });
+    const definition = { ...d, Types: object(types), Decisions: tables };
+    const id = await api<string>("/modeler/validate", definition);
     setProcess(id);
     say(id + " · valid for this runtime");
-    return { ...d, Types: object(types) };
+    return definition;
   }
   async function list(id = process) {
     const rows = await api<Deployment[]>(
@@ -301,8 +306,13 @@ export default function Modeler({ offline }: { offline: boolean }) {
         : await api<Draft>("/definitions/" + baseline);
     const config = simulate ? {} : object(suite);
     const request = {
-      Before: { Format: before.Format, Source: before.Source },
-      After: { Format: after.Format, Source: after.Source },
+      Before: {
+        Format: before.Format,
+        Source: before.Source,
+        // A deployed baseline carries its own decision tables.
+        Decisions: before === after ? tables : before.Decisions,
+      },
+      After: { Format: after.Format, Source: after.Source, Decisions: tables },
       Suite: {
         types: object(types),
         mocks: object(mocks),
@@ -352,6 +362,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
       Source: d.Source,
       Step: step,
       Types: loose(types),
+      Decisions: tables,
     });
   }
   const evaluate: Evaluate = (request) => api("/modeler/evaluate", request);
@@ -413,6 +424,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
           onClick={() => {
             if (discard()) {
               replace({ Format: ".bpmn", Source: empty });
+              setDecisions([]);
               setProcess("Workflow");
               setVariables("{}");
               setMocks("{}");
@@ -427,10 +439,24 @@ export default function Modeler({ offline }: { offline: boolean }) {
           hidden
           type="file"
           ref={file}
-          accept=".bpmn,.xml,.yaml,.yml,.json"
+          accept=".bpmn,.xml,.yaml,.yml,.json,.dmn"
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.target.value = "";
+            if (f && /\.dmn$/i.test(f.name)) {
+              // Decision tables join the draft instead of replacing it.
+              run(async () => {
+                const source = await f.text();
+                setDecisions((all) => [
+                  ...all.filter((d) => d.name !== f.name),
+                  { name: f.name, source },
+                ]);
+                mark(true);
+                change();
+                say("Added decisions from " + f.name);
+              });
+              return;
+            }
             if (f && discard())
               run(async () => {
                 const Source = await f.text();
@@ -481,6 +507,26 @@ export default function Modeler({ offline }: { offline: boolean }) {
           </button>
         )}
       </div>
+      {decisions.length > 0 && (
+        <div className="decisions" aria-label="Decision files">
+          <small>Decisions</small>
+          {decisions.map((d) => (
+            <span key={d.name} className="chip">
+              {d.name}
+              <button
+                type="button"
+                aria-label={"Remove " + d.name}
+                onClick={() => {
+                  setDecisions((all) => all.filter((x) => x.name !== d.name));
+                  change();
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       <section>
         <div className="tabs">
           {tabs.map((t) => (
@@ -503,6 +549,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
                 replace(saved.draft);
                 setProcess(saved.process);
                 setTypes(saved.types);
+                setDecisions(saved.decisions || []);
                 setVariables(saved.variables);
                 setMocks(saved.mocks);
                 setSuite(saved.suite);

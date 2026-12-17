@@ -13,7 +13,7 @@ func TestAnalysis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := Source{".yaml", strings.Replace(string(data), "        - {next: Merge}", `        - {when: "amount > 50000000", next: Merge}
+	src := Source{Format: ".yaml", Source: strings.Replace(string(data), "        - {next: Merge}", `        - {when: "amount > 50000000", next: Merge}
         - {when: "amount < 2 && amount > 3", next: Merge}
         - {when: "amount > 5", next: Merge}
         - {next: Merge}`, 1)}
@@ -28,7 +28,7 @@ func TestAnalysis(t *testing.T) {
 }
 
 func TestFEELAndClock(t *testing.T) {
-	src := Source{".bpmn", `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0">
+	src := Source{Format: ".bpmn", Source: `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0">
  <process id="p"><startEvent id="s"/><serviceTask id="pay"><extensionElements><zeebe:taskDefinition type="charge"/></extensionElements></serviceTask>
  <exclusiveGateway id="g" default="d"/><endEvent id="late"/><endEvent id="ok"/>
  <sequenceFlow id="a" sourceRef="s" targetRef="pay"/>

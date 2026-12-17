@@ -14,9 +14,10 @@ option go_package = "github.com/luutruongtadev/thegreenroom-orvex/api/workerpb;w
 service Worker {
   // ActivateJobs claims up to max_jobs jobs for one worker type. With no
   // job available it long-polls for up to wait_seconds, then returns an
-  // empty list. Each job carries its own 30-second lease.
+  // empty list. Each job carries its own lease of lease_seconds.
   rpc ActivateJobs(ActivateJobsRequest) returns (ActivateJobsResponse);
-  // Heartbeat extends a lease by 30 seconds. Send it every 10 seconds.
+  // Heartbeat extends a lease by its lease_seconds. Send it about three
+  // times per lease, every 10 seconds for the default 30.
   // ABORTED means the lease is lost: stop the work and do not complete it.
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
   // CompleteJob commits the output and moves the instance on.
@@ -34,6 +35,9 @@ message ActivateJobsRequest {
   int32 max_jobs = 3;
   // 0 to 60. Zero returns at once.
   int32 wait_seconds = 4;
+  // 5 to 3600. Zero means 30. Use a longer lease for slow work instead of
+  // frequent heartbeats; a crashed worker's job waits this long to retry.
+  int32 lease_seconds = 5;
 }
 
 message ActivateJobsResponse {

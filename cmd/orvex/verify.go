@@ -34,8 +34,8 @@ func verifyCLI(args []string) error {
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if f.NArg() != 3 {
-		return fmt.Errorf("usage: orvex verify [-html] BEFORE AFTER SUITE.json")
+	if f.NArg() < 3 {
+		return fmt.Errorf("usage: orvex verify [-html] BEFORE AFTER SUITE.json [DECISIONS.dmn...]")
 	}
 	args = f.Args()
 	var req verify.Request
@@ -47,6 +47,11 @@ func verifyCLI(args []string) error {
 		src.Source = string(data)
 		src.Format = filepath.Ext(args[i])
 	}
+	decisions, err := readDecisions(args[3:])
+	if err != nil {
+		return err
+	}
+	req.Before.Decisions, req.After.Decisions = decisions, decisions
 	file, err := os.Open(args[2])
 	if err != nil {
 		return err

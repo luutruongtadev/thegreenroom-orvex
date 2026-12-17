@@ -28,7 +28,7 @@ func TestInvalidNative(t *testing.T) {
 	}
 }
 
-func TestConditionsPreservedButBlocked(t *testing.T) {
+func TestConditionsPreserved(t *testing.T) {
 	native, err := parseNative(strings.NewReader(`apiVersion: orvex/v1
 kind: Workflow
 metadata: {id: w}
@@ -52,8 +52,9 @@ spec:
 		if x == nil || x.Language != []string{"cel", "feel"}[i] || x.Source != []string{"amount > 10", "=amount > 10"}[i] || x.Line <= 0 || x.Column <= 0 {
 			t.Fatalf("condition: %+v", x)
 		}
-		if _, err := g.Compile(); err == nil || !strings.Contains(err.Error(), x.Language) {
-			t.Fatalf("expected unsupported condition, got %v", err)
+		// Topology keeps conditions for verify.Compile to type-check.
+		if _, err := g.Topology(); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
