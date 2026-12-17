@@ -92,11 +92,14 @@ func (w *workerServer) identity(ctx context.Context) (identity, bool, error) {
 	if raw == "" {
 		return identity{}, false, status.Error(codes.Unauthenticated, "bearer token required")
 	}
-	user, err := w.auth(ctx, raw)
+	user, key, err := apiKey(ctx, w.e, raw)
+	if !key {
+		user, err = w.auth(ctx, raw)
+	}
 	if err != nil || user.Subject == "" {
 		return identity{}, false, status.Error(codes.Unauthenticated, "invalid token")
 	}
-	return user, slices.Contains(strings.Split(os.Getenv("ORVEX_PLATFORM_ADMINS"), ","), user.Subject), nil
+	return user, !key && slices.Contains(strings.Split(os.Getenv("ORVEX_PLATFORM_ADMINS"), ","), user.Subject), nil
 }
 
 // grpcError maps engine errors to the codes the HTTP API maps to statuses.
@@ -132,7 +135,7 @@ func (w *workerServer) ActivateJobs(ctx context.Context, r *workerpb.ActivateJob
 	if d, ok := ctx.Deadline(); ok && time.Until(d)-time.Second < wait {
 		wait = max0(time.Until(d) - time.Second)
 	}
-	claims, err := w.e.Activate(ctx, r.Tenant, r.Worker, max, wait)
+	claims, err := w.e.Activate(ctx, r.Tenant, r.Worker, max, wait, time.Duration(r.LeaseSeconds)*time.Second)
 	if err != nil {
 		return nil, grpcError(err)
 	}

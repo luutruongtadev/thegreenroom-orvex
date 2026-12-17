@@ -84,9 +84,22 @@ type Claim struct {
 	Instance
 	Lease   string
 	Expires time.Time
+	seconds int
 }
 
+// Lease bounds for claims. Heartbeats renew a claim by its own duration.
+const (
+	DefaultLease = 30 * time.Second
+	MinLease     = 5 * time.Second
+	MaxLease     = time.Hour
+)
+
+// Claim leases the oldest job for worker for DefaultLease.
 func (e *Engine) Claim(ctx context.Context, tenant, worker string) (Claim, error) {
+	return e.claim(ctx, tenant, worker, DefaultLease)
+}
+
+func (e *Engine) claim(ctx context.Context, tenant, worker string, lease time.Duration) (Claim, error) {
 	var j Claim
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if err := gate(ctx, tx, tenant, "claim"); err != nil {
@@ -98,15 +111,19 @@ func (e *Engine) Claim(ctx context.Context, tenant, worker string) (Claim, error
 			return err
 		}
 		j.Lease = uuid.NewString()
+		j.seconds = int(lease / time.Second)
 		return renew(ctx, tx, tenant, &j, "claim")
 	})
 	return j, err
 }
 
 func renew(ctx context.Context, tx pgx.Tx, t string, j *Claim, action string) error {
-	err := tx.QueryRow(ctx, `UPDATE orvex_waits SET lease=$4,expires=clock_timestamp()+interval '30 seconds'
+	// A claim sets the lease duration; heartbeats renew by the same amount.
+	err := tx.QueryRow(ctx, `UPDATE orvex_waits SET lease=$4,
+ lease_seconds=CASE WHEN $5='claim' THEN $7 ELSE lease_seconds END,
+ expires=clock_timestamp()+make_interval(secs=>CASE WHEN $5='claim' THEN $7 ELSE lease_seconds END)
  WHERE tenant=$1 AND id=$2 AND revision=$3 AND status='job' AND ($6='' OR step=$6) AND
- (($5='claim' AND lease IS NULL) OR (lease=$4 AND expires>clock_timestamp())) RETURNING expires`, t, j.ID, j.Revision, j.Lease, action, j.Step).Scan(&j.Expires)
+ (($5='claim' AND lease IS NULL) OR (lease=$4 AND expires>clock_timestamp())) RETURNING expires`, t, j.ID, j.Revision, j.Lease, action, j.Step, j.seconds).Scan(&j.Expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrConflict
 	}

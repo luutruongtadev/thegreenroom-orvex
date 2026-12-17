@@ -30,7 +30,10 @@ type Options struct {
 	Concurrency int
 	// Wait is the long-poll duration of each ActivateJobs call. Default 30s.
 	Wait time.Duration
-	// Heartbeat is the lease renewal interval. Default 10s; leases last 30s.
+	// Lease is how long each job stays claimed between heartbeats, in whole
+	// seconds from 5s to 1h. Default 30s.
+	Lease time.Duration
+	// Heartbeat is the lease renewal interval. Default a third of Lease.
 	Heartbeat time.Duration
 	// Logf reports transient errors. Default: none.
 	Logf func(format string, args ...any)
@@ -47,8 +50,11 @@ func Run(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler) err
 	if o.Wait <= 0 {
 		o.Wait = 30 * time.Second
 	}
+	if o.Lease <= 0 {
+		o.Lease = 30 * time.Second
+	}
 	if o.Heartbeat <= 0 {
-		o.Heartbeat = 10 * time.Second
+		o.Heartbeat = o.Lease / 3
 	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
@@ -73,6 +79,7 @@ func Run(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler) err
 		poll, cancel := context.WithTimeout(ctx, o.Wait+10*time.Second)
 		res, err := c.ActivateJobs(poll, &workerpb.ActivateJobsRequest{
 			Tenant: o.Tenant, Worker: o.Worker, MaxJobs: int32(free), WaitSeconds: int32(o.Wait / time.Second),
+			LeaseSeconds: int32(o.Lease / time.Second),
 		})
 		cancel()
 		jobs := res.GetJobs()

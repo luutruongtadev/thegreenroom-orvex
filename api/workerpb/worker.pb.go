@@ -34,7 +34,10 @@ type ActivateJobsRequest struct {
 	// 1 to 32. Zero means 1.
 	MaxJobs int32 `protobuf:"varint,3,opt,name=max_jobs,json=maxJobs,proto3" json:"max_jobs,omitempty"`
 	// 0 to 60. Zero returns at once.
-	WaitSeconds   int32 `protobuf:"varint,4,opt,name=wait_seconds,json=waitSeconds,proto3" json:"wait_seconds,omitempty"`
+	WaitSeconds int32 `protobuf:"varint,4,opt,name=wait_seconds,json=waitSeconds,proto3" json:"wait_seconds,omitempty"`
+	// 5 to 3600. Zero means 30. Use a longer lease for slow work instead of
+	// frequent heartbeats; a crashed worker's job waits this long to retry.
+	LeaseSeconds  int32 `protobuf:"varint,5,opt,name=lease_seconds,json=leaseSeconds,proto3" json:"lease_seconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -93,6 +96,13 @@ func (x *ActivateJobsRequest) GetMaxJobs() int32 {
 func (x *ActivateJobsRequest) GetWaitSeconds() int32 {
 	if x != nil {
 		return x.WaitSeconds
+	}
+	return 0
+}
+
+func (x *ActivateJobsRequest) GetLeaseSeconds() int32 {
+	if x != nil {
+		return x.LeaseSeconds
 	}
 	return 0
 }
@@ -621,12 +631,13 @@ var File_orvex_worker_v1_worker_proto protoreflect.FileDescriptor
 
 const file_orvex_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
-	"\x1corvex/worker/v1/worker.proto\x12\x0forvex.worker.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x83\x01\n" +
+	"\x1corvex/worker/v1/worker.proto\x12\x0forvex.worker.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa8\x01\n" +
 	"\x13ActivateJobsRequest\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x16\n" +
 	"\x06worker\x18\x02 \x01(\tR\x06worker\x12\x19\n" +
 	"\bmax_jobs\x18\x03 \x01(\x05R\amaxJobs\x12!\n" +
-	"\fwait_seconds\x18\x04 \x01(\x05R\vwaitSeconds\"@\n" +
+	"\fwait_seconds\x18\x04 \x01(\x05R\vwaitSeconds\x12#\n" +
+	"\rlease_seconds\x18\x05 \x01(\x05R\fleaseSeconds\"@\n" +
 	"\x14ActivateJobsResponse\x12(\n" +
 	"\x04jobs\x18\x01 \x03(\v2\x14.orvex.worker.v1.JobR\x04jobs\"\xb0\x03\n" +
 	"\x03Job\x12\x1f\n" +

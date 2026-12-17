@@ -114,7 +114,7 @@ var monitor []byte
 func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
-	registry := router.Group("/api/v1/tenants", identify(auth))
+	registry := router.Group("/api/v1/tenants", identify(auth, e))
 	tenantRoutes(registry, e)
 	g := registry.Group("/:tenant", access(e))
 	router.GET("/embed.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", sdk) })
@@ -242,6 +242,7 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	})
 	operations(g, e)
 	operate(router, g, e)
+	keyRoutes(g, e)
 	router.GET("/admin", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", console) })
 	return router
 }

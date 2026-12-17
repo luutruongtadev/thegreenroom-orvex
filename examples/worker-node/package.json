@@ -1,0 +1,16 @@
+{
+  "name": "orvex-worker-node",
+  "private": true,
+  "type": "module",
+  "description": "Sample Orvex worker in Node.js over gRPC",
+  "scripts": {
+    "start": "node worker.mjs"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "1.14.7",
+    "@grpc/proto-loader": "0.8.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

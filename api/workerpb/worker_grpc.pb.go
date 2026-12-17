@@ -37,9 +37,10 @@ const (
 type WorkerClient interface {
 	// ActivateJobs claims up to max_jobs jobs for one worker type. With no
 	// job available it long-polls for up to wait_seconds, then returns an
-	// empty list. Each job carries its own 30-second lease.
+	// empty list. Each job carries its own lease of lease_seconds.
 	ActivateJobs(ctx context.Context, in *ActivateJobsRequest, opts ...grpc.CallOption) (*ActivateJobsResponse, error)
-	// Heartbeat extends a lease by 30 seconds. Send it every 10 seconds.
+	// Heartbeat extends a lease by its lease_seconds. Send it about three
+	// times per lease, every 10 seconds for the default 30.
 	// ABORTED means the lease is lost: stop the work and do not complete it.
 	Heartbeat(ctx context.Context, in *HeartbeatRequest, opts ...grpc.CallOption) (*HeartbeatResponse, error)
 	// CompleteJob commits the output and moves the instance on.
@@ -106,9 +107,10 @@ func (c *workerClient) FailJob(ctx context.Context, in *FailJobRequest, opts ...
 type WorkerServer interface {
 	// ActivateJobs claims up to max_jobs jobs for one worker type. With no
 	// job available it long-polls for up to wait_seconds, then returns an
-	// empty list. Each job carries its own 30-second lease.
+	// empty list. Each job carries its own lease of lease_seconds.
 	ActivateJobs(context.Context, *ActivateJobsRequest) (*ActivateJobsResponse, error)
-	// Heartbeat extends a lease by 30 seconds. Send it every 10 seconds.
+	// Heartbeat extends a lease by its lease_seconds. Send it about three
+	// times per lease, every 10 seconds for the default 30.
 	// ABORTED means the lease is lost: stop the work and do not complete it.
 	Heartbeat(context.Context, *HeartbeatRequest) (*HeartbeatResponse, error)
 	// CompleteJob commits the output and moves the instance on.

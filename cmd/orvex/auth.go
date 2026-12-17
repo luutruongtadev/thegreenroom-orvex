@@ -51,7 +51,16 @@ func verifier(v *oidc.IDTokenVerifier) authenticate {
 	}
 }
 
-func identify(auth authenticate) gin.HandlerFunc {
+// apiKey turns an Orvex API key into an identity bound to its tenant.
+func apiKey(ctx context.Context, e *engine.Engine, raw string) (identity, bool, error) {
+	if e == nil || !strings.HasPrefix(raw, engine.KeyPrefix) {
+		return identity{}, false, nil
+	}
+	tenant, subject, roles, err := e.KeyIdentity(ctx, raw)
+	return identity{Subject: subject, Tenant: tenant, Roles: roles}, true, err
+}
+
+func identify(auth authenticate, e *engine.Engine) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if auth == nil {
@@ -65,13 +74,17 @@ func identify(auth authenticate) gin.HandlerFunc {
 			c.AbortWithStatusJSON(401, gin.H{"error": "bearer token required"})
 			return
 		}
-		u, err := auth(c.Request.Context(), raw)
+		u, key, err := apiKey(c.Request.Context(), e, raw)
+		if !key {
+			u, err = auth(c.Request.Context(), raw)
+		}
 		if err != nil || u.Subject == "" {
 			c.AbortWithStatusJSON(401, gin.H{"error": "invalid token"})
 			return
 		}
 		c.Set("identity", u)
-		c.Set("platform", slices.Contains(strings.Split(os.Getenv("ORVEX_PLATFORM_ADMINS"), ","), u.Subject))
+		// Keys never act as platform admins.
+		c.Set("platform", !key && slices.Contains(strings.Split(os.Getenv("ORVEX_PLATFORM_ADMINS"), ","), u.Subject))
 		c.Request = c.Request.WithContext(engine.WithActor(c.Request.Context(), u.Subject))
 	}
 }

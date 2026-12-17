@@ -45,15 +45,16 @@ func TestActivate(t *testing.T) {
 	dep, err := e.Deploy(ctx, tenant, Definition{Format: ".yaml", Source: charge})
 	check(err)
 	for _, bad := range []struct {
-		worker string
-		max    int
-		wait   time.Duration
-	}{{"", 1, 0}, {"pay", 0, 0}, {"pay", MaxActivate + 1, 0}, {"pay", 1, MaxWait + time.Second}} {
-		if _, err := e.Activate(ctx, tenant, bad.worker, bad.max, bad.wait); err == nil {
+		worker      string
+		max         int
+		wait, lease time.Duration
+	}{{"", 1, 0, 0}, {"pay", 0, 0, 0}, {"pay", MaxActivate + 1, 0, 0}, {"pay", 1, MaxWait + time.Second, 0},
+		{"pay", 1, 0, time.Second}, {"pay", 1, 0, MaxLease + time.Second}, {"pay", 1, 0, 1500 * time.Millisecond}} {
+		if _, err := e.Activate(ctx, tenant, bad.worker, bad.max, bad.wait, bad.lease); err == nil {
 			t.Fatal("accepted", bad)
 		}
 	}
-	jobs, err := e.Activate(ctx, tenant, "pay", 5, 0)
+	jobs, err := e.Activate(ctx, tenant, "pay", 5, 0, 0)
 	check(err)
 	if len(jobs) != 0 {
 		t.Fatal("jobs before start", jobs)
@@ -62,19 +63,31 @@ func TestActivate(t *testing.T) {
 		_, err := e.Start(ctx, tenant, StartRequest{Deployment: dep, BusinessKey: key, Variables: map[string]any{"amount": int64(7)}})
 		check(err)
 	}
-	jobs, err = e.Activate(ctx, tenant, "pay", 2, 0)
+	jobs, err = e.Activate(ctx, tenant, "pay", 2, 0, 0)
 	check(err)
 	if len(jobs) != 2 || jobs[0].Lease == jobs[1].Lease || jobs[0].Variables["amount"] != int64(7) {
 		t.Fatal(jobs)
 	}
-	more, err := e.Activate(ctx, tenant, "pay", 5, time.Second)
+	if d := time.Until(jobs[0].Expires); d < 25*time.Second || d > 31*time.Second {
+		t.Fatal("default lease", d)
+	}
+	more, err := e.Activate(ctx, tenant, "pay", 5, time.Second, 10*time.Minute)
 	check(err)
 	if len(more) != 1 {
 		t.Fatal("expected the last job", more)
 	}
+	// A longer lease applies to the claim and to its heartbeats.
+	if d := time.Until(more[0].Expires); d < 9*time.Minute {
+		t.Fatal("custom lease", d)
+	}
+	renewed, err := e.Heartbeat(ctx, tenant, more[0].ID, Command{Step: more[0].Step, Revision: more[0].Revision, Lease: more[0].Lease})
+	check(err)
+	if time.Until(renewed) < 9*time.Minute {
+		t.Fatal("heartbeat used the default lease", time.Until(renewed))
+	}
 	// An empty long poll waits the full duration, then returns nothing.
 	began := time.Now()
-	none, err := e.Activate(ctx, tenant, "pay", 1, 1500*time.Millisecond)
+	none, err := e.Activate(ctx, tenant, "pay", 1, 1500*time.Millisecond, 0)
 	check(err)
 	if len(none) != 0 || time.Since(began) < 1400*time.Millisecond {
 		t.Fatal("long poll returned early", none, time.Since(began))
@@ -82,7 +95,7 @@ func TestActivate(t *testing.T) {
 	// A start in this process wakes the waiting poll before the 1s fallback.
 	got := make(chan []Claim, 1)
 	go func() {
-		j, err := e.Activate(ctx, tenant, "pay", 1, 20*time.Second)
+		j, err := e.Activate(ctx, tenant, "pay", 1, 20*time.Second, 0)
 		if err != nil {
 			t.Error(err)
 		}
@@ -106,7 +119,7 @@ func TestActivate(t *testing.T) {
 	// A cancelled caller gets an empty result.
 	cancelled, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
-	none, err = e.Activate(cancelled, tenant, "pay", 1, 10*time.Second)
+	none, err = e.Activate(cancelled, tenant, "pay", 1, 10*time.Second, 0)
 	if err != nil || len(none) != 0 {
 		t.Fatal(none, err)
 	}
