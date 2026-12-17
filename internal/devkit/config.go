@@ -55,6 +55,21 @@ type Step struct {
 	// checked out in the project directory. It is the only step that touches
 	// the main branch: put it after the approval.
 	Promote string `yaml:"promote"`
+	// Agent runs a coding agent, claude or codex, instead of Run: its tool
+	// calls, tokens and cost appear as activities and count against the
+	// step's budget. Prompt is what it is asked, with ${name} replaced by the
+	// flow variable name and by ${round}, ${feedback}, ${step}, ${worktree}.
+	Agent  string `yaml:"agent"`
+	Prompt string `yaml:"prompt"`
+	// Model, Args (extra command-line arguments) and Bin (the program, when
+	// not on the PATH as claude or codex) tune the agent.
+	Model string   `yaml:"model"`
+	Args  []string `yaml:"args"`
+	Bin   string   `yaml:"bin"`
+	// Gate sends every tool call of a claude agent through the action rules
+	// of the flow step (actions in YAML, orvex.actions in BPMN) before it
+	// runs: allowed, denied, or held until a person approves.
+	Gate bool `yaml:"gate"`
 	// Run is a shell command. It sees ORVEX_RUN, ORVEX_STEP, ORVEX_WORKTREE
 	// and every flow variable as ORVEX_VAR_<NAME>. Values reach the command
 	// as environment variables only, never spliced into the command text.
@@ -147,8 +162,23 @@ func readConfig(path string) (*Config, error) {
 }
 
 func validateStep(where, name string, s Step) error {
-	if s.Run == "" && len(s.Merge) == 0 && s.Promote == "" {
-		return fmt.Errorf("%s: step %s has no run", where, name)
+	switch s.Agent {
+	case "":
+		if s.Run == "" && len(s.Merge) == 0 && s.Promote == "" {
+			return fmt.Errorf("%s: step %s has no run", where, name)
+		}
+		if s.Prompt != "" || s.Gate || s.Model != "" || len(s.Args) > 0 || s.Bin != "" {
+			return fmt.Errorf("%s: step %s: prompt, gate, model, args and bin need agent", where, name)
+		}
+	case Claude, Codex:
+		if s.Prompt == "" || s.Run != "" {
+			return fmt.Errorf("%s: step %s: an agent step has a prompt and no run", where, name)
+		}
+		if s.Gate && s.Agent != Claude {
+			return fmt.Errorf("%s: step %s: gate needs claude, which asks before each tool call; codex has no such hook", where, name)
+		}
+	default:
+		return fmt.Errorf("%s: step %s: agent is claude or codex, got %q", where, name, s.Agent)
 	}
 	for _, w := range append([]string{s.Worktree, s.Promote}, s.Merge...) {
 		if w != "" && w != "*" && !validWorktree.MatchString(w) {

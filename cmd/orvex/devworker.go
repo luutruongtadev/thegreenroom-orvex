@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/api/workerpb"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/devkit"
@@ -22,6 +23,9 @@ func runCommandWorker(ctx context.Context, root, grpcAddr, tenant string, worker
 	}
 	defer conn.Close()
 	r := &devkit.Runner{Root: root, Logf: logf}
+	if exe, err := os.Executable(); err == nil {
+		r.Hook = devkit.HookCommand(exe)
+	}
 	if len(workers) == 0 {
 		workers = []string{devkit.Worker}
 	}

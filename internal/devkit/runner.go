@@ -32,6 +32,9 @@ const StateDir = ".orvex"
 type Runner struct {
 	Root string // the project directory
 	Logf func(format string, args ...any)
+	// Hook is the command Claude Code runs before each tool call of a step
+	// with gate on; see HookCommand.
+	Hook string
 
 	mu        sync.Mutex
 	worktrees map[string]string
@@ -72,10 +75,15 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 		return nil, err
 	}
 	defer logFile.Close()
-	fmt.Fprintf(logFile, "--- %s attempt %d: %s\n", time.Now().Format(time.RFC3339), job.Failures+1, step.Run)
+	what := step.Run
+	kind := worker.Tool
+	if step.Agent != "" {
+		what, kind = step.Agent+": "+step.Prompt, worker.Subagent
+	}
+	fmt.Fprintf(logFile, "--- %s attempt %d: %s\n", time.Now().Format(time.RFC3339), job.Failures+1, what)
 
-	call, span := worker.Start(ctx, worker.Tool, job.Step)
-	span.Set("command", firstLine(step.Run)).Set("dir", dir)
+	call, span := worker.Start(ctx, kind, job.Step)
+	span.Set("command", firstLine(what)).Set("dir", dir)
 	timeout := step.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
@@ -107,6 +115,22 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 		}
 		fmt.Fprintf(logFile, "--- promoted %s\n", step.Promote)
 	}
+	var gate *gateServer
+	var tools toolIndex
+	settings := ""
+	if step.Gate {
+		if r.Hook == "" {
+			err := fmt.Errorf("%s: gate needs the orvex binary as Claude Code's hook", job.Step)
+			span.End(err)
+			return nil, err
+		}
+		if gate, err = startGate(call, tools.at(call)); err != nil {
+			span.End(err)
+			return nil, err
+		}
+		defer gate.close()
+		settings = claudeSettings(r.Hook, timeout)
+	}
 	rounds := max(1, step.Rounds)
 	passed, feedback := step.Until == "", ""
 	tail := &tailBuffer{limit: captureLimit}
@@ -116,7 +140,33 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 		tail.buf.Reset()
 		env := append(r.environment(job, run, dir, step), "ORVEX_ROUND="+fmt.Sprint(round), "ORVEX_FEEDBACK="+feedback)
 		fmt.Fprintf(logFile, "--- round %d\n", round)
-		if step.Run != "" {
+		switch {
+		case step.Agent != "":
+			vars := map[string]string{"round": fmt.Sprint(round), "feedback": feedback, "step": job.Step, "worktree": dir}
+			for k, v := range job.Variables.AsMap() {
+				vars[k] = text(v)
+			}
+			prompt := expandPrompt(step.Prompt, vars)
+			if feedback != "" && !strings.Contains(step.Prompt, "${feedback}") {
+				prompt += "\n\nThe check `" + step.Until + "` failed after your last change. Its output:\n" + feedback
+			}
+			if gate != nil {
+				env = append(env, gate.env()...)
+			}
+			res, err := runAgent(call, step, prompt, settings, dir, env, logFile, &tools, func(cmd *exec.Cmd) (int, error) {
+				return executeCmd(call, timeout, cmd)
+			})
+			if err != nil {
+				span.End(err)
+				return nil, err
+			}
+			exit = res.exit
+			if exit == 0 && res.failed {
+				exit = 1
+			}
+			tail.Write([]byte(res.text))
+			span.Set("exit", exit)
+		case step.Run != "":
 			exit, err = execute(call, timeout, dir, step.Run, env, io.MultiWriter(logFile, tail))
 			span.Set("exit", exit)
 			if err != nil {
@@ -143,6 +193,9 @@ func (r *Runner) Handle(ctx context.Context, job *workerpb.Job) (map[string]any,
 			break
 		}
 		feedback = check.String()
+		if strings.TrimSpace(feedback) == "" {
+			feedback = fmt.Sprintf("(it exited with %d and printed nothing)", code)
+		}
 	}
 	if step.Worktree != "" && len(step.Merge) == 0 {
 		if err := commitAll(dir, "orvex "+job.Step); err != nil {
@@ -220,11 +273,17 @@ func text(v any) string {
 // code. A command that cannot start, or is stopped by the timeout or the
 // context, returns an error.
 func execute(ctx context.Context, timeout time.Duration, dir, command string, env []string, out io.Writer) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, out, out
+	return executeCmd(ctx, timeout, cmd)
+}
+
+// executeCmd runs cmd and everything it starts, and returns its exit code.
+func executeCmd(ctx context.Context, timeout time.Duration, cmd *exec.Cmd) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		return -1, err
 	}

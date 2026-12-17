@@ -263,6 +263,11 @@ func followRun(c *devClient, id string, out io.Writer) error {
 				return nil
 			}
 		}
+		if pending := pendingActions(c, id); len(pending) > 0 {
+			a := pending[0]
+			fmt.Fprintf(out, "the agent at %s asks to run %s\nrun %s waits for you: orvex dev approve %s  (or reject)\n", a.Step, describeAction(a), id, id)
+			return nil
+		}
 		time.Sleep(500 * time.Millisecond)
 	}
 }
@@ -324,6 +329,19 @@ func devStatus(c *devClient, args []string, out io.Writer) error {
 		}
 		fmt.Fprintln(out, line)
 	}
+	for _, a := range pendingActions(c, cur.ID) {
+		fmt.Fprintf(out, "  waits for you: %s at %s\n", describeAction(a), a.Step)
+	}
+	var budgets []engine.BudgetStatus
+	if c.do("GET", "/instances/"+cur.ID+"/budget", nil, &budgets) == nil {
+		for _, b := range budgets {
+			line := fmt.Sprintf("  budget %s: %d tokens, %d tool calls, cost %.4f", b.Step, b.Used.Tokens, b.Used.ToolCalls, float64(b.Used.CostMicros)/1e6)
+			if b.Exceeded != "" {
+				line += "  EXCEEDED: " + b.Exceeded
+			}
+			fmt.Fprintln(out, line)
+		}
+	}
 	if len(cur.Path) > 0 {
 		fmt.Fprintf(out, "  path: %s\n", strings.Join(cur.Path, " > "))
 	}
@@ -374,10 +392,50 @@ func devLogs(args []string, out io.Writer) error {
 	return nil
 }
 
+// pendingActions are the agent tool calls of a run that wait for a person.
+func pendingActions(c *devClient, id string) []engine.Action {
+	var all, pending []engine.Action
+	if c.do("GET", "/instances/"+id+"/actions", nil, &all) != nil {
+		return nil
+	}
+	for _, a := range all {
+		if a.Status == engine.ActionPending {
+			pending = append(pending, a)
+		}
+	}
+	return pending
+}
+
+func describeAction(a engine.Action) string {
+	return a.Tool + " " + clip(brief(a.Args), 120)
+}
+
+func brief(v any) string {
+	data, _ := json.Marshal(v)
+	return string(data)
+}
+
 // devDecide answers the person step of a run: approve is true to accept.
 func devDecide(c *devClient, args []string, approve bool, out io.Writer) error {
 	if len(args) != 1 {
 		return fmt.Errorf("usage: orvex dev approve|reject RUN")
+	}
+	verb := "approved"
+	if !approve {
+		verb = "rejected"
+	}
+	// A tool call an agent asked for comes first: the agent is waiting on it.
+	if pending := pendingActions(c, args[0]); len(pending) > 0 {
+		a := pending[0]
+		d := engine.ActionDecision{Approve: &approve, Reason: "from the terminal"}
+		if err := c.do("POST", "/instances/"+args[0]+"/actions/"+a.Step+"/"+a.Key, d, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s %s at %s\n", verb, describeAction(a), a.Step)
+		if len(pending) > 1 {
+			fmt.Fprintf(out, "%d more call(s) wait for you\n", len(pending)-1)
+		}
+		return nil
 	}
 	var cur engine.Instance
 	if err := c.do("GET", "/instances/"+args[0], nil, &cur); err != nil {
@@ -400,14 +458,10 @@ func devDecide(c *devClient, args []string, approve bool, out io.Writer) error {
 		if err := c.do("POST", "/instances/"+args[0]+"/complete", cmd, nil); err != nil {
 			return err
 		}
-		verb := "approved"
-		if !approve {
-			verb = "rejected"
-		}
 		fmt.Fprintf(out, "%s %s\n", verb, w.Step)
 		return nil
 	}
-	return fmt.Errorf("run %s is not waiting for a person", args[0])
+	return fmt.Errorf("run %s is not waiting for you", args[0])
 }
 
 func devCancel(c *devClient, args []string, out io.Writer) error {

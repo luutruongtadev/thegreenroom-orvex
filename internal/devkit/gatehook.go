@@ -1,0 +1,153 @@
+package devkit
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/luutruongtadev/thegreenroom-orvex/worker"
+)
+
+// GateRequest is what the hook sends for one tool call of an agent.
+type GateRequest struct {
+	Tool      string         `json:"tool"`
+	Args      map[string]any `json:"args"`
+	ToolUseID string         `json:"toolUseId,omitempty"`
+}
+
+// GateAnswer is the decision returned to the hook.
+type GateAnswer struct {
+	Allow  bool   `json:"allow"`
+	Reason string `json:"reason"`
+}
+
+// gateServer answers the agent's hook for the duration of one step. It listens
+// on loopback only and requires a token that only the agent's environment has.
+// Decisions come from worker.Gate, so they follow the step's action rules,
+// wait for a person when a rule says approve, and are recorded on the run.
+type gateServer struct {
+	url, token string
+	srv        *http.Server
+}
+
+func startGate(ctx context.Context, where func(toolUseID string) context.Context) (*gateServer, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	g := &gateServer{url: "http://" + ln.Addr().String() + "/gate", token: hex.EncodeToString(b)}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /gate", func(w http.ResponseWriter, req *http.Request) {
+		got := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(g.token)) != 1 {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		var r GateRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4<<20)).Decode(&r); err != nil || r.Tool == "" {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		at := ctx
+		if where != nil {
+			at = where(r.ToolUseID)
+		}
+		answer := GateAnswer{Allow: true}
+		d, err := worker.Gate(at, r.Tool, r.Args)
+		switch {
+		case err == nil:
+			answer.Reason = d.Status
+			if d.Decider != "" {
+				answer.Reason += " by " + d.Decider
+			}
+		case errors.Is(err, worker.ErrDenied):
+			answer = GateAnswer{Reason: err.Error()}
+		default:
+			answer = GateAnswer{Reason: "the gate failed, so the call is refused: " + err.Error()}
+		}
+		json.NewEncoder(w).Encode(answer)
+	})
+	// No write timeout: an approval may take as long as the step allows.
+	g.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go g.srv.Serve(ln)
+	return g, nil
+}
+
+func (g *gateServer) close() {
+	if g != nil {
+		g.srv.Close()
+	}
+}
+
+func (g *gateServer) env() []string {
+	return []string{"ORVEX_GATE_URL=" + g.url, "ORVEX_GATE_TOKEN=" + g.token}
+}
+
+// claudeSettings installs hook as a PreToolUse hook for every tool.
+func claudeSettings(hook string, timeout time.Duration) string {
+	settings := map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{
+		"matcher": "*",
+		"hooks":   []any{map[string]any{"type": "command", "command": hook, "timeout": int(timeout.Seconds())}},
+	}}}}
+	data, _ := json.Marshal(settings)
+	return string(data)
+}
+
+// shellQuote makes a path safe as one word of a shell command.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// HookCommand is the command line of the gate hook for the orvex binary.
+func HookCommand(binary string) string { return shellQuote(binary) + " dev hook" }
+
+// AskGate is the hook's side: it reads Claude Code's PreToolUse input and
+// returns the decision as the hook output Claude Code expects. Any failure
+// refuses the call.
+func AskGate(input []byte, url, token string) []byte {
+	var in struct {
+		ToolName  string         `json:"tool_name"`
+		ToolInput map[string]any `json:"tool_input"`
+		ToolUseID string         `json:"tool_use_id"`
+	}
+	answer := GateAnswer{Reason: "orvex gate unavailable"}
+	if err := json.Unmarshal(input, &in); err != nil || in.ToolName == "" {
+		answer.Reason = "orvex gate: unreadable hook input"
+	} else if url != "" && token != "" {
+		body, _ := json.Marshal(GateRequest{Tool: in.ToolName, Args: in.ToolInput, ToolUseID: in.ToolUseID})
+		req, _ := http.NewRequest("POST", url, strings.NewReader(string(body)))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			if res.StatusCode == 200 {
+				json.NewDecoder(res.Body).Decode(&answer)
+			} else {
+				answer.Reason = fmt.Sprintf("orvex gate answered %s", res.Status)
+			}
+			res.Body.Close()
+		} else {
+			answer.Reason = "orvex gate unreachable: " + err.Error()
+		}
+	}
+	decision := "deny"
+	if answer.Allow {
+		decision = "allow"
+	}
+	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName":            "PreToolUse",
+		"permissionDecision":       decision,
+		"permissionDecisionReason": answer.Reason,
+	}})
+	return out
+}

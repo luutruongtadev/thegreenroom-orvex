@@ -93,3 +93,60 @@ Ba agent (Feature, Fix, Tests) chạy cùng lúc, mỗi agent một worktree và
 - Cổng merge đã kiểm tra với xung đột và nhánh chính đổi giữa chừng, nhưng khi nhánh chính đổi thì `promote` chỉ báo lỗi, chưa tự rebase.
 - Một engine dùng chung `~/.orvex`; chạy `orvex dev up` trong thư mục dự án cần theo dõi. Một dự án một lần.
 - Chưa có adapter hiểu output của Claude Code/Codex (token, chi phí, tool call) và chưa gắn gate: đó là G2.
+
+## G2: điều khiển Claude Code và Codex, cổng kiểm soát, ngân sách
+
+Thay `run` bằng `agent` để bộ chạy tự điều khiển agent và đọc luồng sự kiện của nó:
+
+```yaml
+# flows/my.dev.yaml, hoặc cùng các khóa đó trong orvex.dev của service task BPMN
+steps:
+  Code:
+    agent: claude # hoặc codex
+    prompt: "Sửa lỗi: ${bug}" # ${tên} là biến của flow; thêm ${round}, ${feedback}, ${step}, ${worktree}
+    gate: true # mọi tool call đi qua luật actions của bước
+    until: npm test # lỗi thì chạy lại, kèm output lỗi
+    rounds: 3
+    ok: tested
+    capture: answer # câu trả lời cuối của agent
+    model: claude-sonnet-5-5 # tùy chọn; args: [...] thêm tham số, bin: đường dẫn chương trình
+```
+
+- **Prompt** đến agent như một tham số duy nhất, không qua shell, nên biến chứa `$(...)` hay `--cờ` không chạy được và không thành cờ. Khi `until` lỗi, output lỗi được thêm vào cuối prompt của vòng sau (hoặc đặt `${feedback}` ở chỗ bạn muốn).
+- **Theo dõi:** Claude Code chạy với `-p --output-format stream-json`, Codex với `exec --json`. Mỗi lượt gọi model là một activity `model` có token, mỗi tool call là một activity `tool`, chi phí của Claude ghi ở cuối phiên (Codex không báo chi phí, chỉ token). Log dễ đọc ở `orvex dev logs RUN`.
+- **Cổng kiểm soát** (`gate: true`, chỉ Claude Code): bộ chạy cài một hook `PreToolUse` gọi `orvex dev hook` trước mỗi tool call. Hook hỏi engine theo luật `actions` của bước (YAML `actions:`, BPMN `orvex.actions`), giống [cổng kiểm soát](action-gate.md): cho phép, từ chối, hoặc giữ lại chờ người duyệt. Quyết định nằm dưới đúng tool call trong activity. Không với tới engine thì từ chối. Bước có `gate` mà không có luật nào thì mọi tool call bị từ chối.
+- **Duyệt trong terminal:** `orvex dev run -f` dừng lại khi agent xin chạy một lệnh cần duyệt và in lệnh đó; `orvex dev approve RUN` (hoặc `reject`) trả lời, agent chạy tiếp. `orvex dev status RUN` liệt kê các lệnh đang chờ và mức dùng ngân sách.
+- **Ngân sách:** `budget: {tokens, cost, toolCalls, seconds}` trên bước của flow (BPMN `orvex.budget`). Vượt thì engine mở incident, không thử lại, và agent bị dừng ngay (cả nhóm tiến trình). Token và tool call được tính trong lúc chạy; chi phí của Claude chỉ đến lúc kết thúc phiên, nên giới hạn chi phí chặn vòng `rounds` tiếp theo chứ không cắt ngang phiên đang chạy.
+
+Ví dụ luật cho Claude Code (`expressionLanguage: cel`):
+
+```yaml
+actions:
+  - {
+      tool: Bash,
+      args: { command: string },
+      when: 'args.command.contains("rm ")',
+      decision: deny,
+    }
+  - {
+      tool: Bash,
+      args: { command: string },
+      when: 'args.command.startsWith("git push")',
+      decision: approve,
+      candidateGroups: [me],
+    }
+  - { tool: "*", decision: allow }
+```
+
+Ở chế độ dev, bạn thuộc mọi nhóm, nên `candidateGroups` nào cũng được.
+
+### Đã kiểm tra
+
+- Với Claude Code 2.1.351 thật: Write và `ls` được cho phép, `rm` bị luật từ chối và Claude báo lại; ở lần khác `rm` dừng chờ duyệt, `orvex dev approve` cho chạy tiếp, mọi thay đổi chỉ nằm trong worktree. Một phiên được ghi lại làm dữ liệu test (`internal/devkit/testdata/claude-stream.jsonl`).
+- Bằng agent giả gọi đúng hook như Claude Code: cho phép, từ chối, chờ duyệt, quyết định nằm dưới tool call, token và chi phí cộng đúng, vượt `toolCalls` thì agent bị dừng giữa chừng.
+
+### Giới hạn của G2
+
+- **Codex** chỉ được theo dõi (tool call, token), chưa qua cổng: Codex không có hook trước tool call. Đặt `gate: true` cho Codex bị từ chối khi đọc cấu hình; mặc định chạy với `--sandbox workspace-write`. Định dạng `codex exec --json` lấy theo tài liệu, chưa chạy với Codex thật.
+- Agent dùng cấu hình Claude Code của máy (đăng nhập, MCP server, settings của người dùng); bộ chạy chỉ thêm hook và quyền.
+- Định dạng luồng sự kiện có thể đổi theo phiên bản CLI. Phiên bản đã thử: Claude Code 2.1.351.

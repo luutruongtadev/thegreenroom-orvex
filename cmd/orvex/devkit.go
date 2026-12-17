@@ -57,6 +57,14 @@ func devKit(args []string, out io.Writer) error {
 		return devInit(args[1:], out)
 	case "logs":
 		return devLogs(args[1:], out)
+	case "hook":
+		// Claude Code runs this before each tool call of a step with gate on.
+		input, err := io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
+		if err != nil {
+			input = nil
+		}
+		_, err = out.Write(append(devkit.AskGate(input, os.Getenv("ORVEX_GATE_URL"), os.Getenv("ORVEX_GATE_TOKEN")), '\n'))
+		return err
 	case "import", "run", "status", "approve", "reject", "cancel":
 		c, err := newDevClient()
 		if err != nil {
@@ -154,6 +162,9 @@ func devUp(args []string, out io.Writer) error {
 		return err
 	}
 	data, _ := json.Marshal(devState{PID: os.Getpid(), Addr: *addr, GRPC: *grpc})
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return err
 	}

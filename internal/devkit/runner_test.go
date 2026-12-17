@@ -316,3 +316,93 @@ func TestPromoteRefusesWhenMainMoved(t *testing.T) {
 		t.Fatal("their commit must still be there")
 	}
 }
+
+func replay(t *testing.T, file string) string {
+	t.Helper()
+	abs, err := filepath.Abs(filepath.Join("testdata", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "agent")
+	os.WriteFile(script, []byte("#!/bin/sh\ncat "+shellQuote(abs)+"\n"), 0o755)
+	return script
+}
+
+// A real Claude Code session, recorded: the step answers with its final text.
+func TestClaudeStepReadsTheStream(t *testing.T) {
+	r := project(t, "steps:\n  Ask: {agent: claude, bin: "+replay(t, "claude-stream.jsonl")+", prompt: 'Run ${task}', capture: answer, ok: ok}\n", false)
+	out, err := r.Handle(context.Background(), job(t, "Ask", map[string]any{"task": "echo hello"}))
+	if err != nil || out["answer"] != "done" || out["ok"] != true {
+		t.Fatal(out, err)
+	}
+	log, _ := os.ReadFile(LogPath(r.Root, "0123456789abcdef", "Ask"))
+	for _, want := range []string{"[tool] Bash", "[text] done", "cost 0.1928"} {
+		if !strings.Contains(string(log), want) {
+			t.Fatalf("log lacks %q:\n%s", want, log)
+		}
+	}
+}
+
+func TestCodexStepReadsTheStream(t *testing.T) {
+	r := project(t, "steps:\n  Ask: {agent: codex, bin: "+replay(t, "codex-exec.jsonl")+", prompt: go, capture: answer}\n", false)
+	out, err := r.Handle(context.Background(), job(t, "Ask", nil))
+	if err != nil || out["answer"] != "Added the flag." {
+		t.Fatal(out, err)
+	}
+	log, _ := os.ReadFile(LogPath(r.Root, "0123456789abcdef", "Ask"))
+	if !strings.Contains(string(log), "[tool] shell bash -lc ls") || !strings.Contains(string(log), "[tool] apply_patch") {
+		t.Fatal(string(log))
+	}
+}
+
+// The prompt reaches the agent as one argument: variables cannot inject flags
+// or shell syntax, and a failed check is handed back to it.
+func TestAgentPromptAndFeedback(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "agent")
+	os.WriteFile(script, []byte(`#!/bin/sh
+for a in "$@"; do printf '%s\n' "$a" >> "$ORVEX_WORKTREE/args.txt"; done
+echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0}'
+`), 0o755)
+	r := project(t, "steps:\n  Ask: {agent: claude, bin: "+script+", prompt: 'Do ${task}', until: 'test -f never', rounds: 2, ok: ok}\n", false)
+	out, err := r.Handle(context.Background(), job(t, "Ask", map[string]any{"task": "x; --dangerously-skip-permissions $(id)"}))
+	if err != nil || out["ok"] != false {
+		t.Fatal(out, err)
+	}
+	args, _ := os.ReadFile(filepath.Join(r.Root, "args.txt"))
+	if !strings.Contains(string(args), "Do x; --dangerously-skip-permissions $(id)\n") {
+		t.Fatalf("the prompt must be one literal argument:\n%s", args)
+	}
+	if strings.Contains(string(args), "\n--dangerously-skip-permissions\n") {
+		t.Fatal("a variable became a flag")
+	}
+	if !strings.Contains(string(args), "The check `test -f never` failed") {
+		t.Fatalf("round 2 must get the failed check:\n%s", args)
+	}
+}
+
+func TestAgentStepsAreChecked(t *testing.T) {
+	for _, bad := range []string{
+		"steps:\n  A: {agent: claude}\n",                       // no prompt
+		"steps:\n  A: {agent: claude, prompt: x, run: y}\n",    // both
+		"steps:\n  A: {agent: codex, prompt: x, gate: true}\n", // codex has no hook
+		"steps:\n  A: {agent: gpt, prompt: x}\n",               // unknown
+		"steps:\n  A: {run: x, gate: true}\n",                  // gate without agent
+	} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, ConfigFile), []byte(bad), 0o600)
+		if _, err := Load(dir); err == nil {
+			t.Fatalf("accepted: %s", bad)
+		}
+	}
+}
+
+// The hook refuses when it cannot reach the gate.
+func TestHookFailsClosed(t *testing.T) {
+	out := AskGate([]byte(`{"tool_name":"Bash","tool_input":{"command":"ls"}}`), "http://127.0.0.1:1/gate", "x")
+	if !strings.Contains(string(out), `"permissionDecision":"deny"`) {
+		t.Fatal(string(out))
+	}
+	if out := AskGate([]byte(`garbage`), "", ""); !strings.Contains(string(out), `"deny"`) {
+		t.Fatal(string(out))
+	}
+}

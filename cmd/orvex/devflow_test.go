@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -22,15 +23,10 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-// devFlow starts a flow of "orvex dev init" in a fresh git project, with a
-// worker running its commands, and returns what a test needs to drive it.
-func devFlow(t *testing.T, flow, format string, vars map[string]any) (ctx context.Context, e *engine.Engine, tenant, id, root string) {
+// devRepo is a fresh git project with one commit and the kit's settings.
+func devRepo(t *testing.T) string {
 	t.Helper()
-	url := os.Getenv("ORVEX_TEST_DB")
-	if url == "" {
-		t.Skip("set ORVEX_TEST_DB")
-	}
-	root = t.TempDir()
+	root := t.TempDir()
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "t@t"}, {"config", "user.name", "t"}, {"commit", "-q", "--allow-empty", "-m", "init"}} {
 		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
 			t.Fatal(string(out))
@@ -39,10 +35,31 @@ func devFlow(t *testing.T, flow, format string, vars map[string]any) (ctx contex
 	if _, err := devkit.Setup(root); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := devkit.Example(root, flow, format == ".yaml"); err != nil {
+	return root
+}
+
+// devFlow starts a sample flow of "orvex dev init -example" in a fresh git
+// project, with a worker running its commands.
+func devFlow(t *testing.T, flow, format string, vars map[string]any) (ctx context.Context, e *engine.Engine, tenant, id, root string) {
+	t.Helper()
+	root = devRepo(t)
+	path, _, err := devkit.Example(root, flow, format == ".yaml")
+	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile(filepath.Join(root, "flows", flow+format))
+	ctx, e, tenant, id = devStart(t, root, path, vars)
+	return ctx, e, tenant, id, root
+}
+
+// devStart loads a flow file of the project in root, starts it, and runs its
+// steps with the kit's runner until the test ends.
+func devStart(t *testing.T, root, path string, vars map[string]any) (ctx context.Context, e *engine.Engine, tenant, id string) {
+	t.Helper()
+	url := os.Getenv("ORVEX_TEST_DB")
+	if url == "" {
+		t.Skip("set ORVEX_TEST_DB")
+	}
+	source, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +69,7 @@ func devFlow(t *testing.T, flow, format string, vars map[string]any) (ctx contex
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	dep, err := e.Deploy(ctx, tenant, engine.Definition{Format: format, Source: string(source)})
+	dep, err := e.Deploy(ctx, tenant, engine.Definition{Format: filepath.Ext(path), Source: string(source)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +89,20 @@ func devFlow(t *testing.T, flow, format string, vars map[string]any) (ctx contex
 	t.Cleanup(func() { conn.Close() })
 	run, stop := context.WithCancel(ctx)
 	t.Cleanup(stop)
-	r := &devkit.Runner{Root: root}
+	// The test binary stands in for orvex as Claude Code's hook (see TestMain).
+	r := &devkit.Runner{Root: root, Hook: "ORVEX_TEST_HOOK=1 " + devkit.HookCommand(os.Args[0])}
 	go worker.Run(run, workerpb.NewWorkerClient(conn), worker.Options{Tenant: tenant, Worker: devkit.Worker, Wait: time.Second, Logf: t.Logf}, r.Handle)
-	return ctx, e, tenant, i.ID, root
+	return ctx, e, tenant, i.ID
+}
+
+func TestMain(m *testing.M) {
+	if os.Getenv("ORVEX_TEST_HOOK") == "1" {
+		if err := run([]string{"dev", "hook"}); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
 }
 
 // approveAt waits for the run to stop at a person step, answers it, and returns
@@ -228,4 +256,171 @@ spec:
 	if err := devRun(c, []string{filepath.Join(dir, "missing.bpmn")}, &out); err == nil {
 		t.Fatal("a missing file must be an error")
 	}
+}
+
+func fakeClaude(t *testing.T) string {
+	t.Helper()
+	path, err := filepath.Abs("../../internal/devkit/testdata/fake-claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// writeDevConfig writes orvex.dev.yaml as JSON, which YAML reads too.
+func writeDevConfig(t *testing.T, root string, config map[string]any) {
+	t.Helper()
+	data, _ := json.Marshal(config)
+	if err := os.WriteFile(filepath.Join(root, devkit.ConfigFile), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Claude Code asks the gate before each tool call through its hook: the flow's
+// rules allow, deny, or hold a call until a person approves.
+func TestClaudeToolCallsGoThroughTheGate(t *testing.T) {
+	root := devRepo(t)
+	flowLog := filepath.Join(t.TempDir(), "calls.log")
+	tools, _ := json.Marshal([][]any{
+		{"Write", map[string]any{"file_path": "a.txt", "content": "hi"}},
+		{"Bash", map[string]any{"command": "rm -rf /"}},
+		{"Bash", map[string]any{"command": "git push origin main"}},
+		{"Bash", map[string]any{"command": "ls"}},
+	})
+	writeDevConfig(t, root, map[string]any{"steps": map[string]any{"Agent": map[string]any{
+		"agent": "claude", "bin": fakeClaude(t), "prompt": "fix ${bug}", "gate": true, "capture": "answer",
+		"env": map[string]string{"FAKE_TOOLS": string(tools), "FAKE_LOG": flowLog},
+	}}})
+	path := filepath.Join(root, "flows", "gated.yaml")
+	os.WriteFile(path, []byte(`apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Gated}
+spec:
+  expressionLanguage: cel
+  variables: {bug: string, answer: string}
+  start: Agent
+  steps:
+    Agent:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      inputs: {bug: bug}
+      results: {answer: string}
+      outputs: {answer: answer}
+      actions:
+        - {tool: Bash, args: {command: string}, when: 'args.command.contains("rm ")', decision: deny}
+        - {tool: Bash, args: {command: string}, when: 'args.command.startsWith("git push")', decision: approve, candidateGroups: [leads]}
+        - {tool: Write, decision: allow}
+        - {tool: Bash, decision: allow}
+      next: Done
+    Done: {type: end}
+`), 0o600)
+	ctx, e, tenant, id := devStart(t, root, path, map[string]any{"bug": "the crash"})
+
+	lead := engine.WithGroups(engine.WithActor(ctx, "lan"), []string{"leads"}, false)
+	var pending []engine.Action
+	for deadline := time.Now().Add(20 * time.Second); len(pending) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("git push did not wait for a lead")
+		}
+		pending, _ = e.PendingActions(lead, tenant)
+	}
+	if pending[0].Tool != "Bash" {
+		t.Fatalf("%+v", pending[0])
+	}
+	yes := true
+	if _, err := e.DecideAction(lead, tenant, pending[0].ID, pending[0].Step, pending[0].Key, engine.ActionDecision{Approve: &yes, Reason: "release day"}); err != nil {
+		t.Fatal(err)
+	}
+	completed(t, ctx, e, tenant, id)
+	calls, _ := os.ReadFile(flowLog)
+	if len(calls) == 0 {
+		dumpLogs(t, root)
+	}
+	for _, want := range []string{"Write allowed", "Bash denied", "Bash allowed: approved by lan", "Bash allowed: allowed"} {
+		if !strings.Contains(string(calls), want) {
+			t.Fatalf("calls lack %q:\n%s", want, calls)
+		}
+	}
+	if got, _ := e.Get(ctx, tenant, id); got.Variables["answer"] != "done: fix the crash" {
+		t.Fatalf("the prompt must carry the flow variable: %v", got.Variables)
+	}
+	acts, err := e.Activities(ctx, tenant, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := map[string]engine.Activity{}
+	var tools4, gatesUnderTools int
+	var tokens, cost int64
+	for _, a := range acts {
+		spans[a.ID] = a
+	}
+	for _, a := range acts {
+		switch a.Kind {
+		case "tool":
+			tools4++
+		case "gate":
+			if spans[a.Parent].Kind == "tool" {
+				gatesUnderTools++
+			}
+		}
+		tokens += a.InputTokens + a.OutputTokens
+		cost += a.CostMicros
+	}
+	if tools4 != 4 || gatesUnderTools != 4 || tokens != 4*110+55 || cost != 10000 {
+		t.Fatalf("tools %d, gates under tools %d, tokens %d, cost %d: %+v", tools4, gatesUnderTools, tokens, cost, acts)
+	}
+}
+
+// A step that spends past its budget is stopped mid-run and opens an incident.
+func TestClaudeStopsAtTheBudget(t *testing.T) {
+	root := devRepo(t)
+	flowLog := filepath.Join(t.TempDir(), "calls.log")
+	var many [][]any
+	for range 10 {
+		many = append(many, []any{"Bash", map[string]any{"command": "ls"}})
+	}
+	tools, _ := json.Marshal(many)
+	writeDevConfig(t, root, map[string]any{"steps": map[string]any{"Agent": map[string]any{
+		"agent": "claude", "bin": fakeClaude(t), "prompt": "loop",
+		"env": map[string]string{"FAKE_TOOLS": string(tools), "FAKE_LOG": flowLog, "FAKE_SLEEP": "0.3"},
+	}}})
+	path := filepath.Join(root, "flows", "budget.yaml")
+	os.WriteFile(path, []byte(`apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Budgeted}
+spec:
+  start: Agent
+  steps:
+    Agent: {type: job, worker: agent-cmd, budget: {toolCalls: 2}, next: Done}
+    Done: {type: end}
+`), 0o600)
+	ctx, e, tenant, id := devStart(t, root, path, nil)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		got, err := e.Get(ctx, tenant, id)
+		if err == nil && got.Status == "incident" {
+			if !strings.Contains(got.Failure, "budget") {
+				t.Fatal(got.Failure)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no incident", got.Status)
+		}
+	}
+	time.Sleep(time.Second)
+	calls, _ := os.ReadFile(flowLog)
+	if n := strings.Count(string(calls), "\n"); n >= 10 {
+		t.Fatalf("the agent must be stopped, it made all %d calls", n)
+	}
+}
+
+func dumpLogs(t *testing.T, root string) {
+	filepath.Walk(filepath.Join(root, ".orvex", "runs"), func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			data, _ := os.ReadFile(p)
+			t.Logf("%s:\n%s", p, data)
+		}
+		return nil
+	})
 }

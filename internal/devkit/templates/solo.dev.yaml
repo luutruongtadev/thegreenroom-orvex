@@ -2,6 +2,16 @@
 # git worktree (branch orvex/<run id>) and sees the flow variables as
 # ORVEX_VAR_<NAME>, for example $ORVEX_VAR_TASK.
 #
+# A step can also drive a coding agent directly, with its tool calls, tokens and
+# cost reported to the run and its tool calls checked by the flow's rules:
+#   Code:
+#     agent: claude            # or codex
+#     prompt: "Do this: ${task}. Plan: ${plan}"
+#     gate: true               # every tool call goes through the step's actions rules
+#     until: npm test
+#     rounds: 3
+#     ok: tested
+#
 # The commands below are stand-ins so that the flow runs end to end without an
 # agent. Replace them with yours, for example:
 #   Plan:   run: claude -p "Plan, in short steps, how to: $ORVEX_VAR_TASK"

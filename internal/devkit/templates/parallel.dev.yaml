@@ -1,7 +1,9 @@
 # Commands for the steps of flows/parallel.yaml. Each of the three agents works
 # in its own worktree and sees its goal in $ORVEX_VAR_GOAL. The commands below are
 # stand-ins; replace them with your agents, for example:
-#   run: claude -p "$ORVEX_VAR_GOAL. Failed checks, if any: $ORVEX_FEEDBACK" --permission-mode acceptEdits
+#   agent: claude
+#   prompt: "${goal}"            # a failed check is added for the next round
+#   gate: true
 #   until: npm test
 #
 # `worktree` gives the step a branch of its own, `merge` is the merge gate and
