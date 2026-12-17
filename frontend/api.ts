@@ -1,7 +1,14 @@
 import { createContext, useContext, useEffect, useState } from "react";
 export type API = <T>(path: string, body?: unknown) => Promise<T>;
+type HostFrame = Element & { orvexToken?: () => string | Promise<string> };
+export const hostFrame =
+  location.pathname === "/modeler" &&
+  new URLSearchParams(location.search).get("embedded") === "1"
+    ? (window.frameElement as HostFrame | null)
+    : null;
 export function client(tenant: string, jwt: string): API {
   return async (path, body) => {
+    const token = hostFrame ? await hostFrame.orvexToken?.() : jwt;
     const res = await fetch(
       "/api/v1/tenants" +
         (tenant ? "/" + encodeURIComponent(tenant) : "") +
@@ -9,7 +16,7 @@ export function client(tenant: string, jwt: string): API {
       {
         headers: {
           "Content-Type": "application/json",
-          ...(jwt ? { Authorization: "Bearer " + jwt } : {}),
+          ...(token ? { Authorization: "Bearer " + token } : {}),
         },
         method: body ? "POST" : "GET",
         body: JSON.stringify(body),

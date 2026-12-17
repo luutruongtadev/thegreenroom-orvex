@@ -100,9 +100,6 @@ func post[T, R any](fn func(context.Context, string, string, T) (R, error)) gin.
 //go:embed embed.js
 var sdk []byte
 
-//go:embed embed.html
-var demo []byte
-
 //go:embed workspace.html
 var workspace []byte
 
@@ -120,7 +117,9 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	for _, path := range []string{"/legacy"} {
 		router.GET(path, func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", workspace) })
 	}
-	router.GET("/designer", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", demo) })
+	for _, path := range []string{"/designer", "/studio"} {
+		router.GET(path, func(c *gin.Context) { c.Redirect(307, "/modeler?"+c.Request.URL.Query().Encode()) })
+	}
 	g.GET("/definitions", role("designer"), func(c *gin.Context) {
 		v, err := e.Versions(c.Request.Context(), c.Param("tenant"), c.Query("process"))
 		respond(c, v, err)

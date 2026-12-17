@@ -26,13 +26,13 @@ Capture stdout as JSON and retain stderr for diagnostics. Exit 0 means all suppl
 
 ## Gin
 
-Start Studio and POST JSON to /api/v1/verify. Use inline sources to keep the server independent of client file paths.
+Start the standalone Modeler with `./orvex modeler` and POST JSON to /api/v1/verify. Use inline sources to keep the server independent of client file paths.
 
 ```sh
 jq -n --rawfile old examples/verify/before.yaml --rawfile new examples/verify/after.yaml \
   --slurpfile suite examples/verify/suite.json \
   '{before:{format:".yaml",source:$old},after:{format:".yaml",source:$new},suite:$suite[0]}' |
-curl -sS -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:8787/api/v1/verify
+curl -sS -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:8788/api/v1/verify
 ```
 
 Use .yaml, .json or .bpmn for format. HTTP 200 returns the report even on violations. Check Violations explicitly. Invalid requests return HTTP 400. The local endpoint accepts up to 4 MiB.

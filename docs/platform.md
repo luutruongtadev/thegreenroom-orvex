@@ -13,9 +13,7 @@ export ORVEX_POLICIES='{"demo":{"Approval":"Manager","Workers":["pay"]}}'
 ./orvex engine
 ```
 
-Open http://127.0.0.1:8788/designer. Keep the Manager approval, deploy, start the new version and complete the task at /inbox. Return to Designer and open Versions, load the previous source and deploy again to publish a copy. Change Manager to another ID and deployment should fail. Create another tenant in the [Operations Console](tenants.md) and switch to it in the workspace.
-
-The visual builder creates linear JSON with human, job and timer steps. Generate JSON before editing the source. Editing the visual steps replaces the source draft. Loading a historical version populates the source editor only. Use that editor for existing YAML, JSON or BPMN, including choices. The demo starts workflows with empty input. Use the SDK for typed inputs.
+Open http://127.0.0.1:8788/modeler and select demo. Create a linear workflow with Start → Manager → Done. Set the middle task to User Task and apply Manager as its ID. Validate, deploy and start a new instance with a business key. Complete Manager at /inbox. Renaming the required step ID should prevent deployment. In Versions, load a previous source and deploy again to publish a copy. See the [Modeler guide](modeler.md) for simulation and draft storage.
 
 ## Authentication and roles
 
@@ -29,7 +27,7 @@ Tenant users, including tenant admins, must match the token tenant. Host-configu
 
 | Role | Tenant permissions |
 |---|---|
-| designer | Publish, list versions and read definition source |
+| designer | Use Modeler API, publish, list versions and read definition source |
 | starter | Start an explicit version |
 | approver | List and complete any human task in this tenant |
 | worker | Claim, heartbeat, fail or complete leased jobs |
@@ -45,7 +43,7 @@ ORVEX_POLICIES is a server-owned JSON object keyed by tenant. The Approval field
 
 ## Browser SDK
 
-Serve the application and engine under one origin, with /embed.js, /monitor.js and /api/v1 routed to Gin. Pass a token callback from your identity library. Mount each component into an empty element.
+Serve the application and engine under one origin, with /modeler, /assets/, /embed.js, /monitor.js and /api/v1 routed to Gin. Pass a token callback from your identity library. Mount each component into an empty element. The designer export aliases modeler. It embeds a same-origin iframe and returns a cleanup function to call before unmounting.
 
 ```html
 <div id="designer"></div>

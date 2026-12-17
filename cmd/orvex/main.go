@@ -26,11 +26,11 @@ func run(args []string) error {
 	if len(args) == 4 && args[0] == "verify" {
 		return verifyCLI(args[1:])
 	}
-	if len(args) == 1 && args[0] == "studio" {
+	if len(args) == 1 && (args[0] == "studio" || args[0] == "modeler") {
 		return studio()
 	}
 	if len(args) != 2 || (args[0] != "validate" && args[0] != "simulate") {
-		return fmt.Errorf("usage: orvex engine | orvex verify BEFORE AFTER SUITE.json | orvex studio | orvex <validate|simulate> FILE.{bpmn,yaml,json}")
+		return fmt.Errorf("usage: orvex engine | orvex verify BEFORE AFTER SUITE.json | orvex modeler | orvex <validate|simulate> FILE.{bpmn,yaml,json}")
 	}
 	file, err := os.Open(args[1])
 	if err != nil {
@@ -51,22 +51,18 @@ func run(args []string) error {
 }
 
 func studio() error {
-	const dist = "node_modules/bpmn-js/dist"
-	for _, path := range []string{dist + "/bpmn-modeler.production.min.js", "studio/index.html"} {
-		if _, err := os.Stat(path); err != nil {
-			return fmt.Errorf("run npm ci and start from repository root: %w", err)
-		}
-	}
 	router := gin.New()
 	router.Use(gin.Recovery())
-	router.Static("/vendor", dist)
-	router.StaticFile("/", "studio/index.html")
-	router.StaticFile("/app.js", "studio/app.js")
-	router.StaticFile("/example.bpmn", "examples/payment.bpmn")
+	assets(router)
+	router.GET("/api/v1/tenants", func(c *gin.Context) {
+		c.JSON(200, gin.H{"Tenants": []gin.H{{"ID": "offline", "Name": "Local Modeler", "Offline": true}}})
+	})
+	local := router.Group("/api/v1/tenants/offline", func(c *gin.Context) { c.Set("roles", []string{"designer"}) })
+	modelerAPI(local, nil)
 	router.POST("/api/v1/preview", preview)
 	router.POST("/api/v1/verify", verifyHTTP)
-	server := http.Server{Addr: "127.0.0.1:8787", Handler: router, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
-	fmt.Println("Orvex Studio http://" + server.Addr)
+	server := http.Server{Addr: "127.0.0.1:8788", Handler: router, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
+	fmt.Println("Orvex Modeler http://" + server.Addr + "/modeler")
 	return server.ListenAndServe()
 }
 

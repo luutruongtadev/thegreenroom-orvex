@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
@@ -30,6 +31,9 @@ func attr(tag xml.StartElement, ns, key string) string {
 func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 	key := t.Name.Local
 	current := &ir.Step{ID: id, Kind: key, Name: attr(t, "", "name")}
+	if key == "intermediateCatchEvent" {
+		current.Kind = "timer"
+	}
 	if key == "exclusiveGateway" {
 		current.Default = attr(t, "", "default")
 	}
@@ -126,7 +130,7 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				switch key {
 				case "sequenceFlow":
 					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway":
+				case "intermediateCatchEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway":
 					current, err = newStep(t, id)
 					if err != nil {
 						return nil, err
@@ -137,6 +141,24 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				default:
 					return nil, fmt.Errorf("%s: unsupported element %s", id, key)
 				}
+			} else if depth == 3 && current != nil && current.Kind == "timer" && t.Name == (xml.Name{Space: model, Local: "timerEventDefinition"}) && current.Seconds == 0 {
+				var timer struct {
+					Duration []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeDuration"`
+					Other    []struct{} `xml:",any"`
+				}
+				if err := d.DecodeElement(&timer, &t); err != nil {
+					return nil, err
+				}
+				if len(timer.Duration) != 1 || len(timer.Other) > 0 {
+					return nil, fmt.Errorf("%s: only fixed timer durations supported", current.ID)
+				}
+				value := strings.TrimSpace(timer.Duration[0])
+				seconds, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(value, "PT"), "S"), 10, 32)
+				if err != nil || seconds <= 0 || value != fmt.Sprintf("PT%dS", seconds) {
+					return nil, fmt.Errorf("%s: expected PT<n>S", current.ID)
+				}
+				current.Seconds = seconds
+				continue
 			} else if depth == 3 && stack[2].Local == "sequenceFlow" && t.Name == (xml.Name{Space: model, Local: "conditionExpression"}) {
 				e := &g.Edges[len(g.Edges)-1]
 				if e.Condition != nil {

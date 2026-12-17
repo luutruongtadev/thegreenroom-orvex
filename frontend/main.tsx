@@ -33,7 +33,15 @@ import {
   type Run,
   type Snapshot,
 } from "./types";
-import { client, navigate, Session, timestamp, duration, useData } from "./api";
+import {
+  hostFrame,
+  client,
+  navigate,
+  Session,
+  timestamp,
+  duration,
+  useData,
+} from "./api";
 import "./style.css";
 
 const query = () => new URLSearchParams(location.search);
@@ -57,7 +65,8 @@ function Feedback({ error }: { error?: string }) {
     </p>
   );
 }
-type Tenant = { ID: string; Name: string; Locked: boolean };
+const Modeler = lazy(() => import("./Modeler"));
+type Tenant = { Offline?: boolean; ID: string; Name: string; Locked: boolean };
 function App() {
   const [jwt, setJWT] = useState(""),
     [access, setAccess] = useState(false);
@@ -68,9 +77,10 @@ function App() {
     [seconds, setSeconds] = useState(0);
   const tenant =
     tenants.find((t) => t.ID === params.get("tenant"))?.ID ||
-    tenants[0]?.ID ||
+    (!hostFrame && tenants[0]?.ID) ||
     "";
-  const inbox = location.pathname !== "/";
+  const modeler = location.pathname === "/modeler" || tenants[0]?.Offline;
+  const inbox = !modeler && location.pathname !== "/";
   const session = useMemo(
     () => ({
       api: client(tenant, jwt),
@@ -90,9 +100,11 @@ function App() {
         const list = r.Tenants.filter((t) => !t.Locked);
         setTenants(list);
         setError(
-          list.length
-            ? ""
-            : "No active tenants. Open Tenants to manage access.",
+          hostFrame && !list.some((t) => t.ID === params.get("tenant"))
+            ? "Tenant unavailable"
+            : list.length
+              ? ""
+              : "No active tenants. Open Tenants to manage access.",
         );
       })
       .catch((e) => {
@@ -119,60 +131,68 @@ function App() {
     version = Number(params.get("version"));
   return (
     <>
-      <header>
-        <b>
-          <svg
-            width="28"
-            height="28"
-            viewBox="0 0 28 28"
-            fill="none"
-            strokeWidth="5"
-          >
-            <path stroke="#5197ff" d="M14 3 25 9v10l-11 6" />
-            <path stroke="#67decb" d="M14 25 3 19V9l11-6" />
-          </svg>
-          Orvex
-        </b>
-        <nav>
-          {["Operations", "Inbox", "Designer", "Tenants"].map((label, k) => (
-            <a
-              key={label}
-              className={k === Number(inbox) ? "current" : ""}
-              href={
-                ["/", "/inbox", "/designer", "/admin"][k] +
-                "?tenant=" +
-                encodeURIComponent(tenant)
-              }
+      {!hostFrame && !tenants[0]?.Offline && (
+        <header>
+          <b>
+            <svg
+              width="28"
+              height="28"
+              viewBox="0 0 28 28"
+              fill="none"
+              strokeWidth="5"
             >
-              {label}
-            </a>
-          ))}
-        </nav>
-        <select
-          aria-label="Tenant"
-          value={tenant}
-          onChange={(e) => {
-            history.pushState(
-              null,
-              "",
-              location.pathname +
-                "?tenant=" +
-                encodeURIComponent(e.target.value),
-            );
-            setParams(query());
-          }}
-        >
-          {tenants.map((t) => (
-            <option key={t.ID} value={t.ID}>
-              {t.Name}
-            </option>
-          ))}
-        </select>
-        <button onClick={() => setAccess(!access)}>
-          <UserAvatar size={18} />
-          Access
-        </button>
-      </header>
+              <path stroke="#5197ff" d="M14 3 25 9v10l-11 6" />
+              <path stroke="#67decb" d="M14 25 3 19V9l11-6" />
+            </svg>
+            Orvex
+          </b>
+          <nav>
+            {["Operations", "Inbox", "Modeler", "Tenants"].map((label, k) => (
+              <a
+                key={label}
+                className={k === (modeler ? 2 : Number(inbox)) ? "current" : ""}
+                href={
+                  ["/", "/inbox", "/modeler", "/admin"][k] +
+                  "?tenant=" +
+                  encodeURIComponent(tenant)
+                }
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+          <select
+            aria-label="Tenant"
+            value={tenant}
+            onChange={(e) => {
+              if (modeler) {
+                location.assign(
+                  "/modeler?tenant=" + encodeURIComponent(e.target.value),
+                );
+                return;
+              }
+              history.pushState(
+                null,
+                "",
+                location.pathname +
+                  "?tenant=" +
+                  encodeURIComponent(e.target.value),
+              );
+              setParams(query());
+            }}
+          >
+            {tenants.map((t) => (
+              <option key={t.ID} value={t.ID}>
+                {t.Name}
+              </option>
+            ))}
+          </select>
+          <button onClick={() => setAccess(!access)}>
+            <UserAvatar size={18} />
+            Access
+          </button>
+        </header>
+      )}
       {access && (
         <form
           className="access"
@@ -201,56 +221,64 @@ function App() {
         {error && <Feedback error={error} />}
         {tenant && (
           <Session.Provider key={tenant} value={{ ...session, tick }}>
-            <div className="bar">
-              <div className="crumb">
-                {inbox ? (
-                  "Task inbox"
-                ) : (
-                  <>
-                    <button onClick={() => navigate({})}>Operations</button>
-                    {!!version && (
-                      <>
-                        <ChevronRight />
-                        <button onClick={() => navigate({ version })}>
-                          Process overview
-                        </button>
-                      </>
-                    )}
-                    {id && (
-                      <>
-                        <ChevronRight />
-                        Instance
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
-              {!inbox && (
-                <select
-                  aria-label="Auto refresh"
-                  value={seconds}
-                  onChange={(e) => setSeconds(+e.target.value)}
-                >
-                  {[0, 10, 30, 60].map((n) => (
-                    <option key={n} value={n}>
-                      {n ? "Every " + n + "s" : "Manual refresh"}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button onClick={session.refresh}>
-                <Refresh />
-                Refresh
-              </button>
-            </div>
-            {inbox ? (
-              <Inbox />
-            ) : id ? (
-              <Instance key={id} id={id} />
-            ) : version ? (
-              <ProcessPage key={version} version={version} />
+            {modeler ? (
+              <Suspense fallback={<p>Loading Modeler…</p>}>
+                <Modeler offline={!!tenants[0]?.Offline} />
+              </Suspense>
             ) : (
-              <Dashboard />
+              <>
+                <div className="bar">
+                  <div className="crumb">
+                    {inbox ? (
+                      "Task inbox"
+                    ) : (
+                      <>
+                        <button onClick={() => navigate({})}>Operations</button>
+                        {!!version && (
+                          <>
+                            <ChevronRight />
+                            <button onClick={() => navigate({ version })}>
+                              Process overview
+                            </button>
+                          </>
+                        )}
+                        {id && (
+                          <>
+                            <ChevronRight />
+                            Instance
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  {!inbox && (
+                    <select
+                      aria-label="Auto refresh"
+                      value={seconds}
+                      onChange={(e) => setSeconds(+e.target.value)}
+                    >
+                      {[0, 10, 30, 60].map((n) => (
+                        <option key={n} value={n}>
+                          {n ? "Every " + n + "s" : "Manual refresh"}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button onClick={session.refresh}>
+                    <Refresh />
+                    Refresh
+                  </button>
+                </div>
+                {inbox ? (
+                  <Inbox />
+                ) : id ? (
+                  <Instance key={id} id={id} />
+                ) : version ? (
+                  <ProcessPage key={version} version={version} />
+                ) : (
+                  <Dashboard />
+                )}
+              </>
             )}
           </Session.Provider>
         )}

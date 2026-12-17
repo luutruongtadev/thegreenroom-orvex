@@ -1,6 +1,8 @@
 # Orvex
 
-Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. Studio chỉnh sửa BPMN trên máy cá nhân.
+Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. [Orvex Modeler 5.6](docs/modeler.md) hợp nhất Studio và Designer tại [localhost:8788/modeler](http://localhost:8788/modeler).
+
+[Ảnh giao diện Modeler](docs/screenshots/modeler.png) · Vẽ BPMN, chỉnh XML, YAML và JSON, thử điều kiện, mô phỏng, Verify và deploy theo tenant.
 
 ## Operations 5.2–5.5
 
@@ -10,11 +12,11 @@ Chọn quy trình và phiên bản, nhấn vào node để lọc hồ sơ đang 
 
 ## Tenant Management
 
-[Hướng dẫn quản lý tenant và người dùng](docs/tenants.md) · Mở [Operations](http://localhost:8788/) để theo dõi token và [Inbox](http://localhost:8788/inbox) để duyệt hồ sơ. [Designer](http://localhost:8788/designer) và [quản lý tenant](http://localhost:8788/admin) có trang riêng. [Hướng dẫn xem sơ đồ](docs/operations.md#instance-monitor).
+[Hướng dẫn quản lý tenant và người dùng](docs/tenants.md) · Mở [Operations](http://localhost:8788/) để theo dõi token và [Inbox](http://localhost:8788/inbox) để duyệt hồ sơ. [Modeler](http://localhost:8788/modeler) và [quản lý tenant](http://localhost:8788/admin) có trang riêng. [Hướng dẫn xem sơ đồ](docs/operations.md#instance-monitor).
 
 ## Embedded Platform
 
-[SDK, designer, inbox và cấu hình OIDC](docs/platform.md) · Engine yêu cầu ORVEX_ISSUER và ORVEX_AUDIENCE. Chỉ bật ORVEX_DEV=1 để thử cục bộ với toàn quyền.
+[SDK, Modeler, inbox và cấu hình OIDC](docs/platform.md) · Engine yêu cầu ORVEX_ISSUER và ORVEX_AUDIENCE. Chỉ bật ORVEX_DEV=1 để thử cục bộ với toàn quyền.
 
 ## Orvex Engine
 
@@ -48,15 +50,15 @@ go build -o orvex ./cmd/orvex
 ./orvex simulate examples/payment.orvex.yaml
 ./orvex simulate examples/payment.orvex.json
 go test ./...
-./orvex studio
+./orvex modeler
 ```
 
-Mở http://127.0.0.1:8787. Sơ đồ Invoice mẫu có 4 bước. Nhấp đúp để đổi tên bước, kéo thả để chỉnh sơ đồ, dùng **Export BPMN** để tải file rồi **Open BPMN** để mở lại. Studio dùng bpmn-js và cần dữ liệu bố cục BPMN DI để hiển thị. Giữ file gốc và kiểm tra diff nếu có extension riêng. Chỉnh sửa nằm trong bộ nhớ tab cho đến khi xuất file.
+Mở http://127.0.0.1:8788/modeler. Thử Invoice hoặc Order sample theo [hướng dẫn Modeler](docs/modeler.md). Nếu engine đang chạy, mở trực tiếp URL trên và bỏ qua lệnh cuối.
 
-Gin phục vụ giao diện và API trên loopback. Mỗi lần chỉnh sửa, trình duyệt gửi XML tới API cục bộ. Để kiểm tra bằng HTTP (giới hạn 4 MiB):
+Ở chế độ chạy riêng, có thể gửi file tối đa 4 MiB để xem cấu trúc qua HTTP.
 
 ```sh
-curl -H 'Content-Type: application/xml' --data-binary @examples/payment.bpmn http://127.0.0.1:8787/api/v1/preview
+curl -H 'Content-Type: application/xml' --data-binary @examples/payment.bpmn http://127.0.0.1:8788/api/v1/preview
 ```
 
 HTTP 200 trả Process và Steps với ID, Kind, Name, Worker, Retries, Next. HTTP 400 trả trường error. CLI trả mã khác 0 khi gặp lỗi.
@@ -69,7 +71,7 @@ Gắn [JSON Schema v1](schemas/orvex-v1.schema.json) với file native trong edi
 
 ## Phạm vi preview
 
-- Studio chỉnh sửa được nhiều dạng sơ đồ hơn bộ mô phỏng. CLI đọc cả file thiếu DI.
+- Modeler chỉnh sửa được nhiều dạng sơ đồ hơn bộ mô phỏng. CLI đọc cả file thiếu DI.
 - Preview hỗ trợ một process không chu trình, một start thường, end thường, task, serviceTask, userTask, parallelGateway và sequenceFlow. Tách/nhập nhánh dùng gateway tường minh. Mỗi bước được coi là thành công tức thì. Thứ tự giữa các nhánh độc lập chỉ là một cách sắp xếp hợp lệ.
 - Đọc metadata zeebe:taskDefinition (type, retries) và topic của external service task Camunda 7 / Flowable. Các thuộc tính khác có thể bị bỏ qua. Kiểm tra dùng sourceRef/targetRef làm chuẩn, không xác thực toàn bộ XSD hoặc khả năng chạy trên engine khác.
 - Preview từ chối các phần tử điều kiện, vòng lặp, timer, message, subprocess và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. Preview chưa có instance lưu bền, kết nối worker hoặc gọi dịch vụ ngoài.

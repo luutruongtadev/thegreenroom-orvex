@@ -12,13 +12,16 @@ import (
 //go:embed web
 var frontend embed.FS
 
-func operate(router *gin.Engine, g *gin.RouterGroup, e *engine.Engine) {
-	for _, path := range []string{"/", "/inbox", "/embed"} {
+func assets(router *gin.Engine) {
+	for _, path := range []string{"/", "/inbox", "/embed", "/modeler"} {
 		router.GET(path, func(c *gin.Context) {
 			index, err := frontend.ReadFile("web/index.html")
 			if err != nil {
 				c.String(503, "Run npm ci, npm run build and rebuild Orvex.")
 				return
+			}
+			if c.Request.URL.Path == "/modeler" {
+				c.Header("Content-Security-Policy", "frame-ancestors 'self'")
 			}
 			c.Header("Cache-Control", "no-cache")
 			c.Data(200, "text/html; charset=utf-8", index)
@@ -27,6 +30,10 @@ func operate(router *gin.Engine, g *gin.RouterGroup, e *engine.Engine) {
 	router.GET("/assets/*file", func(c *gin.Context) {
 		http.ServeFileFS(c.Writer, c.Request, frontend, "web/assets"+c.Param("file"))
 	})
+}
+func operate(router *gin.Engine, g *gin.RouterGroup, e *engine.Engine) {
+	assets(router)
+	modelerAPI(g, e)
 	op := g.Group("/processes", role("operator"))
 	g.GET("/trend", role("operator"), func(c *gin.Context) { v, err := e.Trend(c.Request.Context(), c.Param("tenant")); respond(c, v, err) })
 	op.GET("", func(c *gin.Context) {

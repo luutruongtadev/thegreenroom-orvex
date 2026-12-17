@@ -20,7 +20,7 @@ dialog{border:none;border-radius:10px;padding:25px;color:#152339}dialog::backdro
 @media(max-width:950px){header{flex-wrap:wrap;gap:8px;padding:10px 3vw 0}nav{order:3;width:100%;overflow:auto}nav a{padding:12px 8px}header select{max-width:36vw}h1 span{display:none}h1{margin:14px 0;font-size:22px}main{padding:0 3vw}#metrics button{padding:8px;gap:6px;font-size:12px}#metrics b{font-size:16px}#metrics{margin-bottom:10px}}
 </style>
 <header><b><svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke-width="5"><path stroke="#5493ff" d="M14 3 25 9v10l-11 6"/><path stroke="#69dfd3" d="M14 25 3 19V9l11-6"/></svg>Orvex</b>
-<nav><a href="/">Operations</a><a href="/inbox">Inbox</a><a href="/designer">Designer</a><a href="/admin">Tenants</a></nav>
+<nav><a href="/">Operations</a><a href="/inbox">Inbox</a><a href="/modeler">Modeler</a><a href="/admin">Tenants</a></nav>
 <div class="tools"><select aria-label="Tenant" id="tenant"></select><button id="auth">Access</button></div></header>
 <dialog><form method="dialog"><strong>Connect to Orvex</strong><input type="password" autocomplete="off" placeholder="API access token"><button value="connect">Connect</button> <button value="cancel">Cancel</button></form></dialog>
 <main><h1></h1><p id="message" role="alert"></p><div id="metrics" hidden></div><div id="app"></div></main>

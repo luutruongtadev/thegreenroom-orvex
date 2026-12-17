@@ -1,0 +1,144 @@
+import { layoutProcess } from "bpmn-auto-layout";
+import YAML from "yaml";
+
+export type Format = ".bpmn" | ".yaml" | ".json";
+export type Draft = {
+  Source: string;
+  Format: Format;
+  Types?: Record<string, string>;
+};
+type Step = {
+  type: string;
+  name?: string;
+  worker?: string;
+  retries?: number;
+  seconds?: number;
+  next?: string | string[];
+  routes?: { next: string; when?: string }[];
+};
+export type Native = {
+  metadata: { id: string };
+  spec: { steps: Record<string, Step>; expressionLanguage?: string };
+};
+const kinds: Record<string, string> = {
+  start: "startEvent",
+  end: "endEvent",
+  job: "serviceTask",
+  human: "userTask",
+  task: "task",
+  parallel: "parallelGateway",
+  choice: "exclusiveGateway",
+  timer: "intermediateCatchEvent",
+};
+const esc = (s: string) =>
+  s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("\n", "&#10;")
+    .replaceAll("\r", "&#13;")
+    .replaceAll("\t", "&#9;");
+
+export function encodeNative(model: Native, format: Format) {
+  if (format === ".yaml") return YAML.stringify(model);
+  if (format === ".json") return JSON.stringify(model, null, 2);
+  const steps = Object.entries(model.spec.steps);
+  const taken = new Set([model.metadata.id, ...Object.keys(model.spec.steps)]);
+  if (
+    taken.size !== steps.length + 1 ||
+    [...taken].some((id) => !/^[\p{L}_][\p{L}\p{N}_.-]*$/u.test(id))
+  )
+    throw Error(
+      "Visual editing requires distinct XML-safe process and step IDs.",
+    );
+  const incoming = new Map(steps.map(([id]) => [id, ""]));
+  const outgoing = new Map(incoming);
+  const defaults = new Map<string, string>();
+  let seq = 0,
+    flows = "";
+  for (const [id, step] of steps) {
+    const targets = step.next
+      ? [step.next].flat().map((next) => ({ next, when: undefined }))
+      : step.routes || [];
+    for (const flow of targets) {
+      let key = "";
+      do {
+        key = "Flow_" + ++seq;
+      } while (taken.has(key));
+      incoming.set(
+        flow.next,
+        incoming.get(flow.next) + "<incoming>" + key + "</incoming>",
+      );
+      outgoing.set(id, outgoing.get(id) + "<outgoing>" + key + "</outgoing>");
+      if (step.routes && !flow.when) defaults.set(id, key);
+      const when = flow.when
+        ? '<conditionExpression xsi:type="tFormalExpression" language="' +
+          esc(model.spec.expressionLanguage || "cel") +
+          '">' +
+          esc(flow.when) +
+          "</conditionExpression>"
+        : "";
+      flows +=
+        '<sequenceFlow id="' +
+        key +
+        '" sourceRef="' +
+        id +
+        '" targetRef="' +
+        flow.next +
+        '">' +
+        when +
+        "</sequenceFlow>";
+    }
+  }
+  const nodes = steps
+    .map(([id, s]) => {
+      const kind = kinds[s.type];
+      let xml = "<" + kind + ' id="' + id + '"';
+      if (s.name || s.type === "human" || s.type === "job")
+        xml += ' name="' + esc(s.name || id) + '"';
+      if (defaults.has(id)) xml += ' default="' + defaults.get(id) + '"';
+      xml += ">";
+      if (s.worker)
+        xml +=
+          '<extensionElements><zeebe:taskDefinition type="' +
+          esc(s.worker) +
+          '"' +
+          (s.retries != null ? ' retries="' + s.retries + '"' : "") +
+          "/></extensionElements>";
+      xml += incoming.get(id)! + outgoing.get(id)!;
+      if (s.type === "timer")
+        xml +=
+          '<timerEventDefinition><timeDuration xsi:type="tFormalExpression">PT' +
+          s.seconds +
+          "S</timeDuration></timerEventDefinition>";
+      return xml + "</" + kind + ">";
+    })
+    .join("");
+  return (
+    '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:orvex"><process id="' +
+    model.metadata.id +
+    '" isExecutable="true">' +
+    nodes +
+    flows +
+    "</process></definitions>"
+  );
+}
+
+// Import only DI from the auto-layout pass. Original XML owns worker metadata,
+// expression language, extension namespaces and condition text.
+export async function withLayout(source: string) {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(source, "application/xml");
+  if (doc.querySelector("parsererror"))
+    throw Error("Invalid XML. Correct the source before opening Visual.");
+  const di = "http://www.omg.org/spec/BPMN/20100524/DI";
+  if (doc.getElementsByTagNameNS(di, "BPMNDiagram").length) return source;
+  const generated = parser.parseFromString(
+    await layoutProcess(source),
+    "application/xml",
+  );
+  const diagram = generated.getElementsByTagNameNS(di, "BPMNDiagram")[0];
+  if (!diagram) throw Error("Unable to generate diagram layout");
+  doc.documentElement.append(doc.importNode(diagram, true));
+  return new XMLSerializer().serializeToString(doc);
+}

@@ -1,3 +1,5 @@
+-- Serialize concurrent startup DDL within this database transaction.
+SELECT pg_advisory_xact_lock(172916, 1);
 CREATE TABLE IF NOT EXISTS orvex_definitions (
  tenant text NOT NULL, process text NOT NULL, version bigint GENERATED ALWAYS AS IDENTITY,
  definition jsonb NOT NULL, PRIMARY KEY(tenant,process,version)

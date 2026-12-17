@@ -103,14 +103,11 @@ func (d Definition) program() (verify.Program, error) {
 	return p, nil
 }
 func (e *Engine) Deploy(ctx context.Context, tenant string, d Definition) (Deployment, error) {
-	p, err := d.program()
+	process, err := e.Validate(tenant, d)
 	if err != nil {
 		return Deployment{}, err
 	}
-	if err := e.policies[tenant].check(p); err != nil {
-		return Deployment{}, err
-	}
-	dep := Deployment{Process: p.Plan().Process}
+	dep := Deployment{Process: process}
 	err = pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "INSERT INTO orvex_tenants(id,name) VALUES($1,$1) ON CONFLICT DO NOTHING", tenant); err != nil {
 			return err

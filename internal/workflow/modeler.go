@@ -1,0 +1,92 @@
+package workflow
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
+)
+
+// Native projects the executable subset only. BPMN layout and extensions
+// remain in the original XML held by the authoring workspace.
+func Native(g *ir.Workflow) (map[string]any, error) {
+	p, err := g.Topology()
+	if err != nil {
+		return nil, err
+	}
+	steps := map[string]any{}
+	spec := map[string]any{"start": p.Steps[0].ID, "steps": steps}
+	outgoing := map[string][]ir.Edge{}
+	for _, edge := range g.Edges {
+		outgoing[edge.Source] = append(outgoing[edge.Source], edge)
+	}
+	for _, n := range p.Steps {
+		var kind string
+		for k, v := range kinds {
+			if n.Kind == v {
+				kind = k
+			}
+		}
+		if kind == "" {
+			return nil, fmt.Errorf("%s: unsupported type", n.ID)
+		}
+		step := map[string]any{"type": kind}
+		steps[n.ID] = step
+		if n.Name != "" {
+			step["name"] = n.Name
+		}
+		if kind == "timer" {
+			step["seconds"] = n.Seconds
+		}
+		if kind == "job" {
+			if n.Worker == "" {
+				return nil, fmt.Errorf("%s: missing worker", n.ID)
+			}
+			step["worker"] = n.Worker
+			if n.Retries != "" {
+				value, err := strconv.ParseUint(n.Retries, 10, 32)
+				if err != nil {
+					return nil, fmt.Errorf("%s: invalid retries", n.ID)
+				}
+				step["retries"] = value
+			}
+		}
+		if kind == "choice" && len(n.Next) > 1 {
+			var routes []map[string]string
+			var fallback string
+			for _, edge := range outgoing[n.ID] {
+				x := edge.Condition
+				if edge.ID == n.Default && x == nil {
+					fallback = edge.Target
+					continue
+				}
+				if edge.ID == n.Default || x == nil {
+					return nil, fmt.Errorf("%s: invalid route", edge.ID)
+				}
+				lang := strings.ToLower(x.Language)
+				if (lang != "cel" && lang != "feel") || (spec["expressionLanguage"] != nil && spec["expressionLanguage"] != lang) {
+					return nil, fmt.Errorf("%s: choose a single supported expression language", edge.ID)
+				}
+				spec["expressionLanguage"] = lang
+				routes = append(routes, map[string]string{"next": edge.Target, "when": x.Source})
+			}
+			if fallback == "" {
+				return nil, fmt.Errorf("%s: default flow required", n.ID)
+			}
+			step["routes"] = append(routes, map[string]string{"next": fallback})
+			continue
+		}
+		for _, e := range outgoing[n.ID] {
+			if e.Condition != nil {
+				return nil, fmt.Errorf("%s: unexpected condition", e.ID)
+			}
+		}
+		if len(n.Next) == 1 {
+			step["next"] = n.Next[0]
+		} else if len(n.Next) > 1 {
+			step["next"] = n.Next
+		}
+	}
+	return map[string]any{"apiVersion": "orvex/v1", "kind": "Workflow", "metadata": map[string]string{"id": g.Process}, "spec": spec}, nil
+}

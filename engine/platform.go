@@ -69,3 +69,17 @@ type actorKey struct{}
 func WithActor(ctx context.Context, subject string) context.Context {
 	return context.WithValue(ctx, actorKey{}, subject)
 }
+
+// Validate checks a draft against the same compiler and host policy as Deploy.
+func (e *Engine) Validate(tenant string, d Definition) (string, error) {
+	p, err := d.program()
+	if err != nil {
+		return "", err
+	}
+	if e != nil {
+		if err = e.policies[tenant].check(p); err != nil {
+			return "", err
+		}
+	}
+	return p.Plan().Process, nil
+}

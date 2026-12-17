@@ -95,6 +95,10 @@ func TestPlatform(t *testing.T) {
 	b, err := os.ReadFile("../../examples/verify/before.yaml")
 	check(err)
 	bypass := engine.Definition{Format: ".yaml", Source: string(b), Types: map[string]string{"amount": "int"}}
+	request(author, "/modeler/validate", bypass, 400)
+	request(approver, "/modeler/native", bypass, 403)
+	request(author, "/modeler/native", bypass, 200)
+	request(author, "/modeler/expression", testExpression{Language: "cel", Source: "42 > 1"}, 200)
 	request(author, "/definitions", bypass, 400)
 	_, err = e.Deploy(ctx, other, bypass)
 	check(err)
@@ -114,6 +118,8 @@ spec:
   steps:
     Manager: {type: human, next: Done}
     Done: {type: end}`}
+	request(author, "/modeler/validate", d, 200)
+	request(author, "/modeler/preview", d, 200)
 	var dep engine.Deployment
 	check(json.Unmarshal(request(author, "/definitions", d, 200), &dep))
 	var i engine.Instance
