@@ -5,14 +5,30 @@ For trusted local development only. The following example enables unrestricted d
 ## Local stack
 
 ```sh
-export ORVEX_DB_PASSWORD=$(openssl rand -hex 24)
+unset ORVEX_DB_PASSWORD
+./scripts/local-db.sh init
 export ORVEX_DEV=1
 docker compose up -d --build
 ```
 
-Retain that password for the lifetime of the volume. The Console at http://127.0.0.1:8788/ lists up to 100 instances per status and tenant. Use history to inspect variables and failure reasons. Retry job requeues an incident after you fix its cause. The address inside the Compose network is accessible to other containers on that network.
+The helper creates a private, Git-ignored .env once. If you already have a .env, add ORVEX_DB_PASSWORD there yourself. Keep this file across restarts. A shell export overrides the file. To use a known existing password, configure it in .env before starting Compose. The Console at http://127.0.0.1:8788/ lists up to 100 instances per status and tenant. Use history to inspect variables and failure reasons. Retry job requeues an incident after you fix its cause. The address inside the Compose network is accessible to other containers on that network.
 
 If the build requires a trusted private CA, build with Docker BuildKit using `docker build --secret id=ca,src=/path/to/ca-bundle.pem -t thegreenroom-orvex-engine .` and run `docker compose up -d --no-build` from the default project directory. For local traces set ORVEX_TRACE=1 before starting the engine binary. It emits OpenTelemetry transition spans to stdout. Database history records actions and timestamps. The orvex_lease_audit table records claims and renewals without lease tokens.
+
+## PostgreSQL password error (28P01)
+
+PostgreSQL sets the role password only when it initializes an empty volume. Changing POSTGRES_PASSWORD later only changes container configuration. The health check tests an authenticated TCP connection to the same database as the engine.
+
+If you know the original password, save it as ORVEX_DB_PASSWORD in .env, unset the shell override and restart Compose. If the original password is lost, the following recovery is for the dedicated local Orvex Compose database with the official image's default local socket authentication. It rotates the postgres role password to match .env, preserves data and verifies TCP login. Other clients using the old password must update their credentials. Do not use it on a shared server.
+
+```sh
+unset ORVEX_DB_PASSWORD
+export ORVEX_DEV=1
+./scripts/local-db.sh sync-password
+docker compose up -d --build
+```
+
+Keep the same Compose project name and volume. Avoid docker compose down -v, which deletes the data. If you use OIDC, retain the existing issuer and audience configuration and omit ORVEX_DEV.
 
 ## Delivery contract
 

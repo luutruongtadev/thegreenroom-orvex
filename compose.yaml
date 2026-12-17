@@ -6,7 +6,7 @@ services:
       POSTGRES_DB: orvex
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "orvex"]
+      test: ["CMD-SHELL", 'PGPASSWORD="$${POSTGRES_PASSWORD}" psql -X -w -h db -U postgres -d orvex -c "SELECT 1" >/dev/null']
       interval: 2s
       timeout: 3s
       retries: 20
