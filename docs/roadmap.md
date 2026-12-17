@@ -26,6 +26,12 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5 · Embedded Platform, tháng 7–9 | SDK, Studio và Inbox nhúng, OIDC, phân quyền, quy tắc bắt buộc theo tenant và quản lý phiên bản | Developer bên ngoài tích hợp phê duyệt mẫu trong một ngày. Hai tenant dùng quy trình khác nhau, kiểm thử quyền truy cập chéo và chặn cấu hình bỏ qua bước duyệt bắt buộc |
 | 6 · Mở rộng theo nhu cầu, tháng 9–12 | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
+## Orvex Expression Engine
+
+- **1.1 · IR** — Lưu ngôn ngữ, biểu thức gốc và vị trí nguồn. Mặc định CEL cho native, giữ FEEL khi nhập từ Camunda 8. Xác định [hợp đồng provider](architecture.md#orvex-expression-engine).
+- **2 · Verify** — Tích hợp CEL trước, sau đó hỗ trợ tập con FEEL có đối chứng. Với quy tắc chọn nhánh đúng đầu tiên, đặt `amount > 10000000` trước `amount > 50000000`. Verify phải chỉ ra nhánh thứ hai bị che và sinh ca thử ngay dưới, tại và trên mỗi ngưỡng.
+- **3 · Engine** — Dùng chung chương trình đã biên dịch với simulator. Kiểm tra cùng dữ liệu cho cùng quyết định, thay đổi schema làm mất hiệu lực cache cũ và vượt ngân sách đánh giá trả lỗi có thể truy vết.
+
 ## Demo đầu tiên của Verify
 
 So sánh hai phiên bản duyệt đơn hàng. Bản cũ yêu cầu quản lý duyệt đơn trên 10 triệu đồng, bản mới nâng ngưỡng lên 50 triệu. Chính sách của doanh nghiệp yêu cầu duyệt mọi đơn trên 20 triệu.

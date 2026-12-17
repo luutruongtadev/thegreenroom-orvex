@@ -24,6 +24,18 @@ Quyết định cho giai đoạn 1.1. Phiên bản hiện tại mới đọc BPM
 
 Ưu tiên mô hình hóa các bước hiện có của Invoice và parallel gateway. Bổ sung timeout, retry policy, phê duyệt, ngân sách AI và giới hạn gọi công cụ theo từng giai đoạn runtime.
 
+## Orvex Expression Engine
+
+Thiết kế dự kiến cho giai đoạn 1.1–3. Orvex quản lý cách biên dịch, đánh giá và kiểm chứng biểu thức. Mỗi ngôn ngữ có một provider riêng.
+
+- **CEL** qua [cel-go](https://github.com/google/cel-go) là mặc định của YAML/JSON native. Trường `spec.expressionLanguage` chọn ngôn ngữ cho workflow.
+- **FEEL** dành cho [Camunda 8 BPMN](https://docs.camunda.io/docs/components/modeler/feel/what-is-feel/) và DMN khi bổ sung hỗ trợ. Adapter giữ nguyên biểu thức gốc và ngôn ngữ trong IR. Nếu thiếu provider hoặc gặp cú pháp chưa hỗ trợ, báo lỗi tại bước nguồn và chặn deploy. Chỉ chuyển đổi giữa FEEL và CEL khi đã xác minh tương đương.
+- **OEL** là hướng nghiên cứu khi có giới hạn cụ thể của CEL và FEEL ảnh hưởng tới nghiệp vụ hoặc hiệu năng.
+
+Khi validate hoặc deploy, provider nhận mã biểu thức và schema biến, kiểm tra kiểu rồi tạo chương trình dùng chung cho Verify, simulator và runtime. Điều kiện rẽ nhánh phải trả về boolean. Khóa cache gồm phiên bản workflow, nội dung biểu thức, schema biến, ngôn ngữ, phiên bản provider và tập hàm được phép. Giới hạn chi phí tính toán và thời gian chạy. Dùng hàm thuần và truyền thời điểm đánh giá qua context để có thể tái hiện kết quả.
+
+Verify phân tích cây cú pháp trong phạm vi hỗ trợ để phát hiện biến chưa khai báo, sai kiểu, điều kiện mâu thuẫn, chồng lấn hoặc nhánh bị che. Báo cáo phân biệt kết luận đã chứng minh, kết quả từ ca thử và phần chưa phân tích được. Kiểm thử riêng cách từng provider xử lý số thập phân, tiền tệ, `null`, danh sách và ngày giờ.
+
 ## Đề xuất cho runtime
 
 - Modular monolith Go, pgx, PostgreSQL, một binary kèm tài nguyên UI khi đóng gói. Rust chỉ cân nhắc cho điểm nóng CPU hoặc bộ nhớ đã đo. JVM, GC và network là các biến cần đo riêng.
