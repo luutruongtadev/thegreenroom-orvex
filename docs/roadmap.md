@@ -1,10 +1,11 @@
 # Lộ trình Orvex
 
-Ưu tiên BPMN 2.0 và khả năng tự triển khai cho đội nhỏ. Mỗi giai đoạn kết thúc bằng một demo có thể lặp lại. Thứ tự có thể đổi sau khi nhận file thực tế từ các nhóm thử nghiệm.
+Orvex Native Specification là đặc tả chính của workflow. Ưu tiên YAML và JSON cho developer, API và AI Agent. Studio tiếp tục hỗ trợ BPMN 2.0 qua adapter. Các định dạng cùng dùng [Orvex IR](architecture.md#orvex-native-specification). Mỗi giai đoạn kết thúc bằng một demo có thể lặp lại.
 
 | Giai đoạn | Phạm vi | Điều kiện chuyển tiếp |
 |---|---|---|
 | 1 · Đọc và chỉnh sửa, đã triển khai | Go CLI, Gin, bpmn-js, mô phỏng cấu trúc | Đổi tên task, xuất và nhập lại Invoice giữ worker và retry. Từ chối reference hỏng. Parallel join xuất hiện đúng một lần |
+| 1.1 · Native Specification, kế hoạch | Định nghĩa schema v1, parser YAML/JSON, adapter BPMN và compiler dùng chung cho CLI và Gin | Ba bản Invoice tương đương cho cùng đồ thị IR, worker, retry và thứ tự mô phỏng. Báo lỗi khi gặp phiên bản lạ, ID trùng hoặc bước đích thiếu |
 | 2 · Runtime PostgreSQL | Deploy version bất biến, create/get instance, variables, execution token, history, hoàn thành user task, cancel | Khởi động lại khi chờ phê duyệt, tiếp tục đúng phiên bản. Hai lần complete đồng thời chỉ có một chuyển trạng thái |
 | 3 · Worker | gRPC Go SDK, lease, heartbeat, retry, incident, timer, idempotency, outbox | Giết worker trước và sau khi commit. Job được giao lại nếu cần. Kết quả từ lease cũ bị từ chối. Kiểm tra tác dụng phụ bằng mock có khóa idempotency |
 | 4 · BPMN nghiệp vụ | Exclusive gateway và FEEL giới hạn, message correlation, parallel runtime, timer boundary, subprocess, DMN theo nhu cầu | So sánh trace với engine nguồn trên fixture ẩn danh. Lập ma trận theo từng element và extension, kèm trường hợp lỗi |

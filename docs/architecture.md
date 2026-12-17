@@ -13,6 +13,17 @@ Cơ sở đối chiếu là tài liệu Camunda 8.10 đã đọc trong giai đo�
 
 Go cho CLI và compiler dùng chung. Gin phục vụ HTTP và Studio. bpmn-js chỉnh sửa file. Parse theo namespace, tách đồ thị khỏi DI. Kế hoạch preview sắp xếp topo trong O(V+E), giả định mọi nhánh parallel đều chạy. Không suy diễn tính hợp lệ khi deploy từ kết quả preview.
 
+## Orvex Native Specification
+
+Quyết định cho giai đoạn 1.1. Phiên bản hiện tại mới đọc BPMN XML. Đặc tả v1 dự kiến dùng chung một schema cho `.orvex.yaml` và `.orvex.json`. XML riêng của Orvex là lựa chọn mở rộng sau này.
+
+1. Parser native đọc `apiVersion: orvex/v1`, `kind: Workflow`, `metadata.id`, `spec.start` và `spec.steps`. Tách phiên bản schema khỏi phiên bản triển khai của workflow.
+2. Adapter BPMN 2.0 đọc XML và chuyển phần tử được hỗ trợ sang Orvex IR (mô hình trung gian). Tách ánh xạ metadata Zeebe, Camunda 7 và Flowable khỏi lõi. Ví dụ, `zeebe:taskDefinition` cung cấp loại worker và số lần thử. Giữ bố cục DI ở Studio để xuất lại sơ đồ.
+3. Validator kiểm tra IR dùng chung và gắn lỗi với ID hoặc đường dẫn trong file nguồn. Từ chối biên dịch khi gặp hành vi chưa hỗ trợ. Compiler tạo execution plan bất biến từ IR đã kiểm tra.
+4. Runtime nhận execution plan. Gin phục vụ HTTP, Protobuf mô tả giao thức gRPC cho worker. Các lớp này độc lập với cú pháp file nguồn.
+
+Ưu tiên mô hình hóa các bước hiện có của Invoice và parallel gateway. Bổ sung timeout, retry policy, phê duyệt, ngân sách AI và giới hạn gọi công cụ theo từng giai đoạn runtime.
+
 ## Đề xuất cho runtime
 
 - Modular monolith Go, pgx, PostgreSQL, một binary kèm tài nguyên UI khi đóng gói. Rust chỉ cân nhắc cho điểm nóng CPU hoặc bộ nhớ đã đo. JVM, GC và network là các biến cần đo riêng.
