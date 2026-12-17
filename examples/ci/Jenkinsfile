@@ -1,0 +1,30 @@
+// Multibranch PR build with full Git history and a pinned orvex on PATH.
+pipeline {
+  agent any
+  options { timeout(time: 10, unit: 'MINUTES') }
+  environment {
+    ORVEX_MODEL = 'examples/verify/before.yaml'
+    ORVEX_SUITE = 'examples/verify/suite.json'
+  }
+  stages {
+    stage('Orvex Verify gate') {
+      steps {
+        sh '''
+          set -eu
+          baseline=$(mktemp -d)
+          trap 'rm -f "$baseline/model.${ORVEX_MODEL##*.}" "$baseline/suite.json"; rmdir "$baseline"' EXIT
+          base=$(git merge-base HEAD "refs/remotes/origin/${CHANGE_TARGET:-main}")
+          git show "$base:$ORVEX_MODEL" > "$baseline/model.${ORVEX_MODEL##*.}"
+          git show "$base:$ORVEX_SUITE" > "$baseline/suite.json"
+          orvex verify -junit verify.xml -html -- "$baseline/model.${ORVEX_MODEL##*.}" "$ORVEX_MODEL" "$baseline/suite.json" > verify.html
+        '''
+      }
+      post {
+        always {
+          archiveArtifacts artifacts: 'verify.html,verify.xml', allowEmptyArchive: true
+          junit testResults: 'verify.xml', allowEmptyResults: false
+        }
+      }
+    }
+  }
+}

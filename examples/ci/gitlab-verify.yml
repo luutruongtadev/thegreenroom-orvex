@@ -5,7 +5,7 @@ orvex-verify:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   variables:
     # Pin a reviewed Orvex revision. Set these paths for your workflow.
-    ORVEX_VERSION: '774d212d5c6c855c3cb98ed452fd24adc8b1abb7'
+    ORVEX_VERSION: 'aee6401102bfbe2362a3c26ee8a64eeb1bdd812f'
     GIT_DEPTH: "0"
     ORVEX_MODEL: examples/verify/before.yaml
     ORVEX_SUITE: examples/verify/suite.json
@@ -18,7 +18,7 @@ orvex-verify:
       git show "$CI_MERGE_REQUEST_DIFF_BASE_SHA:$ORVEX_SUITE" > "$baseline/suite.json"
     - |
       status=0
-      "$(go env GOPATH)/bin/orvex" verify -html -- "$baseline/${ORVEX_MODEL##*/}" "$ORVEX_MODEL" "$baseline/suite.json" \
+      "$(go env GOPATH)/bin/orvex" verify -junit orvex-report/verify.xml -html -- "$baseline/${ORVEX_MODEL##*/}" "$ORVEX_MODEL" "$baseline/suite.json" \
         > orvex-report/verify.html 2> orvex-report/verify.log || status=$?
       if [ ! -s orvex-report/verify.html ]; then
         printf '%s\n' '<!doctype html><html lang="en"><meta charset="utf-8"><title>Orvex Verify error</title><h1>Orvex Verify could not produce a report</h1><p>See verify.log in the same artifact for diagnostics.</p></html>' > orvex-report/verify.html
@@ -28,5 +28,7 @@ orvex-verify:
   artifacts:
     when: always
     expire_in: 14 days
+    reports:
+      junit: orvex-report/verify.xml
     paths:
       - orvex-report/

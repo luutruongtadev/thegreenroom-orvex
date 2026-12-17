@@ -3,7 +3,7 @@ set -euo pipefail
 
 mkdir -p "$REPORT_DIR"
 status=0
-"$BINARY" verify -html -- "$BEFORE" "$AFTER" "$SUITE" \
+"$BINARY" verify -junit "$REPORT_DIR/verify.xml" -html -- "$BEFORE" "$AFTER" "$SUITE" \
   > "$REPORT_DIR/verify.html" 2> "$REPORT_DIR/verify.log" || status=$?
 
 if [[ ! -s "$REPORT_DIR/verify.html" ]]; then
