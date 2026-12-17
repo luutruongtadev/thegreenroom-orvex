@@ -1,0 +1,18 @@
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" expressionLanguage="feel">
+<process id="Review">
+<startEvent id="Start"/>
+<exclusiveGateway id="Merge"/>
+<userTask id="ReviewTask"/>
+<exclusiveGateway id="Decision" default="finish"/>
+<userTask id="Revise"/>
+<endEvent id="Done"/>
+<sequenceFlow id="enter" sourceRef="Start" targetRef="Merge"/>
+<sequenceFlow id="review" sourceRef="Merge" targetRef="ReviewTask"/>
+<sequenceFlow id="decide" sourceRef="ReviewTask" targetRef="Decision"/>
+<sequenceFlow id="finish" sourceRef="Decision" targetRef="Done"/>
+<sequenceFlow id="return" sourceRef="Decision" targetRef="Revise">
+<conditionExpression>=status = "rework" and approved = false</conditionExpression>
+</sequenceFlow>
+<sequenceFlow id="resubmit" sourceRef="Revise" targetRef="Merge"/>
+</process>
+</definitions>

@@ -20,8 +20,8 @@ Verify giúp đội dự án biết bản sửa quy trình làm đổi hành vi 
 ### Mức 1 · Mở và kiểm tra được model thật
 
 - **Camunda 7.** Khách mục tiêu là đội Java đang dùng Camunda 7 CE. Adapter hiện nhận external task qua `camunda:topic` và `camunda:type="external"`. Kiểm kê các thuộc tính và extension như `assignee`, `class`, `delegateExpression`, `formKey`, listener và biểu thức JUEL `${...}`. Báo chính xác node nào cần chuyển đổi hoặc xác minh. Với metadata không ảnh hưởng ca test, có thể cho phép phân tích kèm cảnh báo. Nếu assignment, listener hoặc Java delegate ảnh hưởng kết quả, đánh dấu ca chưa kiểm chứng cho đến khi có mock hoặc kết quả đối chứng.
-- **Vòng lặp.** Compiler hiện yêu cầu đồ thị không có chu trình. Ưu tiên ca trả hồ sơ về sửa rồi duyệt lại, có giới hạn số lượt rõ ràng và báo riêng khi chạm giới hạn.
-- **FEEL.** Tập con hiện tại hỗ trợ so sánh số nguyên. Ưu tiên chuỗi, boolean và `and`/`or`. Đánh giá ngày và hàm theo model thu được. [Giới hạn expression](expression.md).
+- **Vòng lặp.** Verify đã mô phỏng ca trả hồ sơ về sửa rồi duyệt lại với một token, một scope và giới hạn 1.000 bước. Compiler triển khai engine vẫn yêu cầu đồ thị không có chu trình. [Ví dụ vòng lặp](verify.md#rework-loops).
+- **FEEL.** Tập con hiện tại hỗ trợ so sánh số nguyên, so sánh bằng hoặc khác cho chuỗi và boolean, cùng `and`/`or`. Đánh giá ngày và hàm theo model thu được. [Giới hạn expression](expression.md).
 - **BPMN và DMN.** Đo tần suất gặp call activity, multi-instance, inclusive gateway, error boundary/end, signal, `timeDate` và receive task. DMN hiện hỗ trợ UNIQUE và FIRST. Đưa COLLECT, RULE ORDER, ANY và DRG có decision requirement vào backlog theo nhu cầu pilot.
 
 ### Mức 2 · Giảm công tạo và duy trì suite
@@ -45,7 +45,7 @@ Verify giúp đội dự án biết bản sửa quy trình làm đổi hành vi 
 ### Thứ tự đề xuất
 
 1. **Nâng cấp Camunda Migration Analyzer hiện có (`orvex analyze`).** Báo theo phần tử và thuộc tính, phân loại hỗ trợ, cần sửa và cần đối chứng. Thêm gợi ý xử lý và dùng báo cáo làm đầu vào cho gói đánh giá migration **5–20 triệu đồng** theo phạm vi. Đây là giá thử.
-2. **Hỗ trợ vòng lặp có giới hạn và mở rộng FEEL** cho chuỗi, boolean và điều kiện kết hợp, theo các mẫu thực tế thu được.
+2. **Đã triển khai vòng lặp có giới hạn trong Verify và FEEL** cho chuỗi, boolean và điều kiện kết hợp. Kiểm chứng thêm trên các model pilot.
 3. **Đóng gói CI và đưa kết quả lên PR**, dùng báo cáo HTML hiện có làm artifact.
 4. **Tự sinh ca từ ngưỡng**, sau đó mở rộng nhập ca từ lịch sử Camunda đã ẩn danh.
 

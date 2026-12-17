@@ -128,15 +128,15 @@ export function operators(type: string, lang: Language): Operator[] {
     { label: "<", detail: "Less than" },
     { label: "<=", detail: "Less or equal" },
   ];
-  // The FEEL subset compiles only integer comparisons against a literal.
-  if (lang === "feel")
-    return type === "int"
-      ? [
-          ...compare,
-          { label: "=", detail: "Equal" },
-          { label: "!=", detail: "Not equal" },
-        ]
-      : [];
+  if (lang === "feel") {
+    const equality = [
+      { label: "=", detail: "Equal" },
+      { label: "!=", detail: "Not equal" },
+    ];
+    if (type === "int") return [...compare, ...equality];
+    if (type === "string" || type === "bool") return equality;
+    return [];
+  }
   const equal = [
     { label: "==", detail: "Equal" },
     { label: "!=", detail: "Not equal" },

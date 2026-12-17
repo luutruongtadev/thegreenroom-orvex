@@ -1,4 +1,4 @@
-// Package verify compares two acyclic workflows using isolated, deterministic scenarios.
+// Package verify compares two workflows using isolated, deterministic scenarios.
 package verify
 
 import (
@@ -36,21 +36,33 @@ type Case struct {
 	Variables map[string]any
 	Now       int64
 }
+type VisitMock struct {
+	Seconds int64
+	Output  map[string]any
+}
 type Mock struct {
+	// Visits overrides Seconds and Output for successive user or service tasks using this mock.
+	// After the listed visits, the base mock applies.
+	Visits []VisitMock `json:",omitempty"`
 	// Additional message deliveries, in seconds from subscription creation.
 	RepeatAt []int64 `json:",omitempty"`
 	Seconds  int64
 	Output   map[string]any
 }
 type Policy struct{ When, Require string }
+type TaskVisit struct {
+	Step          string
+	Input, Output map[string]any
+}
 type Trace struct {
-	Outputs   map[string]map[string]any
-	Inputs    map[string]map[string]any
-	Variables map[string]any
-	Path      []string
-	Decisions []string
-	Now       int64
-	Missing   []string
+	TaskVisits []TaskVisit `json:",omitempty"`
+	Outputs    map[string]map[string]any
+	Inputs     map[string]map[string]any
+	Variables  map[string]any
+	Path       []string
+	Decisions  []string
+	Now        int64
+	Missing    []string
 }
 type Result struct {
 	ID                      string
@@ -69,13 +81,14 @@ type route struct {
 	test expression.Condition
 }
 type Program struct {
-	Types  map[string]string
-	paths  map[string][]string
-	joins  map[string][]string
-	nodes  map[string]*ir.Step
-	Degree map[string]int
-	plan   *ir.Plan
-	routes map[string][]route
+	captureVisits bool
+	Types         map[string]string
+	paths         map[string][]string
+	joins         map[string][]string
+	nodes         map[string]*ir.Step
+	Degree        map[string]int
+	plan          *ir.Plan
+	routes        map[string][]route
 	// rules holds the compiled rows of each decision table.
 	rules map[string][]route
 	// Subprocess scopes, the events attached to each scope or to the
@@ -88,11 +101,20 @@ type Program struct {
 }
 
 func Compile(src Source, types map[string]string) (Program, error) {
+	return compile(src, types, false)
+}
+
+func compile(src Source, types map[string]string, simulateCycles bool) (Program, error) {
 	g, err := workflow.ParseWith(strings.NewReader(src.Source), src.Format, src.Decisions, types)
 	if err != nil {
 		return Program{}, err
 	}
-	p, err := g.Topology()
+	var p *ir.Plan
+	if simulateCycles {
+		p, err = g.VerifyTopology()
+	} else {
+		p, err = g.Topology()
+	}
 	if err != nil {
 		return Program{}, err
 	}
@@ -242,6 +264,9 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 	}
 	return t, nil
 }
+
+const cyclicStepLimit = 1000
+
 func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
 	t := Trace{Now: now, Outputs: map[string]map[string]any{}, Inputs: map[string]map[string]any{}}
 	vars = maps.Clone(vars)
@@ -255,9 +280,26 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 	// Scope events fire at a deadline set when their scope is entered.
 	c := clock{deadline: map[string]int64{}, fired: map[string]bool{}, ready: ready, clocks: clocks, side: side}
 	m.arm(m.plan.Process, now, mocks, c.deadline)
-	for _, s := range m.plan.Steps {
+	var indices map[string]int
+	if m.plan.Cyclic {
+		indices = make(map[string]int, len(m.plan.Steps))
+		for i, s := range m.plan.Steps {
+			indices[s.ID] = i
+		}
+	}
+	visits := map[string]int{}
+	for index := 0; index < len(m.plan.Steps); index++ {
+		s := m.plan.Steps[index]
 		if ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
 			continue
+		}
+		if m.plan.Cyclic {
+			if err := ctx.Err(); err != nil {
+				return t, err
+			}
+			if len(t.Path) >= cyclicStepLimit {
+				return t, fmt.Errorf("%s: cyclic Verify run exceeded %d step visits", s.ID, cyclicStepLimit)
+			}
 		}
 		t.Path = append(t.Path, s.ID)
 		local := m.Enter(s, vars, branches)
@@ -295,18 +337,26 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 				}
 				t.Inputs[s.ID] = input
 			}
-			mock, ok := mocks[s.ID]
+			key := s.ID
 			switch s.Kind {
 			case "serviceTask":
-				mock, ok = mocks[s.Worker]
-				if !ok || s.Worker == "" {
+				key = s.Worker
+				if _, ok := mocks[key]; !ok || key == "" {
 					return t, fmt.Errorf("%s: missing mock for %q", s.ID, s.Worker)
 				}
 			case "message":
 				// A message mock says when it arrives and what it carries.
-				mock, ok = mocks[s.Message]
-				if !ok {
+				key = s.Message
+				if _, ok := mocks[key]; !ok {
 					return t, fmt.Errorf("%s: missing mock for message %q", s.ID, s.Message)
+				}
+			}
+			mock := mocks[key]
+			if s.Kind != "message" && len(mock.Visits) > 0 {
+				n := visits[key]
+				visits[key]++
+				if n < len(mock.Visits) {
+					mock.Seconds, mock.Output = mock.Visits[n].Seconds, mock.Visits[n].Output
 				}
 			}
 			duration = mock.Seconds
@@ -349,12 +399,17 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			t.Decisions = append(t.Decisions, rule)
 			output, writes = out, true
 		}
+		var projected map[string]any
 		if writes {
 			var err error
 			if vars, err = m.Commit(s, vars, output, branches); err != nil {
 				return t, fmt.Errorf("%s: %w", s.ID, err)
 			}
-			t.Outputs[s.ID] = m.projected(s, vars, output)
+			projected = m.projected(s, vars, output)
+			t.Outputs[s.ID] = projected
+		}
+		if m.captureVisits && (s.Kind == "userTask" || s.Kind == "serviceTask" || s.Kind == "businessRuleTask" || s.Kind == "message") {
+			t.TaskVisits = append(t.TaskVisits, TaskVisit{Step: s.ID, Input: t.Inputs[s.ID], Output: projected})
 		}
 		at += duration
 		if sc := m.scopeMap[s.Scope]; s.Kind == "endEvent" && sc.Event {
@@ -382,6 +437,15 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 				t.Decisions = append(t.Decisions, decision)
 			}
 			targets = []string{next}
+		}
+		if m.plan.Cyclic {
+			if len(targets) == 0 {
+				break
+			}
+			id := targets[0]
+			ready[id], clocks[id] = 1, at
+			index = indices[id] - 1
+			continue
 		}
 		for _, id := range targets {
 			if onSide {
@@ -626,16 +690,23 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 		if v.Seconds < 0 {
 			return report, fmt.Errorf("invalid mock %q (check output and seconds)", k)
 		}
+		for _, visit := range v.Visits {
+			if visit.Seconds < 0 {
+				return report, fmt.Errorf("mock %q: visit seconds must be non-negative", k)
+			}
+		}
 		mocks[k] = v
 	}
-	before, err := Compile(req.Before, types)
+	before, err := compile(req.Before, types, true)
 	if err != nil {
 		return report, fmt.Errorf("before: %w", err)
 	}
-	after, err := Compile(req.After, types)
+	after, err := compile(req.After, types, true)
 	if err != nil {
 		return report, fmt.Errorf("after: %w", err)
 	}
+	before.captureVisits = before.plan.Cyclic || after.plan.Cyclic
+	after.captureVisits = before.captureVisits
 	types = after.Types
 	var policies []expression.Condition
 	for _, p := range suite.Policies {
@@ -653,7 +724,14 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 			}
 		}
 	}
-	if (len(before.plan.Steps) + len(after.plan.Steps) + len(policies)) > 1000000/len(suite.Cases)/passes {
+	cost := len(policies)
+	for _, p := range []Program{before, after} {
+		cost += len(p.plan.Steps)
+		if p.plan.Cyclic {
+			cost += cyclicStepLimit
+		}
+	}
+	if cost > 1000000/len(suite.Cases)/passes {
 		return report, fmt.Errorf("suite too large: split into smaller batches")
 	}
 	report.Findings = append(before.analyze(ctx, "before"), after.analyze(ctx, "after")...)
@@ -696,7 +774,8 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 				}
 			}
 		}
-		result.MappingChanged = !reflect.DeepEqual(result.Before.Outputs, result.After.Outputs) || !reflect.DeepEqual(result.Before.Inputs, result.After.Inputs) || !reflect.DeepEqual(result.Before.Variables, result.After.Variables)
+		result.MappingChanged = !reflect.DeepEqual(result.Before.Outputs, result.After.Outputs) || !reflect.DeepEqual(result.Before.Inputs, result.After.Inputs) || !reflect.DeepEqual(result.Before.Variables, result.After.Variables) ||
+			!reflect.DeepEqual(result.Before.TaskVisits, result.After.TaskVisits)
 		if result.MappingChanged {
 			report.MappingChanges++
 			if suite.FailOnMappingChange {

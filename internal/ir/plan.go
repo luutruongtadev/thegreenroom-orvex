@@ -81,6 +81,7 @@ type Plan struct {
 	Process string
 	Steps   []*Step
 	Scopes  []Scope `json:",omitempty"`
+	Cyclic  bool    `json:"-"`
 }
 
 type Workflow struct {
@@ -118,6 +119,15 @@ type Edge struct {
 // checks references, degrees, boundaries and side paths, not conditions;
 // verify.Compile type-checks those. It does not select a route.
 func (g *Workflow) Topology() (*Plan, error) {
+	return g.topology(false)
+}
+
+// VerifyTopology also allows a reachable, single-token graph with cycles.
+func (g *Workflow) VerifyTopology() (*Plan, error) {
+	return g.topology(true)
+}
+
+func (g *Workflow) topology(allowCycles bool) (*Plan, error) {
 	if strings.Contains(g.Process, "#") {
 		return nil, fmt.Errorf("reserved # in process id")
 	}
@@ -323,6 +333,9 @@ func (g *Workflow) Topology() (*Plan, error) {
 		}
 	}
 	if len(p.Steps) != len(nodes) {
+		if allowCycles {
+			return g.sequentialCycle(start, nodes)
+		}
 		return nil, fmt.Errorf("cycle or unreachable nodes")
 	}
 	for _, n := range p.Steps {
@@ -331,6 +344,34 @@ func (g *Workflow) Topology() (*Plan, error) {
 				return nil, err
 			}
 		}
+	}
+	return p, nil
+}
+
+// Keep cyclic simulation separate from the durable engine and from the
+// topological ordering required by subprocesses and concurrent events.
+func (g *Workflow) sequentialCycle(start string, nodes map[string]*Step) (*Plan, error) {
+	if len(g.Scopes) != 0 {
+		return nil, fmt.Errorf("Verify cycles require a single scope")
+	}
+	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}, Cyclic: true}
+	seen := map[string]bool{start: true}
+	for i := 0; i < len(p.Steps); i++ {
+		n := p.Steps[i]
+		switch n.Kind {
+		case "startEvent", "endEvent", "task", "userTask", "serviceTask", "businessRuleTask", "exclusiveGateway", "timer", "message":
+		default:
+			return nil, fmt.Errorf("%s: Verify cycles require a single token without gateways that fork or wait for events, or boundary events", n.ID)
+		}
+		for _, next := range n.Next {
+			if !seen[next] {
+				seen[next] = true
+				p.Steps = append(p.Steps, nodes[next])
+			}
+		}
+	}
+	if len(p.Steps) != len(nodes) {
+		return nil, fmt.Errorf("unreachable nodes in Verify graph")
 	}
 	return p, nil
 }
