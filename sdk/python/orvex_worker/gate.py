@@ -12,6 +12,7 @@ from google.protobuf import json_format, struct_pb2
 
 from . import _context
 from ._pb import worker_pb2 as pb
+from ._errors import LeaseLost
 from .activity import TOOL, span
 
 
@@ -21,10 +22,6 @@ class Denied(Exception):
     def __init__(self, message, decision=None):
         super().__init__(message)
         self.decision = decision
-
-
-class LeaseLost(Exception):
-    """The job lease is gone: stop the work, the engine gave the job to another attempt."""
 
 
 @dataclass

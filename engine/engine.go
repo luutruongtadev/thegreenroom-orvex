@@ -93,6 +93,9 @@ type Command struct {
 	// Assignee is the new owner for AssignTask.
 	Lease, Reason, Step, Assignee string
 	Revision                      int64
+	// Terminal makes a failure open an incident at once, without retries.
+	// Only the engine sets it.
+	Terminal bool `json:"-"`
 	// Buffered consumes a buffered message for a correlate transition.
 	Buffered int64 `json:"-"`
 	Output   map[string]any
@@ -375,6 +378,9 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				due := now.Add(time.Second << min(i.Failures-1, 8))
 				i.Status = "retry"
 				i.Due = &due
+			}
+			if c.Terminal {
+				i.Status, i.Due = "incident", nil
 			}
 		case "claim", "unclaim", "assign":
 			if err := i.reassign(ctx, action, c.Assignee); err != nil {

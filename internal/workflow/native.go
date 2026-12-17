@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -150,7 +151,7 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions", "budget")
 	if err != nil {
 		return err
 	}
@@ -289,6 +290,13 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 			}
 			step.Actions = append(step.Actions, rule)
 		}
+	}
+	if v := f["budget"]; v != nil {
+		b, err := budget(v)
+		if err != nil {
+			return err
+		}
+		step.Budget = b
 	}
 	g.Nodes = append(g.Nodes, step)
 	// timeout becomes an interrupting boundary timer named <step>.timeout.
@@ -482,4 +490,45 @@ func Link(g *ir.Workflow, sources []string, types map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// budget reads {tokens, cost, toolCalls, seconds}. cost is in whole units
+// of the account currency and may have decimals.
+func budget(n *yaml.Node) (*ir.Budget, error) {
+	m, err := mapping(n, "budget", "tokens", "cost", "toolCalls", "seconds")
+	if err != nil {
+		return nil, err
+	}
+	if len(m) == 0 {
+		return nil, fmt.Errorf("budget needs at least one of tokens, cost, toolCalls, seconds")
+	}
+	whole := func(key string) (int64, error) {
+		x := m[key]
+		if x == nil {
+			return 0, nil
+		}
+		v, err := strconv.ParseInt(x.Value, 10, 64)
+		if err != nil || v <= 0 || x.Kind != yaml.ScalarNode {
+			return 0, fmt.Errorf("budget %s must be a positive whole number", key)
+		}
+		return v, nil
+	}
+	b := &ir.Budget{}
+	if b.Tokens, err = whole("tokens"); err != nil {
+		return nil, err
+	}
+	if b.ToolCalls, err = whole("toolCalls"); err != nil {
+		return nil, err
+	}
+	if b.Seconds, err = whole("seconds"); err != nil {
+		return nil, err
+	}
+	if x := m["cost"]; x != nil {
+		c, err := strconv.ParseFloat(x.Value, 64)
+		if err != nil || x.Kind != yaml.ScalarNode || c <= 0 || c > 1e9 {
+			return nil, fmt.Errorf("budget cost must be a positive number")
+		}
+		b.CostMicros = int64(math.Round(c * 1e6))
+	}
+	return b, nil
 }

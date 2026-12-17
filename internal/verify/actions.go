@@ -163,3 +163,26 @@ func (m Program) ActionRules() string {
 	b, _ := json.Marshal(out)
 	return string(b)
 }
+
+// checkBudget validates the budget of a step.
+func checkBudget(s *ir.Step) error {
+	b := s.Budget
+	if b == nil {
+		return nil
+	}
+	if s.Kind != "serviceTask" {
+		return fmt.Errorf("%s: a budget requires a job", s.ID)
+	}
+	if b.Tokens < 0 || b.CostMicros < 0 || b.ToolCalls < 0 || b.Seconds < 0 || *b == (ir.Budget{}) {
+		return fmt.Errorf("%s: budget needs at least one positive limit and no negative one", s.ID)
+	}
+	return nil
+}
+
+// Budget returns the budget of a job step, nil when it has none.
+func (m Program) Budget(step string) *ir.Budget {
+	if s := m.nodes[step]; s != nil {
+		return s.Budget
+	}
+	return nil
+}

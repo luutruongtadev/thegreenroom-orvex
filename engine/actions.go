@@ -85,6 +85,10 @@ func (e *Engine) RequestAction(ctx context.Context, t, id string, c Command, r A
 	if err != nil || len(args) > maxActionArgs {
 		return out, fmt.Errorf("args must be a JSON object up to %d bytes", maxActionArgs)
 	}
+	// An agent over budget gets no more approvals; its job stops here.
+	if err := e.enforceBudget(ctx, t, id, c); err != nil {
+		return out, err
+	}
 	err = pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if err := gate(ctx, tx, t, "action"); err != nil {
 			return err

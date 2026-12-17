@@ -878,6 +878,7 @@ function Instance({
         {tab === "Lineage" && !inbox && <Lineage path={path} />}
         {tab === "Agent" && !inbox && (
           <AgentActivity
+            path={path}
             activities={agent.activities}
             error={agent.error}
             step={step}

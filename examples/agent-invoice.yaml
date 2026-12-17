@@ -15,6 +15,9 @@ spec:
       inputs: {invoice: invoice}
       results: {amount: int, booked: bool}
       outputs: {amount: amount, booked: booked}
+      # One attempt may spend at most 0.05 and make 12 tool calls. Past that
+      # the job stops with an incident and is not retried.
+      budget: {cost: 0.05, tokens: 20000, toolCalls: 12}
       # The agent asks before each side effect. The first matching rule
       # decides; anything not listed is denied.
       actions:

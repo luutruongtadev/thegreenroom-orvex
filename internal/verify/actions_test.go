@@ -73,3 +73,41 @@ func TestActionRules(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetDeclaration(t *testing.T) {
+	flow := func(budget string) string {
+		return strings.Replace(gated, "      actions:", "      budget: "+budget+"\n      actions:", 1)
+	}
+	p, err := Compile(Source{Format: ".yaml", Source: flow("{cost: 2.5, tokens: 100000, toolCalls: 50, seconds: 600}")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := p.Budget("Agent")
+	if b == nil || b.CostMicros != 2_500_000 || b.Tokens != 100000 || b.ToolCalls != 50 || b.Seconds != 600 {
+		t.Fatalf("%+v", b)
+	}
+	if p.Budget("Done") != nil || p.Budget("Missing") != nil {
+		t.Fatal("budget on a step without one")
+	}
+	for _, bad := range []string{"{}", "{cost: 0}", "{cost: -1}", "{tokens: 1.5}", "{toolCalls: many}", "{retries: 3}", "{seconds: -5}", "7"} {
+		if _, err := Compile(Source{Format: ".yaml", Source: flow(bad)}, nil); err == nil {
+			t.Errorf("accepted budget %s", bad)
+		}
+	}
+	// Only jobs have budgets.
+	end := strings.Replace(gated, "    Done: {type: end}", "    Done: {type: end, budget: {tokens: 1}}", 1)
+	if _, err := Compile(Source{Format: ".yaml", Source: end}, nil); err == nil {
+		t.Error("budget on an end event accepted")
+	}
+	bpmn := `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0">
+ <process id="p"><startEvent id="s"/><serviceTask id="agent"><extensionElements><zeebe:taskDefinition type="agent"/>
+ <zeebe:properties><zeebe:property name="orvex.budget" value='{"costMicros":1500000,"toolCalls":9}'/></zeebe:properties></extensionElements></serviceTask><endEvent id="e"/>
+ <sequenceFlow id="a" sourceRef="s" targetRef="agent"/><sequenceFlow id="b" sourceRef="agent" targetRef="e"/></process></definitions>`
+	p, err = Compile(Source{Format: ".bpmn", Source: bpmn}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := p.Budget("agent"); b == nil || b.CostMicros != 1_500_000 || b.ToolCalls != 9 {
+		t.Fatalf("%+v", b)
+	}
+}

@@ -101,7 +101,7 @@ const elapsed = (a: Activity, now: number) =>
   formatMs(Math.max(0, (a.Finished ? ms(a.Finished) : now) - ms(a.Started)));
 
 const money = (micros: number) =>
-  micros ? (micros / 1e6).toFixed(micros < 10000 ? 4 : 2) : "0";
+  micros ? parseFloat((micros / 1e6).toFixed(4)).toString() : "0";
 
 // order lists the activities depth first, children by start time. An
 // activity whose parent is missing is shown at the top level.
@@ -126,17 +126,60 @@ function order(rows: Activity[]) {
   return out;
 }
 
+type BudgetStatus = {
+  Step: string;
+  Revision: number;
+  Limit: {
+    Tokens?: number;
+    CostMicros?: number;
+    ToolCalls?: number;
+    Seconds?: number;
+  };
+  Used: {
+    Tokens: number;
+    CostMicros: number;
+    ToolCalls: number;
+    Seconds: number;
+  };
+  Exceeded?: string;
+};
+
+// budgetText shows each limit of a step against what the attempt used.
+function budgetText(b: BudgetStatus) {
+  const parts: string[] = [];
+  if (b.Limit.CostMicros)
+    parts.push(
+      "cost " + money(b.Used.CostMicros) + " / " + money(b.Limit.CostMicros),
+    );
+  if (b.Limit.Tokens)
+    parts.push(
+      "tokens " +
+        b.Used.Tokens.toLocaleString() +
+        " / " +
+        b.Limit.Tokens.toLocaleString(),
+    );
+  if (b.Limit.ToolCalls)
+    parts.push("tool calls " + b.Used.ToolCalls + " / " + b.Limit.ToolCalls);
+  if (b.Limit.Seconds)
+    parts.push("time " + b.Used.Seconds + " / " + b.Limit.Seconds + " s");
+  return parts.join(" · ");
+}
+
 export default function AgentActivity({
   activities,
   error,
   step,
   onStep,
+  path,
 }: {
   activities: Activity[];
   error?: string;
   step: string;
   onStep: (step: string) => void;
+  path?: string;
 }) {
+  const { api } = useContext(Session);
+  const [budgets, setBudgets] = useState<BudgetStatus[]>([]);
   const all = useMemo(() => attempts(activities), [activities]);
   const steps = [...new Set(all.map((g) => g.step))];
   const current = steps.includes(step) ? step : steps[steps.length - 1];
@@ -147,7 +190,19 @@ export default function AgentActivity({
   const [view, setView] = useState<"tree" | "waterfall">("tree");
   const [picked, pick] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const live = attempt?.rows.some((a) => a.Status === "running");
+  const open = attempt?.rows.some((a) => a.Status === "running");
+  // The budget of the step moves with the activity, so reload it with it.
+  useEffect(() => {
+    if (!path) return;
+    api<BudgetStatus[]>(path + "/budget")
+      .then((b) => setBudgets(b || []))
+      .catch(() => setBudgets([]));
+  }, [path, activities.length, open]);
+  const budget = budgets.find(
+    (b) => b.Step === current && b.Revision === attempt?.revision,
+  );
+  // An attempt stopped for its budget may leave a span unfinished.
+  const live = open && !budget?.Exceeded;
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!live) return;
@@ -249,6 +304,12 @@ export default function AgentActivity({
           </span>
         ))}
         {failed > 0 && <span className="failed">{failed} failed</span>}
+        {budget && (
+          <span className={budget.Exceeded ? "failed" : ""}>
+            Budget · {budgetText(budget)}
+            {budget.Exceeded ? " · stopped: " + budget.Exceeded : ""}
+          </span>
+        )}
       </p>
       {error && <p role="alert">{error}</p>}
       <div className="agent-body">

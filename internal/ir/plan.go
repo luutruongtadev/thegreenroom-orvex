@@ -70,6 +70,22 @@ type Step struct {
 	// Actions gate what an agent working on this job may do. The first
 	// rule matching a requested tool decides; no match denies.
 	Actions []ActionRule `json:",omitempty"`
+	// Budget limits what one attempt of an agent job may spend.
+	Budget *Budget `json:",omitempty"`
+}
+
+// Budget caps one attempt of an agent job. A zero field is no limit. The
+// engine stops the job with an incident, without retries, once a cap is
+// passed.
+type Budget struct {
+	// Tokens counts input and output tokens of reported activities.
+	Tokens int64 `json:",omitempty"`
+	// CostMicros is in millionths of the account currency.
+	CostMicros int64 `json:",omitempty"`
+	// ToolCalls counts reported activities of kind tool.
+	ToolCalls int64 `json:",omitempty"`
+	// Seconds runs from the first reported activity.
+	Seconds int64 `json:",omitempty"`
 }
 
 // ActionRule decides an action an agent requests while it holds a job.

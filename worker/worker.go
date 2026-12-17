@@ -151,7 +151,7 @@ func handle(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler, 
 	}()
 	// Activities reported with Start are flushed in the background and
 	// once more before the job is completed or failed.
-	r := &reporter{c: c, key: key, logf: o.Logf}
+	r := &reporter{c: c, key: key, logf: o.Logf, lost: cancel}
 	halt, flushed := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(flushed)

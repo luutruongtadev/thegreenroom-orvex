@@ -27,6 +27,8 @@ class Fake(pb_grpc.WorkerServicer):
         return pb.HeartbeatResponse()
 
     def ReportActivity(self, req, ctx):
+        if getattr(self, "abort_reports", False):
+            ctx.abort(grpc.StatusCode.ABORTED, "budget exceeded: cost 2.31 of 2.00")
         for a in req.activities:
             self.activities[a.id] = a
         return pb.ReportActivityResponse(accepted=len(req.activities))
@@ -171,3 +173,35 @@ def test_error_span_marks_exception():
     run_one(fake, handler)
     a = next(a for a in fake.activities.values() if a.name == "flaky")
     assert a.status == "error" and a.error == "boom"
+
+
+def test_budget_abort_stops_the_agent():
+    """ABORTED from the engine (lease lost, or step over budget) stops new
+    spans and gates, and no result is reported for the job."""
+    fake = Fake([])
+    fake.abort_reports = True
+    stopped = threading.Event()
+    calls = []
+
+    def handler(j):
+        try:
+            for n in range(200):
+                with ow.span(ow.TOOL, "loop"):
+                    calls.append(n)
+                    threading.Event().wait(0.05)
+        except ow.LeaseLost:
+            stopped.set()
+            raise
+        return {"never": True}
+
+    fake.jobs.append(job())
+    server, stub = serve(fake)
+    stop = threading.Event()
+    t = threading.Thread(target=ow.run, args=(stub, ow.Options("t", "w", wait=0.1, lease=30), handler, stop))
+    t.start()
+    assert stopped.wait(10), "agent kept running after the engine aborted"
+    stop.set()
+    t.join(10)
+    server.stop(0)
+    assert len(calls) < 100
+    assert not fake.done and not fake.failed

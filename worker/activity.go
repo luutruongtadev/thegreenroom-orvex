@@ -127,6 +127,9 @@ type reporter struct {
 	next     int
 	pending  []*workerpb.Activity
 	disabled bool
+	// lost stops the job's handler: ABORTED means the engine took the job
+	// back, for a lost lease or because the step went over its budget.
+	lost func()
 }
 
 const maxPending = 2000
@@ -203,6 +206,9 @@ func (r *reporter) flush(ctx context.Context) {
 			// An older engine, a lost lease or a rejected batch: stop reporting.
 			r.logf("orvex activity %s/%s: %v; no further activity is reported for this job", r.key.InstanceId, r.key.Step, err)
 			r.disabled, r.pending = true, nil
+			if status.Code(err) == codes.Aborted && r.lost != nil {
+				r.lost()
+			}
 		default:
 			r.logf("orvex activity %s/%s: %v", r.key.InstanceId, r.key.Step, err)
 			r.mu.Unlock()

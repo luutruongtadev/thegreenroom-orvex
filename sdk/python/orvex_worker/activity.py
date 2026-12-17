@@ -10,6 +10,7 @@ import grpc
 from google.protobuf import json_format, struct_pb2, timestamp_pb2
 
 from . import _context
+from ._errors import LeaseLost
 from ._pb import worker_pb2 as pb
 
 MODEL, TOOL, FILE, MEMORY, SUBAGENT, NOTE = "model", "tool", "file", "memory", "subagent", "note"
@@ -95,6 +96,8 @@ def span(kind, name):
     r = _context.reporter.get()
     if r is None:
         return _NullSpan()
+    if r.lost.is_set():
+        raise LeaseLost("job lease lost or step over budget")
     return r.start(_context.current_span.get(), kind, name)
 
 
@@ -171,6 +174,10 @@ class Reporter:
                 self.stub.ReportActivity(pb.ReportActivityRequest(job=self.key, activities=batch), timeout=20)
             except grpc.RpcError as e:
                 with self.lock:
+                    if e.code() == grpc.StatusCode.ABORTED:
+                        # The engine took the job back: the lease is lost or
+                        # the step went over its budget. Stop the agent.
+                        self.lost.set()
                     if e.code() in (grpc.StatusCode.UNIMPLEMENTED, grpc.StatusCode.ABORTED,
                                     grpc.StatusCode.PERMISSION_DENIED, grpc.StatusCode.INVALID_ARGUMENT):
                         self.logf("orvex activity %s/%s: %s; no further activity is reported for this job"

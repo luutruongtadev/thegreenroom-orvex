@@ -366,6 +366,11 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 							}
 							current.Actions = append(current.Actions, rule)
 						}
+					case depth == 4 && current != nil && current.Kind == "serviceTask" && x.Name == "orvex.budget" && current.Budget == nil:
+						current.Budget = &ir.Budget{}
+						if err := json.Unmarshal([]byte(x.Value), current.Budget); err != nil {
+							return nil, fmt.Errorf("%s: orvex.budget: %w", current.ID, err)
+						}
 					case depth == 4 && current != nil && x.Name == "orvex.results" && current.Results == nil:
 						if err := json.Unmarshal([]byte(x.Value), &current.Results); err != nil {
 							return nil, err

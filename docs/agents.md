@@ -39,6 +39,28 @@ call.Record(map[string]any{"po": po}, result).End(err)
 - Bên ngoài handler của `worker.Run`, `Start` trả về span không ghi gì, nên code agent vẫn chạy được trong test.
 - SDK gom sự kiện và gửi mỗi 0,5 giây, gửi nốt trước khi hoàn thành hay báo lỗi job. Báo cáo lỗi chỉ ghi log, không làm hỏng job. Lease mất, engine cũ không có lệnh này, hoặc lô bị từ chối thì SDK ngừng báo cho job đó.
 
+## Ngân sách
+
+Một agent bị kẹt trong vòng lặp có thể đốt tiền trong vài phút. Khai báo ngân sách cho bước `job` để Orvex tự dừng nó:
+
+```yaml
+Extract:
+  type: job
+  worker: invoice-agent
+  budget: {cost: 2.5, tokens: 200000, toolCalls: 50, seconds: 600}
+```
+
+- `cost` tính theo đơn vị tiền của tài khoản và có thể có số thập phân (2,5 là 2.500.000 phần triệu mà `Usage` báo). `tokens` cộng token vào và ra. `toolCalls` đếm hoạt động loại `tool`. `seconds` tính từ hoạt động đầu tiên. Chỉ cần khai báo các giới hạn muốn dùng.
+- Ngân sách tính cho **một lần thử** của job. Hết lần thử (ví dụ operator xử lý incident) thì lần sau có ngân sách mới.
+- Engine kiểm tra mỗi khi worker báo hoạt động và mỗi khi agent hỏi [cổng kiểm soát](action-gate.md). Quá giới hạn thì job **mở incident ngay, không thử lại** (thử lại sẽ tiêu ngân sách lần nữa) với lý do kiểu `budget exceeded: cost 2.6 of 2.5`. Những hoạt động đã báo vẫn được giữ để xem agent tiêu vào đâu.
+- Lease bị thu hồi cùng lúc, nên lệnh kế tiếp của worker trả `ABORTED`. SDK coi đó là mất lease và dừng agent: SDK Go hủy context của handler, SDK Python ném `LeaseLost` ở `span` hay `gate` kế tiếp. Vòng lặp của agent nên để `LeaseLost` thoát ra.
+- Trong BPMN dùng zeebe property `orvex.budget` với JSON `{"costMicros":2500000,"tokens":200000,"toolCalls":50,"seconds":600}`.
+- Tab Agent hiện mức dùng so với giới hạn, tô đỏ khi bị dừng. API: `GET .../instances/{id}/budget`.
+
+[Ảnh một agent bị dừng](screenshots/agent-budget.png)
+
+Giới hạn: mức dùng lấy từ những gì worker **báo**. Agent không gọi `Usage` thì chi phí và token là 0, nên ngân sách `cost` và `tokens` không có tác dụng. `toolCalls` và `seconds` chỉ được kiểm tra khi agent báo hoạt động hay hỏi cổng: một agent bị treo hoàn toàn vẫn do lease hết hạn xử lý. Engine dừng job sau khi đã quá giới hạn, nên có thể vượt đúng một hoạt động đang chạy.
+
 ## Giao thức
 
 gRPC `ReportActivity` nhận `JobKey` và 1–100 `Activity`. Worker HTTP gửi `POST /api/v1/tenants/{tenant}/instances/{id}/activities` với `{Step, Revision, Lease, Activities}` và quyền `worker`. Đọc lại bằng `GET .../activities?after=SEQ` với quyền `operator`.

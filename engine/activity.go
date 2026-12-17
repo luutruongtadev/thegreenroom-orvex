@@ -174,6 +174,10 @@ func (e *Engine) ReportActivity(ctx context.Context, t, id string, c Command, ac
 	if err != nil {
 		return 0, err
 	}
+	// The activities are kept either way: they show what overspent.
+	if err := e.enforceBudget(ctx, t, id, c); err != nil {
+		return len(rows), err
+	}
 	return len(rows), nil
 }
 

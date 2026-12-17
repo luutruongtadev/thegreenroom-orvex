@@ -252,6 +252,9 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 		if err := checkBinding(s, types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
 		}
+		if err := checkBudget(s); err != nil {
+			return Program{}, err
+		}
 		if err := m.compileActions(s, types); err != nil {
 			return Program{}, err
 		}

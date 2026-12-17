@@ -93,6 +93,10 @@ func operations(g *gin.RouterGroup, e *engine.Engine) {
 		v, err := e.DecideAction(c.Request.Context(), c.Param("tenant"), c.Param("id"), c.Param("step"), c.Param("key"), d)
 		respond(c, v, err)
 	})
+	g.GET("/instances/:id/budget", role("operator"), func(c *gin.Context) {
+		v, err := e.Budgets(c.Request.Context(), c.Param("tenant"), c.Param("id"))
+		respond(c, v, err)
+	})
 	g.GET("/instances/:id/activities", role("operator"), func(c *gin.Context) {
 		after, _ := strconv.ParseInt(c.Query("after"), 10, 64)
 		v, err := e.Activities(c.Request.Context(), c.Param("tenant"), c.Param("id"), after)
