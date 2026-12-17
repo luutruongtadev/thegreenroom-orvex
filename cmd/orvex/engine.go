@@ -39,6 +39,11 @@ func serveEngine() error {
 		return err
 	}
 	defer e.Close()
+	if id := os.Getenv("ORVEX_DEV_TENANT"); id != "" && auth == nil {
+		if _, err := e.SaveTenant(ctx, engine.Tenant{ID: id, Name: id}, true); err != nil && !errors.Is(err, engine.ErrConflict) {
+			return err
+		}
+	}
 	if auth == nil && os.Getenv("ORVEX_NO_DEMO") != "1" {
 		if err := e.SeedDemo(ctx); err != nil {
 			return err

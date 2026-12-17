@@ -1,0 +1,62 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Solo}
+# plan -> code (with tests, up to 3 rounds) -> review -> approve -> commit.
+# What runs in each job step is bound in orvex.dev.yaml.
+spec:
+  variables: {task: string, plan: string, tested: bool, review: string, approved: bool}
+  start: Plan
+  steps:
+    Plan:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      inputs: {task: task}
+      results: {plan: string}
+      outputs: {plan: plan}
+      next: Code
+    # Code runs the agent, then the tests, and again with the failures while
+    # they fail. The loop lives in the step because a flow cannot go back.
+    Code:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      inputs: {task: task, plan: plan}
+      results: {tested: bool}
+      outputs: {tested: tested}
+      next: Tested
+    Tested:
+      type: choice
+      routes:
+        - {when: "tested", next: Reviewing}
+        - {next: Fix}
+    Fix: {type: human, name: "Tests still fail: fix by hand, then approve to go on", next: Reviewing}
+    # Merge point: a task takes one incoming flow, a choice may take several.
+    Reviewing: {type: choice, next: Review}
+    Review:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      inputs: {task: task}
+      results: {review: string}
+      outputs: {review: review}
+      next: Approve
+    Approve:
+      type: human
+      name: Read the review and the diff, then approve or reject
+      form: {accept: bool}
+      outputs: {approved: accept}
+      next: Decided
+    Decided:
+      type: choice
+      routes:
+        - {when: "approved", next: Commit}
+        - {next: Rejected}
+    Commit:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      inputs: {task: task}
+      next: Done
+    Done: {type: end}
+    Rejected: {type: end}

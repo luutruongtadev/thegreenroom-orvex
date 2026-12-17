@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,13 +16,22 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/devkit"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/devstore"
 )
 
 const devUsage = `orvex dev: run coding-agent workflows from the terminal
 
-  orvex dev up [-addr HOST:PORT] [-grpc HOST:PORT]   start the engine and its database
-  orvex dev doctor                                   check that everything needed is present
+  orvex dev init [solo]                      write a flow and orvex.dev.yaml into this project
+  orvex dev up [-addr A] [-grpc A]           start the engine, its database and the step runner (keep it open)
+  orvex dev import FLOW.{yaml,bpmn}          load a flow into the engine
+  orvex dev run [-task TEXT] [-var k=v] [-f] PROCESS
+                                             start a run; -f follows it
+  orvex dev status [RUN]                     list runs, or show one
+  orvex dev logs RUN [STEP]                  output of the commands of a run
+  orvex dev approve|reject RUN               answer the step that waits for you
+  orvex dev cancel RUN                       stop a run
+  orvex dev doctor                           check that everything needed is present
 
 The database is a private PostgreSQL kept under ~/.orvex (ORVEX_HOME): the one
 installed on this machine, else a downloaded copy. DATABASE_URL overrides it.`
@@ -43,6 +53,30 @@ func devKit(args []string, out io.Writer) error {
 		return devUp(args[1:], out)
 	case "doctor":
 		return devDoctor(out)
+	case "init":
+		return devInit(args[1:], out)
+	case "logs":
+		return devLogs(args[1:], out)
+	case "import", "run", "status", "approve", "reject", "cancel":
+		c, err := newDevClient()
+		if err != nil {
+			return err
+		}
+		rest := args[1:]
+		switch args[0] {
+		case "import":
+			return devImport(c, rest, out)
+		case "run":
+			return devRun(c, rest, out)
+		case "status":
+			return devStatus(c, rest, out)
+		case "approve":
+			return devDecide(c, rest, true, out)
+		case "reject":
+			return devDecide(c, rest, false, out)
+		default:
+			return devCancel(c, rest, out)
+		}
 	}
 	return fmt.Errorf("unknown command %q\n%s", args[0], devUsage)
 }
@@ -91,6 +125,17 @@ func devUp(args []string, out io.Writer) error {
 	} else if running != nil {
 		return fmt.Errorf("an engine is already running (pid %d, %s)", running.PID, running.Addr)
 	}
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	tenant := "dev"
+	if cfg, err := devkit.Load(root); err == nil {
+		tenant = cfg.Tenant
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	os.Setenv("ORVEX_DEV_TENANT", tenant)
 	fmt.Fprintln(out, "starting the database...")
 	store, err := devstore.Start(io.Discard)
 	if err != nil {
@@ -116,9 +161,23 @@ func devUp(args []string, out io.Writer) error {
 	gin.SetMode(gin.ReleaseMode)
 	failed := make(chan error, 1)
 	go func() { failed <- serveEngine() }()
+	workers, stopWorkers := context.WithCancel(context.Background())
+	defer stopWorkers()
+	go func() {
+		// Wait for the engine to listen, so the worker does not start by retrying.
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if conn, err := net.DialTimeout("tcp", *grpc, time.Second); err == nil {
+				conn.Close()
+				break
+			}
+		}
+		if err := runCommandWorker(workers, root, *grpc, tenant, func(f string, a ...any) { fmt.Fprintf(out, f+"\n", a...) }); err != nil {
+			failed <- err
+		}
+	}()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	fmt.Fprintf(out, "engine ready: http://%s, workers at %s (Ctrl-C to stop)\n", *addr, *grpc)
+	fmt.Fprintf(out, "engine ready: http://%s, tenant %s, running steps for %s (Ctrl-C to stop)\n", *addr, tenant, root)
 	select {
 	case err := <-failed:
 		return err
