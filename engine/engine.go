@@ -111,7 +111,15 @@ func (e *Engine) Deploy(ctx context.Context, tenant string, d Definition) (Deplo
 		return Deployment{}, err
 	}
 	dep := Deployment{Process: p.Plan().Process}
-	err = e.db.QueryRow(ctx, "INSERT INTO orvex_definitions(tenant,process,definition) VALUES($1,$2,$3) RETURNING version", tenant, dep.Process, d).Scan(&dep.Version)
+	err = pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO orvex_tenants(id,name) VALUES($1,$1) ON CONFLICT DO NOTHING", tenant); err != nil {
+			return err
+		}
+		if err := gate(ctx, tx, tenant, "deploy"); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, "INSERT INTO orvex_definitions(tenant,process,definition) VALUES($1,$2,$3) RETURNING version", tenant, dep.Process, d).Scan(&dep.Version)
+	})
 	return dep, err
 }
 
@@ -171,6 +179,9 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 	ctx, span := otel.Tracer("orvex").Start(ctx, "engine."+action)
 	defer span.End()
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
+		if err := gate(ctx, tx, tenant, action); err != nil {
+			return err
+		}
 		if action != "start" {
 			current, err := read(tx.QueryRow(ctx, "SELECT snapshot FROM orvex_instances WHERE tenant=$1 AND id=$2 FOR UPDATE", tenant, i.ID))
 			if err != nil {

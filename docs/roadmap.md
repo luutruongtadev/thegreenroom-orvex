@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Giai đoạn 5](platform.md) đã có SDK JavaScript, designer tuyến tính, inbox, kiểm tra JWT qua OIDC, phân quyền theo tenant, phiên bản và quy tắc phê duyệt. Cần kiểm chứng với nhà cung cấp danh tính thực và đội ERP bên ngoài trước khi chọn phạm vi giai đoạn 6.
+**Hiện tại** · [Giai đoạn 5.1](tenants.md) bổ sung quản lý tenant, thành viên, giới hạn tài nguyên và dữ liệu demo. Cần thử nghiệm với đội ERP và nhà cung cấp danh tính thực trước khi chọn phạm vi giai đoạn 6.
 
 ## Ba sản phẩm dùng chung một lõi
 

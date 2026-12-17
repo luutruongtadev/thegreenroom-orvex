@@ -1,49 +1,161 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Orvex · Operations</title>
 <style>
-body{font:16px system-ui;color:#172e39;background:#f4f7fa;max-width:1050px;margin:5vh auto;padding:1rem}
-header{color:#086a60;font:bold 14px monospace;letter-spacing:2px}h1{font-size:34px}
-input,select,button{font:inherit;padding:.6rem;border:1px solid #afc5cf;border-radius:6px;margin:.2rem}
-button{background:#086a60;color:white;cursor:pointer}article,pre{padding:1rem;margin:.7rem 0;background:white;border-radius:8px;overflow:auto}
-article{border-left:4px solid #158475}pre{font-size:14px}small{color:#49616a}
+*{box-sizing:border-box}body{font:15px/1.5 system-ui;color:#192f38;background:#f3f6f7;margin:0}
+main,nav{max-width:1160px;margin:auto;padding:22px}header{background:#102f37;color:white}
+nav,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}nav strong{letter-spacing:3px}nav a{color:#adf4de;margin-right:auto}
+input,select,button{font:inherit;border:1px solid #cad6da;padding:9px 12px;border-radius:7px;background:white;color:#19333c;max-width:100%;min-width:0}
+button{cursor:pointer;font-weight:600}button:hover{border-color:#138571}.primary{background:#09695d;color:white;border-color:#09695d}
+h1,h2{margin:0 auto 0 0;line-height:1.3}h2{font-size:19px}small,label,p{color:#526a72}label{display:grid;gap:5px}
+section,details,.card{background:white;border:1px solid #dbe4e6;border-radius:12px;padding:18px;margin-top:16px}
+#metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:10px}
+.card strong{font-size:26px;display:block}summary{cursor:pointer;font-weight:bold}
+form.row{align-items:end;margin-top:16px}article{padding:14px 0;border-bottom:1px solid #e4eaeb;overflow-wrap:anywhere}
+article b{margin-right:auto}pre{background:#e9f1f3;padding:16px;overflow:auto}output{display:block;color:#9c3214;margin:8px 0}
+#badge{border-radius:20px;background:#def4e9;color:#095949;padding:5px 12px}#badge.lock{background:#ffe6da;color:#963712}
+#roles{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}#roles label{display:flex}
 </style>
-<header>ORVEX / ENGINE</header><h1>Operations</h1>
-<input id="jwt" type="password" autocomplete="off" placeholder="API access token"><form><label>Tenant <input required id="tenant" value="demo" pattern="[a-zA-Z0-9_-]+"></label>
-<select aria-label="Queue" id="queue"><option>incident</option><option>retry</option><option>job</option><option>human</option><option>timer</option><option>completed</option><option>cancelled</option></select>
-<button>Refresh</button></form>
-<p id="message" role="status"></p><section></section><pre hidden></pre>
+<header><nav><strong>ORVEX</strong><a id="workspace" href="/embed">Open workspace ↗</a>
+<input id="jwt" type="password" autocomplete="off" placeholder="API access token"><button id="connect">Connect</button></nav></header>
+<main>
+<div class="row"><h1>Operations</h1><select id="tenant" aria-label="Tenant"></select><button id="new" hidden>+ New tenant</button></div>
+<output role="alert"></output>
+<form id="create" class="row" hidden style="display:none">
+<label>Tenant ID<input name="id" required pattern="[a-zA-Z0-9_-]{1,64}"></label>
+<label>Display name<input name="title" required maxlength="160"></label><button class="primary">Create tenant</button></form>
+<div id="view" hidden>
+<div class="row"><small id="key"></small><span id="badge"></span></div>
+<div id="metrics"></div>
+<details id="settings"><summary>Tenant settings &amp; limits</summary>
+<form class="row" id="edit"><label>Name<input name="title" required maxlength="160"></label>
+<label>Active instance limit<input name="active" type="number" min="0" required></label>
+<label>Version limit<input name="versions" type="number" min="0" required></label>
+<label>Access<select name="locked"><option value="false">Active</option><option value="true">Locked</option></select></label>
+<button class="primary">Save settings</button></form><small>Zero means unlimited. Locking pauses workflow access and scheduled work.</small></details>
+<details id="users"><summary>Users &amp; roles</summary><p>Assign roles by OIDC subject. Saving replaces token roles for this tenant.</p>
+<form id="member"><div class="row"><input name="subject" required placeholder="OIDC subject"><label><span><input name="disabledUser" type="checkbox"> Disabled</span></label><button class="primary">Save user</button></div><div id="roles"></div></form>
+<div id="members"></div></details>
+<section id="queues"><div class="row"><h2>Instances</h2><select id="queue" aria-label="Queue"><option value="human">Approvals</option><option>incident</option><option>retry</option><option>job</option><option>timer</option><option>completed</option><option>cancelled</option></select>
+<button id="refresh">Refresh</button></div><div id="rows"></div><pre hidden></pre></section>
+</div></main>
 <script>
-const $=s=>document.querySelector(s), msg=$('#message'),detail=$('pre'),list=$('section')
-async function request(path,body){
- const jwt=$('#jwt').value; const r=await fetch(path,{method:body?'POST':'GET',body:JSON.stringify(body),headers:jwt?{Authorization:'Bearer '+jwt}:{}})
- const data=await r.json()
- if(!r.ok)throw Error(data.error)
+const $=s=>document.querySelector(s), root='/api/v1/tenants', picker=$('#tenant'), msg=$('output')
+let token='', generation=0
+const endpoint=()=>root+'/'+encodeURIComponent(picker.value)
+async function request(url,method='GET',body){
+ const res=await fetch(url,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)})
+ const data=await res.json()
+ if(!res.ok)throw Error(data.error)
  return data
 }
-function button(row,label,fn){
- const b=document.createElement('button')
- b.textContent=label
- b.onclick=()=>fn().catch(err=>msg.textContent=err.message)
- row.append(b)
+const run=fn=>async e=>{
+ e?.preventDefault()
+ msg.textContent=''
+ try{await fn()}catch(err){msg.textContent=err.message}
 }
-async function refresh(){
- detail.hidden=true
- list.replaceChildren()
- const base='/api/v1/tenants/'+encodeURIComponent($('#tenant').value)
- const rows=await request(base+'/tasks?status='+$('#queue').value)
- msg.textContent=rows.length+' instances shown · limit 100'
+function node(parent,tag,text,cls){
+ const el=document.createElement(tag)
+ el.textContent=text
+ if(cls)el.className=cls
+ parent.append(el)
+ return el
+}
+for(const role of ['designer','starter','approver','worker','operator','publisher','admin']){
+ const label=node($('#roles'),'label',role)
+ const input=node(label,'input','')
+ input.type='checkbox';input.value=role
+}
+function memberForm(m){
+ const f=$('#member').elements
+ f.subject.value=m.Subject
+ f.disabledUser.checked=m.Disabled
+ for(const input of document.querySelectorAll('#roles input'))input.checked=m.Roles.includes(input.value)
+}
+async function load(id=picker.value){
+ const gen=++generation
+ $('#view').hidden=true
+ $('#new').hidden=true
+ $('#create').style.display='none'
+ $('#member').reset()
+ $('pre').hidden=true
+ $('#members').replaceChildren()
+ $('#rows').replaceChildren()
+ const {Tenants,Manage}=await request(root)
+ if(gen!==generation)return
+ picker.replaceChildren(...Tenants.map(t=>new Option(t.Name+' · '+t.ID,t.ID)))
+ $('#new').hidden=!Manage
+ if(!Tenants.length){msg.textContent='No tenants yet.';return}
+ const t=Tenants.find(t=>t.ID===id)||Tenants[0]
+ picker.value=t.ID
+ $('#workspace').href='/embed?tenant='+encodeURIComponent(t.ID)
+ $('#key').textContent=t.ID
+ $('#badge').textContent=t.Locked?'Locked':'Active'
+ $('#badge').className=t.Locked?'lock':''
+ $('#metrics').replaceChildren()
+ for(const key of ['Active','Human','Jobs','Incidents','Completed','Versions']){
+ const card=node($('#metrics'),'div','','card')
+ node(card,'small',key==='Human'?'Approvals':key)
+ node(card,'strong',t[key])
+ }
+ $('#settings').hidden=$('#users').hidden=!Manage
+ $('#queues').hidden=t.Locked
+ const f=$('#edit').elements
+ f.title.value=t.Name;f.active.value=t.MaxActive;f.versions.value=t.MaxVersions;f.locked.value=String(t.Locked)
+ if(Manage){
+ const members=await request(endpoint()+'/members')
+ if(gen!==generation)return
+ for(const m of members){
+ const row=node($('#members'),'article','','row')
+ node(row,'b',m.Subject)
+ node(row,'small',m.Disabled?'Disabled':m.Roles.join(', ')||'No roles')
+ node(row,'button','Edit').onclick=()=>memberForm(m)
+ }
+ }
+ $('#view').hidden=false
+ if(t.Locked)return
+ const url=endpoint()
+ const rows=await request(url+'/tasks?status='+$('#queue').value)
+ if(gen!==generation)return
+ if(!rows.length)node($('#rows'),'p','No instances in this queue.')
  for(const i of rows){
- const row=document.createElement('article'),url=base+'/instances/'+i.ID
- row.textContent=i.Process+' v'+i.Version+' · '+i.BusinessKey+' / '+i.Step+' · revision '+i.Revision+' '+i.Failure+' '
- for(const op of ['history','replay'])button(row,op,async()=>{
- detail.textContent=JSON.stringify(await request(url+'/'+op),null,2);detail.hidden=false
+ const row=node($('#rows'),'article','','row'), path=url+'/instances/'+i.ID
+ node(row,'b',i.BusinessKey+' · '+i.Step)
+ node(row,'small',i.Process+' v'+i.Version+' · r'+i.Revision+' '+i.Failure)
+ for(const op of ['history','replay'])node(row,'button',op).onclick=run(async()=>{
+ const result=await request(path+'/'+op)
+ if(gen===generation){$('pre').textContent=JSON.stringify(result,null,2);$('pre').hidden=false}
  })
- if(i.Status==='incident')button(row,'Retry job',async()=>{
- await request(url+'/resolve',{revision:i.Revision});await refresh()
+ if(i.Status==='incident')node(row,'button','Retry job').onclick=run(async()=>{
+ await request(path+'/resolve','POST',{Revision:i.Revision});await load()
  })
- list.append(row)
  }
 }
-$('form').onsubmit=e=>{e.preventDefault();refresh().catch(err=>msg.textContent=err.message)}
-refresh().catch(err=>msg.textContent=err.message)
+$('#new').onclick=()=>{$('#create').style.display='flex';$('#create').hidden=false}
+$('#create').onsubmit=run(async()=>{
+ const f=$('#create').elements
+ const t=await request(root,'POST',{ID:f.id.value,Name:f.title.value})
+ $('#create').reset();await load(t.ID)
+})
+$('#edit').onsubmit=run(async()=>{
+ const f=$('#edit').elements
+ await request(endpoint(),'PUT',{Name:f.title.value,MaxActive:+f.active.value,MaxVersions:+f.versions.value,Locked:f.locked.value==='true'})
+ await load()
+})
+$('#member').onsubmit=run(async()=>{
+ const f=$('#member').elements
+ await request(endpoint()+'/members','PUT',{Subject:f.subject.value,Disabled:f.disabledUser.checked,Roles:[...document.querySelectorAll('#roles input:checked')].map(x=>x.value)})
+ await load()
+})
+$('#jwt').oninput=()=>{
+ generation++
+ token=''
+ picker.replaceChildren()
+ $('#view').hidden=true
+ $('#new').hidden=true
+ $('#create').style.display='none'
+ msg.textContent='Connect to apply credentials.'
+}
+$('#connect').onclick=run(()=>{token=$('#jwt').value;return load()})
+picker.onchange=$('#queue').onchange=$('#refresh').onclick=run(()=>load())
+run(()=>load())()
 </script></html>

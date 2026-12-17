@@ -50,11 +50,11 @@ func verifier(v *oidc.IDTokenVerifier) authenticate {
 	}
 }
 
-func access(auth authenticate) gin.HandlerFunc {
+func identify(auth authenticate) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		if auth == nil {
-			c.Set("roles", []string{"admin"})
+			c.Set("platform", true)
 			return
 		}
 		raw, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
@@ -67,12 +67,27 @@ func access(auth authenticate) gin.HandlerFunc {
 			c.AbortWithStatusJSON(401, gin.H{"error": "invalid token"})
 			return
 		}
-		if u.Tenant != c.Param("tenant") {
+		c.Set("identity", u)
+		c.Set("platform", slices.Contains(strings.Split(os.Getenv("ORVEX_PLATFORM_ADMINS"), ","), u.Subject))
+		c.Request = c.Request.WithContext(engine.WithActor(c.Request.Context(), u.Subject))
+	}
+}
+func access(e *engine.Engine) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u, _ := c.Get("identity")
+		user, _ := u.(identity)
+		if c.GetBool("platform") {
+			user.Roles = []string{"admin"}
+		} else if user.Tenant != c.Param("tenant") {
 			deny(c)
 			return
 		}
-		c.Set("roles", u.Roles)
-		c.Request = c.Request.WithContext(engine.WithActor(c.Request.Context(), u.Subject))
+		roles, err := e.Roles(c.Request.Context(), c.Param("tenant"), user.Subject, user.Roles)
+		if err != nil {
+			deny(c)
+			return
+		}
+		c.Set("roles", roles)
 	}
 }
 func deny(c *gin.Context) { c.AbortWithStatusJSON(403, gin.H{"error": "forbidden"}) }

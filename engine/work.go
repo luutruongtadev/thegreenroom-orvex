@@ -11,7 +11,7 @@ import (
 
 // Tick resumes a bounded batch of overdue timers, including those missed during downtime.
 func (e *Engine) Tick(ctx context.Context) error {
-	rows, err := e.db.Query(ctx, `SELECT tenant,id,revision,CASE WHEN status='job' THEN 'expire' ELSE 'wake' END AS action FROM orvex_instances WHERE (status IN ('timer','retry') AND due<=now()) OR (status='job' AND expires<=now()) ORDER BY coalesce(due,expires) LIMIT 100`)
+	rows, err := e.db.Query(ctx, `SELECT tenant,id,revision,CASE WHEN status='job' THEN 'expire' ELSE 'wake' END AS action FROM orvex_instances WHERE tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked) AND ((status IN ('timer','retry') AND due<=now()) OR (status='job' AND expires<=now())) ORDER BY coalesce(due,expires) LIMIT 100`)
 	if err != nil {
 		return err
 	}
@@ -51,6 +51,9 @@ type Claim struct {
 func (e *Engine) Claim(ctx context.Context, tenant, worker string) (Claim, error) {
 	var j Claim
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
+		if err := gate(ctx, tx, tenant, "claim"); err != nil {
+			return err
+		}
 		var err error
 		j.Instance, err = read(tx.QueryRow(ctx, `SELECT snapshot FROM orvex_instances WHERE tenant=$1 AND worker=$2 AND status='job' AND lease IS NULL ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, tenant, worker))
 		if err != nil {
@@ -77,7 +80,12 @@ func renew(ctx context.Context, tx pgx.Tx, t string, j *Claim, action string) er
 }
 func (e *Engine) Heartbeat(ctx context.Context, t, id string, c Command) (time.Time, error) {
 	j := Claim{Instance: Instance{ID: id, Revision: c.Revision}, Lease: c.Lease}
-	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error { return renew(ctx, tx, t, &j, "heartbeat") })
+	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
+		if err := gate(ctx, tx, t, "heartbeat"); err != nil {
+			return err
+		}
+		return renew(ctx, tx, t, &j, "heartbeat")
+	})
 	return j.Expires, err
 }
 func (e *Engine) Fail(ctx context.Context, t, id string, c Command) (Instance, error) {

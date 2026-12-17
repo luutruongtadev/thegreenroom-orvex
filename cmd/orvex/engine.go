@@ -39,6 +39,11 @@ func serveEngine() error {
 		return err
 	}
 	defer e.Close()
+	if auth == nil {
+		if err := e.SeedDemo(ctx); err != nil {
+			return err
+		}
+	}
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -68,6 +73,10 @@ func respond(c *gin.Context, v any, err error) {
 	}
 	code := 400
 	switch {
+	case errors.Is(err, engine.ErrLocked):
+		code = 403
+	case errors.Is(err, engine.ErrLimit):
+		code = 429
 	case errors.Is(err, engine.ErrConflict):
 		code = 409
 	case errors.Is(err, pgx.ErrNoRows):
@@ -97,7 +106,9 @@ var demo []byte
 func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
-	g := router.Group("/api/v1/tenants/:tenant", access(auth))
+	registry := router.Group("/api/v1/tenants", identify(auth))
+	tenantRoutes(registry, e)
+	g := registry.Group("/:tenant", access(e))
 	router.GET("/embed.js", func(c *gin.Context) { c.Data(200, "text/javascript; charset=utf-8", sdk) })
 	router.GET("/embed", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", demo) })
 	g.GET("/definitions", role("designer"), func(c *gin.Context) {

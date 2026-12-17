@@ -11,7 +11,7 @@ export ORVEX_POLICIES='{"demo":{"Approval":"Manager","Workers":["pay"]}}'
 ./orvex engine
 ```
 
-Open http://127.0.0.1:8788/embed. Keep the Manager approval, deploy, start the new version and complete the task in the inbox. Open Versions, load the previous source and deploy again to publish a copy. Change Manager to another ID and deployment should fail. Connect to a different development tenant to try a separate configuration.
+Open http://127.0.0.1:8788/embed. Keep the Manager approval, deploy, start the new version and complete the task in the inbox. Open Versions, load the previous source and deploy again to publish a copy. Change Manager to another ID and deployment should fail. Create another tenant in the [Operations Console](tenants.md) and switch to it in the workspace.
 
 The visual builder creates linear JSON with human, job and timer steps. Generate JSON before editing the source. Editing the visual steps replaces the source draft. Loading a historical version populates the source editor only. Use that editor for existing YAML, JSON or BPMN, including choices. The demo starts workflows with empty input. Use the SDK for typed inputs.
 
@@ -23,7 +23,7 @@ The engine refuses startup without an explicit development opt-in or both OIDC s
 {"sub":"user-42","tenant":"acme","roles":["designer","starter","approver"]}
 ```
 
-Each request must match the tenant claim, including admin requests. Denied access returns 403. Missing or invalid tokens return 401. The console and demo shells are public. They can accept a token in memory for local testing. Keep secrets out of query strings. The engine records the subject on instance history for authenticated transitions. Automated transitions have no user subject.
+Tenant users, including tenant admins, must match the token tenant. Host-configured [platform administrators](tenants.md) manage the registry across tenants. Explicit membership overrides replace token roles within a tenant. Denied access returns 403. Missing or invalid tokens return 401. The console and demo shells are public. They can accept a token in memory for local testing. Keep secrets out of query strings. The engine records the subject on instance history for authenticated transitions. Automated transitions have no user subject.
 
 | Role | Tenant permissions |
 |---|---|

@@ -23,6 +23,7 @@ services:
       ORVEX_ISSUER: ${ORVEX_ISSUER:-}
       ORVEX_AUDIENCE: ${ORVEX_AUDIENCE:-}
       ORVEX_POLICIES: ${ORVEX_POLICIES:-}
+      ORVEX_PLATFORM_ADMINS: ${ORVEX_PLATFORM_ADMINS:-}
     ports: ["127.0.0.1:8788:8788"]
 volumes:
   pgdata:

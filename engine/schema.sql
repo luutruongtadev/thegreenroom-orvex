@@ -31,3 +31,15 @@ CREATE TABLE IF NOT EXISTS orvex_lease_audit (
  tenant text NOT NULL, id text NOT NULL, revision bigint NOT NULL, action text NOT NULL,
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(), expires timestamptz NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS orvex_tenants (
+ id text PRIMARY KEY, name text NOT NULL, locked boolean NOT NULL DEFAULT false,
+ max_active integer NOT NULL DEFAULT 0 CHECK(max_active>=0),
+ max_versions integer NOT NULL DEFAULT 0 CHECK(max_versions>=0)
+);
+INSERT INTO orvex_tenants(id,name) SELECT DISTINCT tenant,tenant FROM orvex_definitions ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS orvex_members (
+ tenant text REFERENCES orvex_tenants(id), subject text NOT NULL,
+ roles text[] NOT NULL, disabled boolean NOT NULL, PRIMARY KEY(tenant,subject)
+);
+CREATE INDEX IF NOT EXISTS orvex_active ON orvex_instances(tenant) WHERE status NOT IN ('completed','cancelled');

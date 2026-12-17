@@ -35,6 +35,8 @@ func TestPlatform(t *testing.T) {
 	e, err := engine.OpenWithPolicies(ctx, url, map[string]engine.Policy{tenant: {Approval: "Manager", Workers: []string{"pay"}}})
 	check(err)
 	defer e.Close()
+	_, err = e.SaveTenant(ctx, engine.Tenant{ID: tenant, Name: "Test"}, true)
+	check(err)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	check(err)
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "test"))

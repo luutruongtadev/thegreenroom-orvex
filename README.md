@@ -2,6 +2,10 @@
 
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. Studio chỉnh sửa BPMN trên máy cá nhân.
 
+## Tenant Management
+
+[Hướng dẫn quản lý tenant và người dùng](docs/tenants.md) · Mở http://localhost:8788/ để xem dashboard, tạo tenant và quản lý quyền. Mở http://localhost:8788/embed để duyệt hai yêu cầu mẫu trong tenant demo.
+
 ## Embedded Platform
 
 [SDK, designer, inbox và cấu hình OIDC](docs/platform.md) · Engine yêu cầu ORVEX_ISSUER và ORVEX_AUDIENCE. Chỉ bật ORVEX_DEV=1 để thử cục bộ với toàn quyền.
