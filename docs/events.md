@@ -27,7 +27,7 @@ Payment:
 - `correlation` là đường dẫn tới biến `string` hoặc `int` đã khai báo. Khi tới bước này, Engine lưu giá trị của biến làm khóa. Số nguyên được so theo dạng thập phân. Thiếu giá trị thì lệnh start hoặc complete trước đó bị từ chối.
 - Payload phải khai báo trong `results`, ghi về process qua `outputs` như với task. Message không khai báo results thì chỉ nhận payload rỗng.
 - BPMN dùng `intermediateCatchEvent` với `messageEventDefinition messageRef`. Phần tử `message` ở cấp definitions mang `name` và `zeebe:subscription correlationKey`, giống Camunda 8. Trong Modeler, chọn event để sửa **Message name**, **Correlation key** và **Payload types**.
-- Verify cần mock theo tên message: `{"payment-received": {"seconds": 3600, "output": {"amount": 120}}}`. `seconds` là thời điểm message đến trên đồng hồ ảo.
+- Verify cần mock theo tên message: `{"payment-received": {"seconds": 3600, "output": {"amount": 120}}}`. `seconds` là thời gian chờ tính từ lúc tới bước này. `seconds: 0` mô tả message đã đến trước và nằm trong bộ đệm.
 
 Gửi message bằng quyền `publisher`:
 
@@ -37,7 +37,24 @@ curl -X POST http://127.0.0.1:8788/api/v1/tenants/demo/messages \
   -d '{"Name":"payment-received","CorrelationKey":"O-7","Variables":{"amount":120}}'
 ```
 
-HTTP 200 trả ID, BusinessKey, Revision và Status của instance, không kèm dữ liệu process. HTTP 404 nghĩa là không có instance nào đang chờ. Orvex **không lưu đệm message**. Nếu message có thể đến trước khi instance tới bước chờ, bên gửi phải thử lại hoặc ghi nhận lỗi. Mỗi message chỉ ghép với một wait, ưu tiên instance cũ nhất. Gửi lại lần hai trả 404. Host nhúng Go gọi `engine.Correlate`.
+HTTP 200 trả ID, BusinessKey, Revision và Status của instance, không kèm dữ liệu process. HTTP 404 nghĩa là không có instance nào đang chờ và message không có `TimeToLive`. Mỗi message chỉ ghép với một wait, ưu tiên instance cũ nhất. Host nhúng Go gọi `engine.Publish`, hoặc `engine.Correlate` nếu không muốn lưu đệm.
+
+### Lưu đệm message · 5.15
+
+Message có thể đến trước khi instance tới bước chờ, ví dụ khách thanh toán trước khi đơn được tạo xong. Thêm `TimeToLive` (giây, tối đa 30 ngày) để Orvex giữ message lại:
+
+```sh
+curl -X POST http://127.0.0.1:8788/api/v1/tenants/demo/messages \
+  -H 'Content-Type: application/json' \
+  -d '{"Name":"payment-received","CorrelationKey":"O-8","Variables":{"amount":120},"TimeToLive":3600,"MessageID":"pay-8"}'
+```
+
+- Nếu đã có wait khớp, message được ghép ngay và trả 200 như trên. Nếu chưa, trả **202** với `Buffered: true` và `Expires`.
+- Khi một instance tới bước message có cùng tên và khóa, nó nhận message cũ nhất còn hạn trong cùng transaction tạo ra bước đó. Start hoặc complete trả về trạng thái sau khi đã nhận message. `Tick` kiểm tra lại mỗi giây cho trường hợp message và wait được ghi cùng lúc.
+- `MessageID` chống gửi trùng: gửi lại khi message cùng ID còn trong bộ đệm trả **409**. Sau khi message được dùng hoặc hết hạn, ID được dùng lại.
+- Payload chỉ được kiểm tra kiểu khi ghép. Payload sai kiểu bị gác lại kèm lỗi và không ghép lại nữa. Wait vẫn mở để chờ message đúng.
+- `GET /messages` với quyền operator liệt kê tối đa 100 message còn hạn: tên, khóa, ID, lỗi và thời hạn, không kèm payload.
+- Mỗi tenant giữ tối đa 10000 message còn hạn. Vượt giới hạn trả 429. `Tick` xóa message hết hạn.
 
 ## Boundary timer · 5.13
 
@@ -55,8 +72,8 @@ Approve:
 - Engine lưu deadline tuyệt đối trong `orvex_waits.deadline`. `Tick` xử lý timer quá hạn, kể cả timer bị lỡ trong lúc dịch vụ dừng. Timeline ghi thao tác `timeout`.
 - Nhánh bình thường và nhánh timer phải gộp lại bằng `choice` trước parallel join. Nếu nhánh timer đi thẳng vào join, Validate báo `unmatched join`.
 
-Chưa hỗ trợ timer non-interrupting, timer gắn vào message event, receive task, event-based gateway và lưu đệm message. Các phần này nên làm theo mẫu từ pilot thực tế.
+Chưa hỗ trợ timer non-interrupting, timer gắn vào message event, receive task và event-based gateway. Các phần này nên làm theo mẫu từ pilot thực tế.
 
 ## Nâng cấp
 
-Engine tự thêm cột `correlation` và `deadline` vào `orvex_waits`. Định nghĩa cũ không bị ảnh hưởng. Sao lưu PostgreSQL và dừng replica cũ trước khi nâng cấp, như hướng dẫn trong [mapping.md](mapping.md#chạy-thật-và-nâng-cấp).
+Engine tự thêm cột `correlation` và `deadline` vào `orvex_waits` và bảng `orvex_messages` cho bộ đệm. Định nghĩa cũ không bị ảnh hưởng. Sao lưu PostgreSQL và dừng replica cũ trước khi nâng cấp, như hướng dẫn trong [mapping.md](mapping.md#chạy-thật-và-nâng-cấp).

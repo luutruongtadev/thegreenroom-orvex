@@ -75,7 +75,9 @@ type Command struct {
 	// Assignee is the new owner for AssignTask.
 	Lease, Reason, Step, Assignee string
 	Revision                      int64
-	Output                        map[string]any
+	// Buffered consumes a buffered message for a correlate transition.
+	Buffered int64 `json:"-"`
+	Output   map[string]any
 }
 
 func Open(ctx context.Context, url string) (*Engine, error) {
@@ -287,6 +289,24 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			}
 		}
 
+		if action == "correlate" && c.Buffered != 0 {
+			// Consume the buffered message in the transition that uses it.
+			var raw []byte
+			err := tx.QueryRow(ctx, `DELETE FROM orvex_messages WHERE tenant=$1 AND seq=$2 AND name=$3 AND correlation=$4 AND failure='' AND expires>$5 RETURNING variables`,
+				tenant, c.Buffered, i.Worker, i.Correlation, now).Scan(&raw)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrConflict
+			}
+			if err != nil {
+				return err
+			}
+			d := json.NewDecoder(bytes.NewReader(raw))
+			d.UseNumber()
+			if err := d.Decode(&c.Output); err != nil {
+				return err
+			}
+		}
+
 		moved := false
 		switch action {
 		case "fail", "expire":
@@ -394,5 +414,10 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		return Instance{}, err
 	}
 	e.signal()
+	for _, w := range i.Waits {
+		if w.Status == "message" && w.Revision == i.Revision {
+			return e.deliver(ctx, tenant, i), nil
+		}
+	}
 	return i, nil
 }

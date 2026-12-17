@@ -77,3 +77,16 @@ CREATE INDEX IF NOT EXISTS orvex_wait_messages ON orvex_waits(tenant,worker,corr
 -- Phase 5.13: interrupting boundary timers on job and human waits.
 ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS deadline timestamptz;
 CREATE INDEX IF NOT EXISTS orvex_wait_deadline ON orvex_waits(deadline) WHERE deadline IS NOT NULL;
+
+-- Phase 5.15: messages published before any instance waits for them. A wait
+-- that matches name and correlation consumes the oldest one in its
+-- transaction. failure keeps a payload the wait rejected out of matching.
+CREATE TABLE IF NOT EXISTS orvex_messages (
+ tenant text NOT NULL, seq bigserial, name text NOT NULL, correlation text NOT NULL,
+ message_id text NOT NULL DEFAULT '', variables jsonb NOT NULL DEFAULT '{}',
+ published timestamptz NOT NULL DEFAULT now(), expires timestamptz NOT NULL,
+ failure text NOT NULL DEFAULT '',
+ PRIMARY KEY (tenant, seq));
+CREATE INDEX IF NOT EXISTS orvex_message_match ON orvex_messages(tenant,name,correlation,seq) WHERE failure='';
+CREATE UNIQUE INDEX IF NOT EXISTS orvex_message_id ON orvex_messages(tenant,message_id) WHERE message_id<>'';
+CREATE INDEX IF NOT EXISTS orvex_message_expiry ON orvex_messages(expires);
