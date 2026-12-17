@@ -14,6 +14,30 @@ The first command after the build is a passing control. The second comparison de
 
 Capture stdout as JSON and retain stderr for diagnostics. Exit 0 means all supplied cases passed the candidate policies. Exit 1 indicates a violation or input/execution error. Violations produce a complete report. Input errors stop the run. Path changes and static findings alone are advisory. To test a single version, supply it twice.
 
+### GitHub Actions
+
+This repo runs **Orvex Verify gate** on pull requests to `main` and pushes to `main`. The PR run compares the example model from the base commit with the candidate from the proposed merge. It reads the suite from the base commit so editing the suite in the same PR does not remove its current policies.
+
+To use the composite action in another repository, check out the files first and use a reviewed commit SHA for the action reference.
+
+```yaml
+- uses: luutruongtadev/thegreenroom-orvex/.github/actions/orvex-verify@<commit-sha>
+  with:
+    before: baseline/workflow.bpmn
+    after: candidate/workflow.bpmn
+    suite: tests/workflow-suite.json
+```
+
+Use the [gate workflow](../.github/workflows/orvex-verify.yml) as an example for computing the baseline from Git. The action preserves the CLI exit code and uploads the HTML report and diagnostics for 14 days, including on policy violations. Model or suite errors also fail the check and produce a report pointing to the diagnostic log.
+
+The repository's [comment workflow](../.github/workflows/orvex-verify-comment.yml) runs from the default branch with PR write permission. It creates or updates one bot comment for the current PR head, including fork PRs whose validation runs have been allowed. The comment links to the check and its artifact. The comment workflow uses GitHub metadata and never runs code from the candidate branch.
+
+To enforce merging, require **Orvex Verify gate** in the target branch's GitHub ruleset or branch protection after it first runs. Keep Verify enabled on every PR to that branch, and require review for changes to workflow files and suites. If you use a merge queue, add the `merge_group` trigger and choose the merge-group baseline. Reports can contain fixture values. Use sanitized fixtures and follow your repository's artifact access policy.
+
+### GitLab CI
+
+Copy [the GitLab template](../examples/ci/gitlab-verify.yml) into your repository or include it from your `.gitlab-ci.yml`. Set `ORVEX_MODEL`, `ORVEX_SUITE` and the reviewed `ORVEX_VERSION`. The example reads the baseline and suite from the MR diff base and compares them with the checked-out candidate. If your project defines top-level workflow rules, ensure they allow a merge request pipeline. GitLab keeps the HTML and log artifact on pass or failure for 14 days. Enable **Pipelines must succeed** in the project merge checks to block merging when the Verify job fails.
+
 ## Contract
 
 - [Native example](../examples/verify/before.yaml) uses ordered choice routes. The first true guard wins. The last route is an unconditional default. A choice with only next merges paths. BPMN exclusiveGateway uses sequenceFlow XML document order and an explicit default flow ID. Use stable step IDs across versions.

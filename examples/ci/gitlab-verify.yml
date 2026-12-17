@@ -1,0 +1,32 @@
+orvex-verify:
+  image: golang:1.24.6
+  stage: test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    # Pin a reviewed Orvex revision. Set these paths for your workflow.
+    ORVEX_VERSION: '774d212d5c6c855c3cb98ed452fd24adc8b1abb7'
+    GIT_DEPTH: "0"
+    ORVEX_MODEL: examples/verify/before.yaml
+    ORVEX_SUITE: examples/verify/suite.json
+  script:
+    - go install "github.com/luutruongtadev/thegreenroom-orvex/cmd/orvex@$ORVEX_VERSION"
+    - mkdir -p orvex-report
+    - |
+      baseline=$(mktemp -d)
+      git show "$CI_MERGE_REQUEST_DIFF_BASE_SHA:$ORVEX_MODEL" > "$baseline/${ORVEX_MODEL##*/}"
+      git show "$CI_MERGE_REQUEST_DIFF_BASE_SHA:$ORVEX_SUITE" > "$baseline/suite.json"
+    - |
+      status=0
+      "$(go env GOPATH)/bin/orvex" verify -html -- "$baseline/${ORVEX_MODEL##*/}" "$ORVEX_MODEL" "$baseline/suite.json" \
+        > orvex-report/verify.html 2> orvex-report/verify.log || status=$?
+      if [ ! -s orvex-report/verify.html ]; then
+        printf '%s\n' '<!doctype html><html lang="en"><meta charset="utf-8"><title>Orvex Verify error</title><h1>Orvex Verify could not produce a report</h1><p>See verify.log in the same artifact for diagnostics.</p></html>' > orvex-report/verify.html
+      fi
+      exit "$status"
+  allow_failure: false
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - orvex-report/
