@@ -108,7 +108,11 @@ export default function Modeler({ offline }: { offline: boolean }) {
     const timer = setTimeout(async () => {
       try {
         const d = await current(true);
-        const preview = await api<Plan>("/modeler/preview", d);
+        // Same rules as Validate and deploy, so conditions need their types.
+        const preview = await api<Plan>("/modeler/preview", {
+          ...d,
+          Types: object(types),
+        });
         if (live) {
           showStructure(preview);
         }
@@ -120,7 +124,7 @@ export default function Modeler({ offline }: { offline: boolean }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [revision, panel, draft, tab, key]);
+  }, [revision, panel, draft, tab, key, types]);
   const [result, report] = useState<Report>();
   const [expression, setExpression] = useState("amount > 10000000"),
     [language, setLanguage] = useState<Language>("cel");

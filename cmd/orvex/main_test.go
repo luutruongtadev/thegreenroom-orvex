@@ -65,3 +65,45 @@ func TestExpressionEditorAPI(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestValidateUsesEngineRules(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		err  string
+	}{
+		{[]string{"validate", "../../examples/review.yaml"}, ""},
+		{[]string{"validate", "../../examples/order-events.yaml"}, ""},
+		{[]string{"validate", "../../examples/payment.bpmn"}, ""},
+		{[]string{"validate", "-types", "amount=int", "../../examples/verify/before.yaml"}, ""},
+		{[]string{"simulate", "-types", "amount=int", "../../examples/verify/after.yaml"}, ""},
+		{[]string{"validate", "../../examples/verify/before.yaml"}, "pass -types"},
+		{[]string{"validate", "-types", "amount=decimal", "../../examples/verify/before.yaml"}, "unknown type"},
+		{[]string{"validate", "-types", "amount=int,amount=int", "../../examples/verify/before.yaml"}, "duplicate"},
+		{[]string{"validate"}, "usage"},
+	} {
+		err := run(tc.args)
+		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
+			t.Fatal(tc.args, err)
+		}
+	}
+	// A deploy-time rule that the old structural preview did not check.
+	dir := t.TempDir()
+	bad := dir + "/bad.yaml"
+	os.WriteFile(bad, []byte("apiVersion: orvex/v1\nkind: Workflow\nmetadata: {id: Bad}\nspec:\n  start: Pay\n  steps:\n    Pay: {type: job, worker: pay, results: {receipt: string}, next: Done}\n    Done: {type: end}\n"), 0o600)
+	if err := run([]string{"validate", bad}); err == nil || !strings.Contains(err.Error(), "receipt") {
+		t.Fatal(err)
+	}
+
+	router := gin.New()
+	router.POST("/api/v1/preview", preview)
+	data, _ := os.ReadFile("../../examples/verify/before.yaml")
+	for query, code := range map[string]int{"": 400, "?types=amount=int": 200, "?types=amount": 400} {
+		req := httptest.NewRequest("POST", "/api/v1/preview"+query, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/yaml")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != code {
+			t.Fatal(query, w.Code, w.Body)
+		}
+	}
+}

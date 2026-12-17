@@ -2,14 +2,18 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
+	"github.com/luutruongtadev/thegreenroom-orvex/engine"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
 )
 
 func main() {
@@ -29,25 +33,72 @@ func run(args []string) error {
 	if len(args) == 1 && (args[0] == "studio" || args[0] == "modeler") {
 		return studio()
 	}
-	if len(args) != 2 || (args[0] != "validate" && args[0] != "simulate") {
-		return fmt.Errorf("usage: orvex engine | orvex verify BEFORE AFTER SUITE.json | orvex modeler | orvex <validate|simulate> FILE.{bpmn,yaml,json}")
+	if len(args) == 0 || (args[0] != "validate" && args[0] != "simulate") {
+		return fmt.Errorf("usage: orvex engine | orvex verify BEFORE AFTER SUITE.json | orvex modeler | orvex <validate|simulate> [-types name=type,...] FILE.{bpmn,yaml,json}")
 	}
-	file, err := os.Open(args[1])
+	return check(args[0], args[1:])
+}
+
+// check compiles a file with the rules the engine applies on deploy:
+// conditions, timers, messages, mappings, workers and retries.
+func check(command string, args []string) error {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	declared := flags.String("types", "", "variable types not declared in the file, such as amount=int,ok=bool")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 1 {
+		return fmt.Errorf("usage: orvex %s [-types name=type,...] FILE.{bpmn,yaml,json}", command)
+	}
+	types, err := parseTypes(*declared)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	plan, err := workflow.Compile(file, filepath.Ext(args[1]))
+	source, err := os.ReadFile(flags.Arg(0))
 	if err != nil {
 		return err
 	}
-	if args[0] == "validate" {
-		fmt.Printf("%s: preview supported (%d steps)\n", plan.Process, len(plan.Steps))
+	plan, err := engine.Definition{Format: filepath.Ext(flags.Arg(0)), Source: string(source), Types: types}.Check()
+	if err != nil {
+		return hint(err)
+	}
+	if command == "validate" {
+		fmt.Printf("%s: valid (%d steps)\n", plan.Process, len(plan.Steps))
 		return nil
 	}
 	out := json.NewEncoder(os.Stdout)
 	out.SetIndent("", "  ")
 	return out.Encode(plan)
+}
+
+// parseTypes reads name=type pairs separated by commas.
+func parseTypes(s string) (map[string]string, error) {
+	types := map[string]string{}
+	for _, pair := range strings.Split(s, ",") {
+		if strings.TrimSpace(pair) == "" {
+			continue
+		}
+		name, kind, ok := strings.Cut(pair, "=")
+		name, kind = strings.TrimSpace(name), strings.TrimSpace(kind)
+		if !ok || name == "" || kind == "" {
+			return nil, fmt.Errorf("invalid type %q: use name=type", pair)
+		}
+		if !verify.Type(kind) {
+			return nil, fmt.Errorf("%s: unknown type %q, use string, int, bool, object or array", name, kind)
+		}
+		if types[name] != "" {
+			return nil, fmt.Errorf("duplicate type %s", name)
+		}
+		types[name] = kind
+	}
+	return types, nil
+}
+
+func hint(err error) error {
+	if strings.Contains(err.Error(), "undeclared reference") {
+		return fmt.Errorf("%w\ndeclare the variable under spec.variables, or pass -types name=type", err)
+	}
+	return err
 }
 
 func studio() error {
@@ -66,9 +117,20 @@ func studio() error {
 	return server.ListenAndServe()
 }
 
+// preview returns the execution plan of a raw file. Pass variable types the
+// file does not declare as ?types=amount=int,ok=bool.
 func preview(c *gin.Context) {
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
-	plan, err := workflow.Compile(body, c.ContentType())
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	types, err := parseTypes(c.Query("types"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	plan, err := engine.Definition{Format: c.ContentType(), Source: string(body), Types: types}.Check()
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

@@ -34,7 +34,7 @@ func modelerAPI(group *gin.RouterGroup, e *engine.Engine) {
 	g := group.Group("/modeler", role("designer"))
 	g.POST("/verify", verifyHTTP)
 	g.POST("/preview", post(func(ctx context.Context, t, _ string, d engine.Definition) (any, error) {
-		return workflow.Compile(strings.NewReader(d.Source), d.Format)
+		return d.Check()
 	}))
 	g.POST("/validate", post(func(ctx context.Context, t, _ string, d engine.Definition) (string, error) {
 		return e.Validate(t, d)

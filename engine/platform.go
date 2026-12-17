@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
 )
 
@@ -95,6 +96,16 @@ func WithActor(ctx context.Context, subject string) context.Context {
 }
 
 // Validate checks a draft against the same compiler and host policy as Deploy.
+// Check compiles d with the rules Deploy applies, without a database or
+// tenant policies, and returns the execution plan.
+func (d Definition) Check() (*ir.Plan, error) {
+	p, err := d.program()
+	if err != nil {
+		return nil, err
+	}
+	return p.Plan(), nil
+}
+
 func (e *Engine) Validate(tenant string, d Definition) (string, error) {
 	p, err := d.program()
 	if err != nil {

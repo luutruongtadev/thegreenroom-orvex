@@ -48,6 +48,7 @@ npm ci --ignore-scripts
 npm run build
 go build -o orvex ./cmd/orvex
 ./orvex validate examples/payment.bpmn
+./orvex validate -types amount=int examples/verify/before.yaml
 ./orvex simulate examples/payment.bpmn
 ./orvex simulate examples/payment.orvex.yaml
 ./orvex simulate examples/payment.orvex.json
@@ -63,20 +64,22 @@ Mở http://127.0.0.1:8788/modeler. Thử Invoice hoặc Order sample theo [hư�
 curl -H 'Content-Type: application/xml' --data-binary @examples/payment.bpmn http://127.0.0.1:8788/api/v1/preview
 ```
 
-HTTP 200 trả Process và Steps với ID, Kind, Name, Worker, Retries, Next. HTTP 400 trả trường error. CLI trả mã khác 0 khi gặp lỗi.
+Biến dùng trong điều kiện mà file chưa khai báo thì truyền qua query, ví dụ `?types=amount=int`. HTTP 200 trả Process và Steps với ID, Kind, Name, Worker, Retries, Next. HTTP 400 trả trường error. CLI trả mã khác 0 khi gặp lỗi.
 
 ## Workflow native v1
 
 So sánh [YAML](examples/payment.orvex.yaml) và [JSON](examples/payment.orvex.json) với [BPMN](examples/payment.bpmn). Cả ba cho cùng kết quả `Received → Check → Approve → Done`. Với HTTP, gửi nội dung file trực tiếp và chọn `application/yaml` hoặc `application/json`.
 
-Gắn [JSON Schema v1](schemas/orvex-v1.schema.json) với file native trong editor để kiểm tra các trường. Dùng `orvex validate` để kiểm tra thêm liên kết, chu trình và phạm vi preview.
+Gắn [JSON Schema v1](schemas/orvex-v1.schema.json) với file native trong editor để kiểm tra các trường. Dùng `orvex validate` để kiểm tra thêm liên kết, chu trình, điều kiện và mapping theo đúng quy tắc engine áp dụng khi deploy.
 
-## Phạm vi preview
+## Phạm vi validate và preview
 
-- Modeler chỉnh sửa được nhiều dạng sơ đồ hơn bộ mô phỏng. CLI đọc cả file thiếu DI.
-- Preview hỗ trợ một process không chu trình, một start thường, end thường, task, serviceTask, userTask, parallelGateway và sequenceFlow. Tách/nhập nhánh dùng gateway tường minh. Mỗi bước được coi là thành công tức thì. Thứ tự giữa các nhánh độc lập chỉ là một cách sắp xếp hợp lệ.
+- `validate`, `simulate`, `/api/v1/preview` và tab Structure dùng cùng bộ kiểm tra với deploy, chỉ bỏ chính sách tenant. Một file qua `validate` thì engine deploy được nếu chính sách tenant cho phép.
+- Hỗ trợ một process không chu trình với start, end, task, serviceTask, userTask, exclusive và parallel gateway, timer, message catch event và boundary timer. Xem [mapping](docs/mapping.md) và [events](docs/events.md).
+- Điều kiện CEL và FEEL được kiểm tra kiểu. Biến dùng trong điều kiện phải khai báo trong `spec.variables` hoặc truyền bằng `-types`. Kiểu hợp lệ: string, int, bool, object, array.
+- `simulate` in thứ tự topo của mọi bước có thể đi qua, không chọn nhánh. Dùng [Verify](docs/verify.md) để chạy điều kiện với dữ liệu.
 - Đọc metadata zeebe:taskDefinition (type, retries) và topic của external service task Camunda 7 / Flowable. Các thuộc tính khác có thể bị bỏ qua. Kiểm tra dùng sourceRef/targetRef làm chuẩn, không xác thực toàn bộ XSD hoặc khả năng chạy trên engine khác.
-- Preview từ chối các phần tử điều kiện, vòng lặp, timer, message, subprocess và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. Preview chưa có instance lưu bền, kết nối worker hoặc gọi dịch vụ ngoài.
+- Từ chối vòng lặp, subprocess, timer non-interrupting và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. Modeler chỉnh sửa được nhiều dạng sơ đồ hơn engine chạy được. CLI đọc cả file thiếu DI.
 
 ## Tài liệu dự án
 

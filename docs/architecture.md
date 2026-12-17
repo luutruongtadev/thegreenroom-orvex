@@ -11,7 +11,7 @@ Cơ sở đối chiếu là tài liệu Camunda 8.10 đã đọc trong giai đo�
 
 ## Đã chọn cho giai đoạn 1
 
-Go cho CLI và compiler dùng chung. Gin phục vụ HTTP và Studio. bpmn-js chỉnh sửa file. Parse theo namespace, tách đồ thị khỏi DI. Kế hoạch preview sắp xếp topo trong O(V+E), giả định mọi nhánh parallel đều chạy. Không suy diễn tính hợp lệ khi deploy từ kết quả preview.
+Go cho CLI và compiler dùng chung. Gin phục vụ HTTP và Studio. bpmn-js chỉnh sửa file. Parse theo namespace, tách đồ thị khỏi DI. Kế hoạch preview sắp xếp topo trong O(V+E), giả định mọi nhánh parallel đều chạy. Preview dùng chung bộ kiểm tra với deploy, trừ chính sách tenant.
 
 ## Orvex Native Specification
 
