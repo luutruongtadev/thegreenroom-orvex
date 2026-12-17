@@ -1,0 +1,38 @@
+# Orvex Verify
+
+Run two workflow versions against the same JSON suite from the repository root.
+
+```sh
+go build -o orvex ./cmd/orvex
+./orvex verify examples/verify/before.yaml examples/verify/before.yaml examples/verify/suite.json
+./orvex verify examples/verify/before.yaml examples/verify/after.yaml examples/verify/suite.json > report.json
+```
+
+The first command after the build is a passing control. The second comparison deliberately fails. Increasing the review threshold from 10M to 50M changes the paths of 15M, 20M, 25M and 50M. The policy requires Manager for amounts strictly above 20M. Only 25M and 50M violate it.
+
+## CI
+
+Capture stdout as JSON and retain stderr for diagnostics. Exit 0 means all supplied cases passed the candidate policies. Exit 1 indicates a violation or input/execution error. Violations produce a complete report. Input errors stop the run. Path changes and static findings alone are advisory. To test a single version, supply it twice.
+
+## Contract
+
+- [Native example](../examples/verify/before.yaml) uses ordered choice routes. The first true guard wins. The last route is an unconditional default. A choice with only next merges paths. BPMN exclusiveGateway uses sequenceFlow XML document order and an explicit default flow ID. Use stable step IDs across versions.
+- [Suite](../examples/verify/suite.json) declares types int (signed 64-bit), string and bool. Give each case a unique ID and typed variables. CEL guards must return bool. A reserved integer now starts at case.now in Unix seconds, default 0.
+- Each visited service task requires a mock keyed by worker name. Each call advances now by seconds and updates variables with output. Human steps complete immediately. No network requests, retries, timers or durable state. Each version gets fresh inputs.
+- Each policy evaluates CEL against the original case variables and clock. If true, require must appear anywhere in the path. Violations counts candidate cases missing at least one required step. Changed compares ordered step IDs only. Decisions records selected flow IDs. Untested lists unvisited choice routes.
+- Static analysis evaluates integer thresholds and their immediate neighbors, including for conjunctions on one variable. Boundaries lists these probes. Findings describe local first-match behavior. Shadowed means earlier routes cover every matching value. Contradiction means no matching integer. Overlap means some matches were taken earlier. Other forms or more than 64 comparisons per gateway can yield unanalyzed. Probes do not count as workflow cases.
+- Native expressions default to CEL. For FEEL, set spec.expressionLanguage to feel or use the BPMN Zeebe namespace on definitions. The supported subset compares a declared integer with a decimal integer literal using =, !=, >, >=, < or <= with an optional leading expression marker. Other FEEL constructs fail validation. No full Camunda compatibility claim.
+- Verify supports acyclic, single-active-path execution. Parallel gateways remain available in structural preview. Use verify for choices. The validate and simulate commands and Studio preview retain their original structural scope.
+
+## Gin
+
+Start Studio and POST JSON to /api/v1/verify. Use inline sources to keep the server independent of client file paths.
+
+```sh
+jq -n --rawfile old examples/verify/before.yaml --rawfile new examples/verify/after.yaml \
+  --slurpfile suite examples/verify/suite.json \
+  '{before:{format:".yaml",source:$old},after:{format:".yaml",source:$new},suite:$suite[0]}' |
+curl -sS -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:8787/api/v1/verify
+```
+
+Use .yaml, .json or .bpmn for format. HTTP 200 returns the report even on violations. Check Violations explicitly. Invalid requests return HTTP 400. The local endpoint accepts up to 4 MiB.

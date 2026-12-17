@@ -36,7 +36,7 @@
       "additionalProperties": false,
       "required": ["type"],
       "properties": {
-        "type": {"enum": ["start", "job", "human", "task", "parallel", "end"]},
+        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "end"]},
         "name": {"$ref": "#/$defs/text"},
         "worker": {"$ref": "#/$defs/text"},
         "retries": {"type": "integer", "minimum": 0, "maximum": 4294967295},
@@ -46,7 +46,14 @@
             {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}
           ]
         },
-        "when": {"$ref": "#/$defs/text", "description": "Reserved for Verify. Preview rejects conditional flows."}
+        "routes": {
+          "type": "array", "minItems": 2,
+          "description": "Ordered guards followed by exactly one unconditional default. Verify checks ordering.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["next"],
+            "properties": {"next": {"$ref": "#/$defs/text"}, "when": {"$ref": "#/$defs/text"}}
+          }
+        }
       },
       "allOf": [
         {
@@ -57,7 +64,11 @@
         {
           "if": {"properties": {"type": {"const": "end"}}},
           "then": {"properties": {"next": false, "when": false}},
-          "else": {"required": ["next"]}
+          "else": {"oneOf": [{"required": ["next"]}, {"required": ["routes"]}]}
+        },
+        {
+          "if": {"properties": {"type": {"const": "choice"}}},
+          "else": {"properties": {"routes": false}}
         },
         {
           "if": {"properties": {"type": {"const": "parallel"}}},

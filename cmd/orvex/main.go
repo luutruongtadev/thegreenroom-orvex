@@ -20,11 +20,14 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) == 4 && args[0] == "verify" {
+		return verifyCLI(args[1:])
+	}
 	if len(args) == 1 && args[0] == "studio" {
 		return studio()
 	}
 	if len(args) != 2 || (args[0] != "validate" && args[0] != "simulate") {
-		return fmt.Errorf("usage: orvex studio | orvex <validate|simulate> FILE.{bpmn,yaml,json}")
+		return fmt.Errorf("usage: orvex verify BEFORE AFTER SUITE.json | orvex studio | orvex <validate|simulate> FILE.{bpmn,yaml,json}")
 	}
 	file, err := os.Open(args[1])
 	if err != nil {
@@ -58,6 +61,7 @@ func studio() error {
 	router.StaticFile("/app.js", "studio/app.js")
 	router.StaticFile("/example.bpmn", "examples/payment.bpmn")
 	router.POST("/api/v1/preview", preview)
+	router.POST("/api/v1/verify", verifyHTTP)
 	server := http.Server{Addr: "127.0.0.1:8787", Handler: router, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second}
 	fmt.Println("Orvex Studio http://" + server.Addr)
 	return server.ListenAndServe()

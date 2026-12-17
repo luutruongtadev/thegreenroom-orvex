@@ -17,6 +17,14 @@ import (
 )
 
 func Compile(r io.Reader, format string) (*ir.Plan, error) {
+	g, err := Parse(r, format)
+	if err != nil {
+		return nil, err
+	}
+	return g.Compile()
+}
+
+func Parse(r io.Reader, format string) (*ir.Workflow, error) {
 	switch strings.ToLower(format) {
 	case ".yaml", ".yml", "application/yaml", "application/x-yaml", "text/yaml":
 	case ".json", "application/json":
@@ -29,13 +37,9 @@ func Compile(r io.Reader, format string) (*ir.Plan, error) {
 		}
 		r = bytes.NewReader(data)
 	default:
-		return bpmn.Compile(r)
+		return bpmn.Parse(r)
 	}
-	g, err := parseNative(r)
-	if err != nil {
-		return nil, err
-	}
-	return g.Compile()
+	return parseNative(r)
 }
 
 type fields map[string]*yaml.Node
@@ -128,10 +132,10 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "choice": "exclusiveGateway"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes")
 	if err != nil {
 		return err
 	}
@@ -160,6 +164,35 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		return fmt.Errorf("worker and retries require job")
 	}
 	g.Nodes = append(g.Nodes, step)
+	if routes := f["routes"]; routes != nil {
+		if step.Kind != "exclusiveGateway" || f["next"] != nil || f["when"] != nil || routes.Kind != yaml.SequenceNode || len(routes.Content) < 2 {
+			return fmt.Errorf("choice requires at least two routes and no next/when")
+		}
+		for i, item := range routes.Content {
+			route, err := mapping(item, "route", "when", "next")
+			if err != nil {
+				return err
+			}
+			if !isString(route["next"]) {
+				return fmt.Errorf("route %d requires next", i)
+			}
+			e := ir.Edge{ID: fmt.Sprintf("%s.routes[%d]", id, i), Source: id, Target: route["next"].Value}
+			if i == len(routes.Content)-1 {
+				if route["when"] != nil {
+					return fmt.Errorf("last route must be unconditional")
+				}
+				g.Nodes[len(g.Nodes)-1].Default = e.ID
+			} else {
+				x := route["when"]
+				if !isString(x) {
+					return fmt.Errorf("route %d requires when", i)
+				}
+				e.Condition = &expression.Expression{Language: lang, Source: x.Value, Line: x.Line, Column: x.Column}
+			}
+			g.Edges = append(g.Edges, e)
+		}
+		return nil
+	}
 	next := f["next"]
 	if step.Kind == "endEvent" && (next != nil || f["when"] != nil) {
 		return fmt.Errorf("end cannot have outgoing flow")

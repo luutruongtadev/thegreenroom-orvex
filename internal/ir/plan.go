@@ -13,6 +13,7 @@ type Step struct {
 	Worker  string
 	Retries string
 	Next    []string
+	Default string `json:"-"`
 }
 
 type Plan struct {
@@ -33,6 +34,12 @@ type Edge struct {
 // A topological pass simulates one token per edge. Only parallel gateways
 // may fork or join, so a node becomes ready after all inputs arrive.
 func (g *Workflow) Compile() (*Plan, error) {
+	return g.plan(false)
+}
+
+// Topology orders all possible paths for Verify. It does not select a route.
+func (g *Workflow) Topology() (*Plan, error) { return g.plan(true) }
+func (g *Workflow) plan(verify bool) (*Plan, error) {
 	nodes := make(map[string]*Step)
 	start := ""
 	for _, n := range g.Nodes {
@@ -54,7 +61,7 @@ func (g *Workflow) Compile() (*Plan, error) {
 	}
 	incoming := map[string]int{}
 	for _, e := range g.Edges {
-		if x := e.Condition; x != nil {
+		if x := e.Condition; x != nil && !verify {
 			return nil, fmt.Errorf("%s at %d:%d: unsupported %s condition", e.Source, x.Line, x.Column, x.Language)
 		}
 
@@ -75,6 +82,8 @@ func (g *Workflow) Compile() (*Plan, error) {
 		case "endEvent":
 			valid = in == 1 && out == 0
 		case "task", "userTask", "serviceTask":
+		case "exclusiveGateway":
+			valid = verify && in > 0 && out > 0
 		case "parallelGateway":
 			valid = in > 0 && out > 0
 		default:

@@ -1,0 +1,13 @@
+{
+  "types": {"amount": "int", "paid": "bool"},
+  "mocks": {"pay": {"seconds": 2, "output": {"paid": true}}},
+  "policies": [{"when": "amount > 20000000", "require": "Manager"}],
+  "cases": [
+    {"id": "10M", "variables": {"amount": 10000000}},
+    {"id": "15M", "variables": {"amount": 15000000}},
+    {"id": "20M", "variables": {"amount": 20000000}},
+    {"id": "25M", "variables": {"amount": 25000000}},
+    {"id": "50M", "variables": {"amount": 50000000}},
+    {"id": "55M", "variables": {"amount": 55000000}}
+  ]
+}

@@ -1,0 +1,15 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Order}
+spec:
+  start: Review
+  steps:
+    Review:
+      type: choice
+      routes:
+        - {when: "amount > 10000000", next: Manager}
+        - {next: Merge}
+    Manager: {type: human, next: Merge}
+    Merge: {type: choice, next: Pay}
+    Pay: {type: job, worker: pay, next: Done}
+    Done: {type: end}

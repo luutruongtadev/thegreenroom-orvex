@@ -24,7 +24,7 @@ Giai đoạn 1.1 dùng chung [schema v1](../schemas/orvex-v1.schema.json) cho `.
 
 Mỗi khóa trong `spec.steps` là ID duy nhất. Trường `type` nhận `start`, `task`, `job`, `human`, `parallel` hoặc `end`. Nếu `spec.start` trỏ thẳng tới bước công việc, parser thêm sự kiện `__start`. Mỗi bước trừ `end` có `next` trỏ tới ID đích. Riêng `parallel` nhận cả danh sách ID theo thứ tự. Bước `job` cần `worker` và có thể thêm `retries` là số nguyên không âm.
 
-Parser lưu `when` và BPMN `conditionExpression` trên cạnh trong IR. Adapter nhận diện FEEL qua namespace Zeebe trên definitions, ưu tiên khai báo ngôn ngữ tường minh. Preview chặn điều kiện cho tới khi có provider thực thi ở giai đoạn 2.
+Parser lưu `when` và BPMN `conditionExpression` trên cạnh trong IR. Adapter nhận diện FEEL qua namespace Zeebe trên definitions, ưu tiên khai báo ngôn ngữ tường minh. Preview chỉ kiểm tra cấu trúc. [Verify](verify.md) đánh giá điều kiện trên exclusive gateway và routes của choice bằng cel-go, với tập con FEEL giới hạn ở so sánh số nguyên.
 
 Bổ sung timeout, retry policy, phê duyệt, ngân sách AI và giới hạn gọi công cụ theo từng giai đoạn runtime.
 

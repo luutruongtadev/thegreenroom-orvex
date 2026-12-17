@@ -2,6 +2,17 @@
 
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. Studio chỉnh sửa BPMN trên máy cá nhân.
 
+## Orvex Verify
+
+[Hướng dẫn Verify và CI](docs/verify.md) · [Kịch bản mẫu](examples/verify/suite.json)
+
+```sh
+go build -o orvex ./cmd/orvex
+./orvex verify examples/verify/before.yaml examples/verify/after.yaml examples/verify/suite.json > report.json
+```
+
+Ví dụ cố ý trả mã 1. Bốn đơn đổi đường đi, hai đơn 25 và 50 triệu thiếu bước Manager. Dùng cùng file before.yaml cho cả hai phiên bản để thử trường hợp thành công.
+
 ## Chạy từ thư mục gốc
 
 Dùng Go 1.24.6 và Node.js 22+ với npm. CLI chỉ cần Go.

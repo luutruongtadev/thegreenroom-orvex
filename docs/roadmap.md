@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · Giai đoạn 1.1 đã có compiler dùng chung cho BPMN, YAML và JSON. **Tiếp theo** · Giai đoạn 2 bắt đầu với điều kiện CEL và demo so sánh hai phiên bản duyệt đơn hàng.
+**Hiện tại** · [Orvex Verify giai đoạn 2](verify.md) đã chạy được demo so sánh sáu đơn qua CLI và Gin. FEEL giới hạn ở so sánh số nguyên. Chưa đối chứng trực tiếp với Camunda. **Tiếp theo** · Thu thập workflow thực tế và kiểm tra tương thích trước khi mở rộng runtime.
 
 ## Ba sản phẩm dùng chung một lõi
 

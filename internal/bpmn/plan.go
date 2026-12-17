@@ -30,6 +30,9 @@ func attr(tag xml.StartElement, ns, key string) string {
 func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 	key := t.Name.Local
 	current := &ir.Step{ID: id, Kind: key, Name: attr(t, "", "name")}
+	if key == "exclusiveGateway" {
+		current.Default = attr(t, "", "default")
+	}
 	for _, a := range t.Attr {
 		ns := a.Name.Space
 		if ns != camunda && ns != flowable {
@@ -123,7 +126,7 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				switch key {
 				case "sequenceFlow":
 					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway":
+				case "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway":
 					current, err = newStep(t, id)
 					if err != nil {
 						return nil, err
