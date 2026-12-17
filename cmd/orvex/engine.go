@@ -14,6 +14,11 @@ import (
 )
 
 func serveEngine() error {
+	stop, err := tracing()
+	if err != nil {
+		return err
+	}
+	defer stop()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	e, err := engine.Open(ctx, os.Getenv("DATABASE_URL"))
@@ -35,7 +40,11 @@ func serveEngine() error {
 			}
 		}
 	}()
-	server := http.Server{Addr: "127.0.0.1:8788", Handler: engineRouter(e), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	addr := os.Getenv("ORVEX_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8788"
+	}
+	server := http.Server{Addr: addr, Handler: engineRouter(e), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	return server.ListenAndServe()
 }
 
@@ -92,5 +101,7 @@ func engineRouter(e *engine.Engine) *gin.Engine {
 		v, err := e.Pending(c.Request.Context(), c.Param("tenant"), c.DefaultQuery("status", "human"), c.Query("worker"))
 		respond(c, v, err)
 	})
+	operations(g, e)
+	router.GET("/", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", console) })
 	return router
 }

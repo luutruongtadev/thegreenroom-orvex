@@ -28,7 +28,8 @@ Stop the engine, restart it against the same database and keep the second termin
 curl -fsS "$base/instances/$id"
 echo '{"revision":1}' | post "instances/$id/complete"
 curl -fsS "$base/tasks?status=job&worker=pay"
-echo '{"revision":2}' | post "instances/$id/complete"
+claim=$(echo '{"worker":"pay"}' | post jobs/claim)
+echo "$claim" | jq -e --arg id "$id" 'select(.ID == $id) | {revision:.Revision, lease:.Lease}' | post "instances/$id/complete"
 curl -fsS "$base/instances/$id/history"
 ```
 
@@ -38,16 +39,16 @@ curl -fsS "$base/instances/$id/history"
 - POST instances starts one instance per tenant, process and business key. Variables support int64, bool and string. A revision records one transaction through automatic steps until a human, job, timer or end. Step identifies the token location. Path and Decisions track traversal.
 - POST instances/{id}/complete accepts the current revision and optional output object. POST instances/{id}/cancel accepts revision. State, variable changes and history commit together. Duplicate starts and stale revisions return HTTP 409. Invalid outputs roll back the transition. History retains variable values. Avoid secrets.
 - Native timers use `{type: timer, seconds: 60, next: Done}`. Verify advances virtual time. Engine stores an absolute database deadline. The server polls every second for up to 100 due timers. Embedded callers must schedule Tick. A failed wake remains pending. Inspect server logs for errors.
-- GET tasks returns the first 100 pending human tasks by ID. Use status=job and worker for service tasks. Run one Go consumer per tenant and worker via the engine package. WorkOne calls the handler outside the database transaction. An error leaves the job pending. Schedule polling and backoff in the host application. A failing first job can block that worker queue.
+- GET tasks returns the first 100 pending human tasks by ID. Use status=job and worker for service tasks. Use [Phase 4 operations](operations.md) for claims, retries and incident recovery. WorkOne handles the lease and records handler failures. Embedded hosts should also run Tick regularly. Run the example in a fresh tenant with no other jobs.
 
 ```go
 worked, err := e.WorkOne(ctx, "demo", "pay", func(ctx context.Context, job engine.Instance) (map[string]any, error) {
-    key := fmt.Sprintf("demo/%s/%d", job.ID, job.Revision)
+    key := fmt.Sprintf("demo/%s/%s", job.ID, job.Step)
     return nil, payments.Charge(ctx, key, job.Variables["amount"].(int64))
 })
 ```
 
-The host supplies payments and should validate inputs before charging. A crash after a charge and before commit can repeat the handler. Deduplicate external effects using the key. Phase 4 covers leases, automatic retries, incidents and outbox. This phase uses embedded Go workers. gRPC is deferred until remote workers are needed. Parallel execution, BPMN timer events and production access controls remain outside this release.
+The host supplies payments and should validate inputs before charging. A crash after a charge and before commit can repeat the handler. Deduplicate external effects using the key. The idempotency key must remain stable across job retries and incident resolution. This phase uses embedded Go workers. gRPC is deferred until remote workers are needed. Parallel execution, BPMN timer events and production access controls remain outside this release.
 
 ## Test
 

@@ -16,3 +16,18 @@ CREATE TABLE IF NOT EXISTS orvex_history (
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(), snapshot jsonb NOT NULL,
  PRIMARY KEY(tenant,id,revision), FOREIGN KEY(tenant,id) REFERENCES orvex_instances
 );
+ALTER TABLE orvex_instances ADD COLUMN IF NOT EXISTS lease text,
+ ADD COLUMN IF NOT EXISTS expires timestamptz;
+CREATE INDEX IF NOT EXISTS orvex_expiry ON orvex_instances(expires) WHERE expires IS NOT NULL;
+CREATE TABLE IF NOT EXISTS orvex_outbox (
+ event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ tenant text NOT NULL, id text NOT NULL, revision bigint NOT NULL,
+ action text NOT NULL, status text NOT NULL, created timestamptz NOT NULL DEFAULT clock_timestamp(),
+ delivered timestamptz, UNIQUE(tenant,id,revision),
+ FOREIGN KEY(tenant,id,revision) REFERENCES orvex_history
+);
+CREATE INDEX IF NOT EXISTS orvex_pending_events ON orvex_outbox(tenant,event_id) WHERE delivered IS NULL;
+CREATE TABLE IF NOT EXISTS orvex_lease_audit (
+ tenant text NOT NULL, id text NOT NULL, revision bigint NOT NULL, action text NOT NULL,
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(), expires timestamptz NOT NULL
+);

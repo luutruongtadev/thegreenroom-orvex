@@ -1,6 +1,6 @@
 # Lộ trình Orvex
 
-**Hiện tại** · [Engine giai đoạn 3](engine.md) lưu một token trên PostgreSQL, chờ duyệt, worker Go và timer native. Đã kiểm tra restart, hoàn thành đồng thời và so sánh đường đi với Verify. **Tiếp theo** · Giai đoạn 4 bổ sung lease, retry, incident và outbox. FEEL chưa đối chứng trực tiếp với Camunda.
+**Hiện tại** · [Giai đoạn 4](operations.md) đã bổ sung lease, heartbeat, retry, incident, outbox, replay, Console, OpenTelemetry và quy trình backup/restore cho môi trường phát triển. Tiếp theo là giai đoạn 5 cho nền tảng nhúng.
 
 ## Ba sản phẩm dùng chung một lõi
 

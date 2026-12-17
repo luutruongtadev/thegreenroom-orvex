@@ -10,7 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"maps"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,6 +42,9 @@ type StartRequest struct {
 	Variables   map[string]any
 }
 type Instance struct {
+	Action, Failure       string
+	At                    time.Time
+	Failures, MaxAttempts int
 	Deployment
 	ID, BusinessKey, Status, Step, Worker string
 	Revision                              int64
@@ -47,8 +53,9 @@ type Instance struct {
 	Due                                   *time.Time
 }
 type Command struct {
-	Revision int64
-	Output   map[string]any
+	Lease, Reason string
+	Revision      int64
+	Output        map[string]any
 }
 
 func Open(ctx context.Context, url string) (*Engine, error) {
@@ -80,6 +87,11 @@ func (d Definition) program() (verify.Program, error) {
 		return p, err
 	}
 	for _, s := range p.Plan().Steps {
+		if s.Kind == "serviceTask" && s.Retries != "" {
+			if _, err := strconv.ParseUint(s.Retries, 10, 32); err != nil {
+				return p, fmt.Errorf("%s: invalid retry count", s.ID)
+			}
+		}
 		if s.Kind == "serviceTask" && s.Worker == "" {
 			return p, fmt.Errorf("%s: missing worker", s.ID)
 		}
@@ -149,6 +161,8 @@ func (e *Engine) Cancel(ctx context.Context, tenant, id string, revision int64) 
 }
 
 func (e *Engine) change(ctx context.Context, tenant string, i Instance, action string, c Command) (Instance, error) {
+	ctx, span := otel.Tracer("orvex").Start(ctx, "engine."+action)
+	defer span.End()
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if action != "start" {
 			current, err := read(tx.QueryRow(ctx, "SELECT snapshot FROM orvex_instances WHERE tenant=$1 AND id=$2 FOR UPDATE", tenant, i.ID))
@@ -163,14 +177,60 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				return ErrConflict
 			}
 		}
-		if action == "cancel" {
+		var now time.Time
+		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+			return err
+		}
+		i.Action = action
+		i.At = now
+		if action == "expire" || action == "fail" || (action == "complete" && i.Status == "job") {
+			if i.Status != "job" {
+				return ErrConflict
+			}
+			var valid bool
+			err := tx.QueryRow(ctx, `SELECT CASE WHEN $3 THEN expires <= $4 ELSE lease=$5 AND expires > $4 END IS TRUE FROM orvex_instances WHERE tenant=$1 AND id=$2`, tenant, i.ID, action == "expire", now, c.Lease).Scan(&valid)
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return ErrConflict
+			}
+		}
+		switch action {
+		case "fail", "expire":
+			i.Failures++
+			i.Failure = c.Reason
+			if action == "expire" {
+				i.Failure = "lease expired"
+			}
+			if i.MaxAttempts == 0 {
+				i.MaxAttempts = 3
+			}
+			i.Status = "incident"
+			if i.Failures < i.MaxAttempts {
+				due := now.Add(time.Second << min(i.Failures-1, 8))
+				i.Status = "retry"
+				i.Due = &due
+			}
+		case "resolve":
+			if i.Status != "incident" {
+				return ErrConflict
+			}
+			i.Status = "job"
+			i.Failures = 0
+			i.Failure = ""
+		case "cancel":
 			i.Status = "cancelled"
 			i.Worker = ""
 			i.Due = nil
-		} else {
+		default:
+			if action == "wake" && i.Status == "retry" && i.Due != nil && !now.Before(*i.Due) {
+				i.Status = "job"
+				i.Due = nil
+				break
+			}
 			var d Definition
-			var now time.Time
-			err := tx.QueryRow(ctx, "SELECT definition,clock_timestamp() FROM orvex_definitions WHERE tenant=$1 AND process=$2 AND version=$3", tenant, i.Process, i.Version).Scan(&d, &now)
+			err := tx.QueryRow(ctx, "SELECT definition FROM orvex_definitions WHERE tenant=$1 AND process=$2 AND version=$3", tenant, i.Process, i.Version).Scan(&d)
 			if err != nil {
 				return err
 			}
@@ -193,15 +253,20 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				return err
 			}
 		} else {
-			_, err := tx.Exec(ctx, `UPDATE orvex_instances SET revision=$3,status=$4,worker=$5,due=$6,snapshot=$7 WHERE tenant=$1 AND id=$2`, tenant, i.ID, i.Revision, i.Status, i.Worker, i.Due, i)
+			_, err := tx.Exec(ctx, `UPDATE orvex_instances SET lease=NULL,expires=NULL,revision=$3,status=$4,worker=$5,due=$6,snapshot=$7 WHERE tenant=$1 AND id=$2`, tenant, i.ID, i.Revision, i.Status, i.Worker, i.Due, i)
 			if err != nil {
 				return err
 			}
 		}
 		_, err := tx.Exec(ctx, "INSERT INTO orvex_history(tenant,id,revision,snapshot) VALUES($1,$2,$3,$4)", tenant, i.ID, i.Revision, i)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "INSERT INTO orvex_outbox(tenant,id,revision,action,status) VALUES($1,$2,$3,$4,$5)", tenant, i.ID, i.Revision, action, i.Status)
 		return err
 	})
 	if err != nil {
+		span.SetStatus(codes.Error, "transition rejected")
 		return Instance{}, err
 	}
 	return i, nil
@@ -219,6 +284,7 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 	maps.Copy(i.Variables, updates)
 	vars := maps.Clone(i.Variables)
 	vars["now"] = now.Unix()
+	i.Failures, i.MaxAttempts, i.Failure = 0, 0, ""
 	i.Worker = ""
 	i.Due = nil
 	active := p.Plan().Steps[0].ID
@@ -242,6 +308,11 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 			i.Status = "human"
 			return nil
 		case "serviceTask":
+			i.MaxAttempts = 3
+			if s.Retries != "" {
+				n, _ := strconv.Atoi(s.Retries)
+				i.MaxAttempts = max(1, n)
+			}
 			i.Status = "job"
 			i.Worker = s.Worker
 			return nil

@@ -4,6 +4,8 @@ Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước t�
 
 ## Orvex Engine
 
+[Operations Console, Docker Compose và khôi phục dữ liệu](docs/operations.md)
+
 [Chạy Engine với PostgreSQL](docs/engine.md) · `./orvex engine` mở Gin API trên 127.0.0.1:8788. Cấu hình DATABASE_URL trước khi chạy. Chỉ dùng trong môi trường phát triển tin cậy.
 
 ## Orvex Verify
