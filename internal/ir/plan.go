@@ -67,6 +67,27 @@ type Step struct {
 	// Scope is the innermost subprocess holding the step; empty for the
 	// process. Event steps of an event subprocess belong to its scope.
 	Scope string `json:",omitempty"`
+	// Actions gate what an agent working on this job may do. The first
+	// rule matching a requested tool decides; no match denies.
+	Actions []ActionRule `json:",omitempty"`
+}
+
+// ActionRule decides an action an agent requests while it holds a job.
+type ActionRule struct {
+	// Tool is the exact tool name, or a prefix ending in "*". "*" alone
+	// matches every tool.
+	Tool string
+	// Args declares the arguments the rule reads and their types. A
+	// request missing one or sending another type is denied.
+	Args map[string]string `json:",omitempty"`
+	// When further restricts the rule. It sees the process variables and
+	// args, an object of the request arguments.
+	When *expression.Expression `json:",omitempty"`
+	// Decision is allow, deny or approve. Approve waits for one of the
+	// candidates to approve or reject the action.
+	Decision        string
+	CandidateGroups []string `json:",omitempty"`
+	CandidateUsers  []string `json:",omitempty"`
 }
 
 // Scope is an embedded or event subprocess, flattened into the plan.

@@ -1,5 +1,6 @@
 import Debugger from "./Debugger";
 import AgentActivity, { useActivities } from "./AgentActivity";
+import { ApprovalPanel, approvalKey } from "./Approvals";
 import Lineage from "./Lineage";
 import { AssignmentBar } from "./Assignment";
 import {
@@ -31,6 +32,7 @@ const Diagram = lazy(() =>
 );
 import {
   aggregate,
+  type AgentAction,
   candidates,
   permissions,
   type Me,
@@ -1068,6 +1070,8 @@ function Timeline({ path, tab }: { path: string; tab: string }) {
 function Inbox() {
   const { data, error } = useData<Snapshot[]>("/tasks");
   const { data: me } = useData<Me>("/me");
+  // Actions agents wait on, for the approvals this user may decide.
+  const { data: approvals } = useData<AgentAction[]>("/actions");
   const [q, set] = useState(""),
     [view, setView] = useState("all"),
     [selected, select] = useState(query().get("id"));
@@ -1083,9 +1087,17 @@ function Inbox() {
         .toLowerCase()
         .includes(q.toLowerCase()),
   );
-  const active =
-    rows.find((i) => i.ID + ":" + i.Step === selected || i.ID === selected) ||
-    rows[0];
+  const waiting = (approvals || []).filter((a) =>
+    [a.BusinessKey, a.Tool, a.Step, a.Process]
+      .join(" ")
+      .toLowerCase()
+      .includes(q.toLowerCase()),
+  );
+  const approval = waiting.find((a) => approvalKey(a) === selected);
+  const active = approval
+    ? undefined
+    : rows.find((i) => i.ID + ":" + i.Step === selected || i.ID === selected) ||
+      (waiting.length ? undefined : rows[0]);
   return (
     <div className="inbox">
       <section>
@@ -1109,6 +1121,29 @@ function Inbox() {
             </button>
           ))}
         </div>
+        {waiting.length > 0 && (
+          <>
+            <h3 className="approvals-head">
+              Agent approvals · {waiting.length}
+            </h3>
+            {waiting.map((a) => (
+              <button
+                key={approvalKey(a)}
+                className={"approval-item" + (approval === a ? " picked" : "")}
+                onClick={() => select(approvalKey(a))}
+              >
+                <small>
+                  {a.Process} · v{a.Version} · {a.Step}
+                </small>
+                <strong>{a.BusinessKey}</strong>
+                <span>
+                  <b className="kind kind-gate">Gate</b> {a.Tool}
+                </span>
+              </button>
+            ))}
+            <h3 className="approvals-head">Tasks</h3>
+          </>
+        )}
         {rows.map((i) => (
           <button
             key={i.ID + ":" + i.Step}
@@ -1131,7 +1166,9 @@ function Inbox() {
         ))}
       </section>
       <article>
-        {active ? (
+        {approval ? (
+          <ApprovalPanel key={approvalKey(approval)} action={approval} />
+        ) : active ? (
           <Instance
             key={active.ID + ":" + active.Step}
             id={active.ID}

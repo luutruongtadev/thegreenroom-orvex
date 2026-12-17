@@ -141,3 +141,17 @@ CREATE TABLE IF NOT EXISTS orvex_activities (
  PRIMARY KEY (tenant,id,step,revision,activity), FOREIGN KEY (tenant,id) REFERENCES orvex_instances
 );
 CREATE INDEX IF NOT EXISTS orvex_activity_changes ON orvex_activities(tenant,id,seq);
+
+-- Actions an agent asked to take while holding a job, and their decision.
+-- The key comes from the worker, so a retried attempt finds the decision
+-- already made for the same tool and arguments.
+CREATE TABLE IF NOT EXISTS orvex_actions (
+ tenant text NOT NULL, id text NOT NULL, step text NOT NULL, key text NOT NULL,
+ revision bigint NOT NULL, tool text NOT NULL, args jsonb NOT NULL, activity text NOT NULL DEFAULT '',
+ rule integer NOT NULL, status text NOT NULL, reason text NOT NULL,
+ candidate_groups text[] NOT NULL DEFAULT '{}', candidate_users text[] NOT NULL DEFAULT '{}',
+ requested timestamptz NOT NULL DEFAULT clock_timestamp(), decided timestamptz,
+ decider text NOT NULL DEFAULT '', note text NOT NULL DEFAULT '',
+ PRIMARY KEY (tenant,id,step,key), FOREIGN KEY (tenant,id) REFERENCES orvex_instances
+);
+CREATE INDEX IF NOT EXISTS orvex_pending_actions ON orvex_actions(tenant,requested) WHERE status='pending';

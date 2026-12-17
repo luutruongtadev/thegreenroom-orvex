@@ -347,6 +347,25 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 							}
 							current.Rules = append(current.Rules, rule)
 						}
+					case depth == 4 && current != nil && current.Kind == "serviceTask" && x.Name == "orvex.actions" && current.Actions == nil:
+						var rules []struct {
+							When *string
+							ir.ActionRule
+						}
+						if err := json.Unmarshal([]byte(x.Value), &rules); err != nil {
+							return nil, fmt.Errorf("%s: orvex.actions: %w", current.ID, err)
+						}
+						if len(rules) == 0 {
+							return nil, fmt.Errorf("%s: orvex.actions needs at least one rule", current.ID)
+						}
+						for _, r := range rules {
+							rule := r.ActionRule
+							rule.When = nil
+							if r.When != nil {
+								rule.When = &expression.Expression{Language: language, Source: *r.When, Line: line, Column: col}
+							}
+							current.Actions = append(current.Actions, rule)
+						}
 					case depth == 4 && current != nil && x.Name == "orvex.results" && current.Results == nil:
 						if err := json.Unmarshal([]byte(x.Value), &current.Results); err != nil {
 							return nil, err

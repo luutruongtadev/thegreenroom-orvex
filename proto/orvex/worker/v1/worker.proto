@@ -30,6 +30,15 @@ service Worker {
   // it starts and again under the same id when it ends. It does not renew
   // the lease; ABORTED means the lease is lost.
   rpc ReportActivity(ReportActivityRequest) returns (ReportActivityResponse);
+  // RequestAction asks whether the agent may call a tool, under the action
+  // rules of the job's step. The status is allowed, denied or pending; a
+  // pending action waits for a person in the Inbox. Asking again with the
+  // same key, tool and args returns the same decision, also after a retry.
+  rpc RequestAction(RequestActionRequest) returns (ActionResult);
+  // WaitAction returns when a pending action is approved or rejected, or
+  // after wait_seconds (at most 30) with the action still pending. Keep
+  // heartbeating the job while waiting.
+  rpc WaitAction(WaitActionRequest) returns (ActionResult);
 }
 
 message ActivateJobsRequest {
@@ -142,4 +151,36 @@ message ReportActivityRequest {
 
 message ReportActivityResponse {
   int32 accepted = 1;
+}
+
+message RequestActionRequest {
+  JobKey job = 1;
+  // Identifies the action within the step, up to 200 bytes.
+  string key = 2;
+  string tool = 3;
+  // Arguments the rules may read, up to 16 KiB. Shown to approvers.
+  google.protobuf.Struct args = 4;
+  // Optional id of a reported activity to show the decision beneath.
+  string activity = 5;
+}
+
+message WaitActionRequest {
+  JobKey job = 1;
+  string key = 2;
+  int32 wait_seconds = 3;
+}
+
+message ActionResult {
+  string key = 1;
+  // allowed, denied, pending, approved or rejected.
+  string status = 2;
+  // Which rule decided and why.
+  string reason = 3;
+  // Index of the deciding rule, or -1 when none matched.
+  int32 rule = 4;
+  repeated string candidate_groups = 5;
+  repeated string candidate_users = 6;
+  // Who approved or rejected, and their reason.
+  string decider = 7;
+  string note = 8;
 }

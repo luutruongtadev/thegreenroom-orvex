@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"time"
@@ -61,6 +62,37 @@ func operations(g *gin.RouterGroup, e *engine.Engine) {
 		n, err := e.ReportActivity(ctx, t, id, r.Command, r.Activities)
 		return struct{ Accepted int }{n}, err
 	}))
+	// Action gate: workers ask, candidates decide.
+	g.POST("/instances/:id/actions", role("worker"), post(func(ctx context.Context, t, id string, r struct {
+		engine.Command
+		engine.ActionRequest
+	}) (engine.Action, error) {
+		return e.RequestAction(ctx, t, id, r.Command, r.ActionRequest)
+	}))
+	g.POST("/instances/:id/actions/wait", role("worker"), post(func(ctx context.Context, t, id string, r struct {
+		engine.Command
+		Key         string
+		WaitSeconds int
+	}) (engine.Action, error) {
+		return e.WaitAction(ctx, t, id, r.Command, r.Key, time.Duration(r.WaitSeconds)*time.Second)
+	}))
+	g.GET("/instances/:id/actions", role("operator"), func(c *gin.Context) {
+		v, err := e.InstanceActions(c.Request.Context(), c.Param("tenant"), c.Param("id"))
+		respond(c, v, err)
+	})
+	g.GET("/actions", role("approver"), func(c *gin.Context) {
+		v, err := e.PendingActions(c.Request.Context(), c.Param("tenant"))
+		respond(c, v, err)
+	})
+	g.POST("/instances/:id/actions/:step/:key", role("approver"), func(c *gin.Context) {
+		var d engine.ActionDecision
+		if err := decode(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10), &d); err != nil {
+			respond(c, nil, err)
+			return
+		}
+		v, err := e.DecideAction(c.Request.Context(), c.Param("tenant"), c.Param("id"), c.Param("step"), c.Param("key"), d)
+		respond(c, v, err)
+	})
 	g.GET("/instances/:id/activities", role("operator"), func(c *gin.Context) {
 		after, _ := strconv.ParseInt(c.Query("after"), 10, 64)
 		v, err := e.Activities(c.Request.Context(), c.Param("tenant"), c.Param("id"), after)

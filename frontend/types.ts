@@ -124,3 +124,26 @@ export type Activity = {
   Revision: number;
   Seq: number;
 };
+
+// An action an agent asked to take, from /actions and /instances/:id/actions.
+export type AgentAction = {
+  ID: string;
+  BusinessKey: string;
+  Process: string;
+  Version: number;
+  Step: string;
+  Key: string;
+  Tool: string;
+  Activity: string;
+  Args: Record<string, unknown> | null;
+  Revision: number;
+  Rule: number;
+  Status: "allowed" | "denied" | "pending" | "approved" | "rejected";
+  Reason: string;
+  CandidateGroups: string[] | null;
+  CandidateUsers: string[] | null;
+  Requested: string;
+  Decided?: string;
+  Decider: string;
+  Note: string;
+};

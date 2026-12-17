@@ -254,6 +254,49 @@ func (w *workerServer) ReportActivity(ctx context.Context, r *workerpb.ReportAct
 	return &workerpb.ReportActivityResponse{Accepted: int32(accepted)}, nil
 }
 
+func (w *workerServer) RequestAction(ctx context.Context, r *workerpb.RequestActionRequest) (*workerpb.ActionResult, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	args, err := fromStruct(r.Args)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	a, err := w.e.RequestAction(ctx, r.Job.Tenant, r.Job.InstanceId, c, engine.ActionRequest{Key: r.Key, Tool: r.Tool, Args: args, Activity: r.Activity})
+	return actionResult(a, err)
+}
+
+func (w *workerServer) WaitAction(ctx context.Context, r *workerpb.WaitActionRequest) (*workerpb.ActionResult, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	wait := time.Duration(r.WaitSeconds) * time.Second
+	// Answer before the client's deadline.
+	if d, ok := ctx.Deadline(); ok && time.Until(d)-time.Second < wait {
+		wait = max0(time.Until(d) - time.Second)
+	}
+	a, err := w.e.WaitAction(ctx, r.Job.Tenant, r.Job.InstanceId, c, r.Key, wait)
+	return actionResult(a, err)
+}
+
+func actionResult(a engine.Action, err error) (*workerpb.ActionResult, error) {
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	return &workerpb.ActionResult{Key: a.Key, Status: a.Status, Reason: a.Reason, Rule: int32(a.Rule),
+		CandidateGroups: a.CandidateGroups, CandidateUsers: a.CandidateUsers, Decider: a.Decider, Note: a.Note}, nil
+}
+
 func activity(a *workerpb.Activity) (engine.Activity, error) {
 	out := engine.Activity{ID: a.Id, Parent: a.Parent, Kind: a.Kind, Name: a.Name, Status: a.Status,
 		InputTokens: a.InputTokens, OutputTokens: a.OutputTokens, CostMicros: a.CostMicros, Error: a.Error}

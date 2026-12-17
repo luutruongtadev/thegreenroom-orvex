@@ -143,6 +143,8 @@ type Program struct {
 	routes        map[string][]route
 	// rules holds the compiled rows of each decision table.
 	rules map[string][]route
+	// actions holds the compiled action rules of each job.
+	actions map[string][]actionRule
 	// Subprocess scopes, the events attached to each scope or to the
 	// process, and the steps that enter and leave each subprocess.
 	scopeMap map[string]ir.Scope
@@ -239,6 +241,9 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 		}
 		if err := checkBinding(s, types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
+		}
+		if err := m.compileActions(s, types); err != nil {
+			return Program{}, err
 		}
 		for i, rule := range s.Rules {
 			r := route{Edge: ir.Edge{ID: fmt.Sprintf("%s.rules[%d]", s.ID, i), Source: s.ID}}

@@ -847,6 +847,13 @@ summary {
   background: #ffe0ea;
   color: #a2194a;
 }
+.kind.kind-gate {
+  background: #fff1d6;
+  color: #8a3b00;
+}
+.agent-track .agent-fill.kind-gate {
+  background: #f08a24;
+}
 .agent-track {
   display: block;
   position: relative;
@@ -922,4 +929,66 @@ summary {
   .agent-body {
     grid-template-columns: 1fr;
   }
+}
+
+/* Agent approvals in the Inbox */
+.approvals-head {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.approval-item {
+  border-left: 3px solid #f08a24 !important;
+}
+.approval-item span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.approval b.kind,
+.approval-item b.kind {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+.approval {
+  display: grid;
+  gap: 12px;
+  max-width: 760px;
+}
+.approval h1 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+}
+.approval table th {
+  text-align: left;
+  width: 30%;
+  color: var(--muted);
+  font-weight: 400;
+}
+.approval dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.approval dd {
+  margin: 0;
+}
+.approval label {
+  display: grid;
+  gap: 4px;
+}
+.approval textarea {
+  min-height: 70px;
+}
+.approval button.primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
 }

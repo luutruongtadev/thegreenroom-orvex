@@ -150,7 +150,7 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions")
 	if err != nil {
 		return err
 	}
@@ -246,6 +246,48 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 				rule.When = &expression.Expression{Language: lang, Source: x.Value, Line: x.Line, Column: x.Column}
 			}
 			step.Rules = append(step.Rules, rule)
+		}
+	}
+	if v := f["actions"]; v != nil {
+		if step.Kind != "serviceTask" || v.Kind != yaml.SequenceNode || len(v.Content) == 0 {
+			return fmt.Errorf("actions require a job and a nonempty list")
+		}
+		for i, item := range v.Content {
+			a, err := mapping(item, "action", "tool", "args", "when", "decision", "candidateGroups", "candidateUsers")
+			if err != nil {
+				return err
+			}
+			if !isString(a["tool"]) || !isString(a["decision"]) {
+				return fmt.Errorf("action %d requires tool and decision", i)
+			}
+			rule := ir.ActionRule{Tool: a["tool"].Value, Decision: a["decision"].Value}
+			if x := a["args"]; x != nil {
+				if rule.Args, err = declarations(x); err != nil {
+					return fmt.Errorf("action %d: %w", i, err)
+				}
+			}
+			if x := a["when"]; x != nil {
+				if !isString(x) {
+					return fmt.Errorf("action %d: invalid when", i)
+				}
+				rule.When = &expression.Expression{Language: lang, Source: x.Value, Line: x.Line, Column: x.Column}
+			}
+			for key, dst := range map[string]*[]string{"candidateGroups": &rule.CandidateGroups, "candidateUsers": &rule.CandidateUsers} {
+				x := a[key]
+				if x == nil {
+					continue
+				}
+				if x.Kind != yaml.SequenceNode || len(x.Content) == 0 {
+					return fmt.Errorf("action %d: %s must be a nonempty list", i, key)
+				}
+				for _, c := range x.Content {
+					if !isString(c) {
+						return fmt.Errorf("action %d: invalid %s entry", i, key)
+					}
+					*dst = append(*dst, c.Value)
+				}
+			}
+			step.Actions = append(step.Actions, rule)
 		}
 	}
 	g.Nodes = append(g.Nodes, step)

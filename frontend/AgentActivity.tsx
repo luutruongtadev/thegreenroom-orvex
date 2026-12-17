@@ -10,6 +10,7 @@ const KIND_LABEL: Record<string, string> = {
   memory: "Memory",
   subagent: "Subagent",
   note: "Note",
+  gate: "Gate",
 };
 
 const key = (a: Activity) => a.Step + "|" + a.Revision + "|" + a.ID;

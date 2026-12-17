@@ -1,8 +1,9 @@
 // Command agent-worker is a sample agent that reports what it does to
-// Orvex. It handles the "invoice-agent" task of examples/agent-invoice.yaml
-// and fakes the model and the tools with short pauses, so the Agent tab in
-// Operations fills in while it runs. Replace the fakes with real calls and
-// keep the worker.Start lines.
+// Orvex and asks before it books anything. It handles the "invoice-agent"
+// task of examples/agent-invoice.yaml and fakes the model and the tools
+// with short pauses, so the Agent tab in Operations fills in while it runs.
+// Entries above 20 million wait for an accountant in the Inbox. Replace the
+// fakes with real calls and keep the worker.Start and worker.Gate lines.
 //
 //	ORVEX_DEV=1 ./orvex engine                # terminal 1
 //	go run ./examples/agent-worker -tenant demo # terminal 2
@@ -84,9 +85,21 @@ func readInvoice(ctx context.Context, job *workerpb.Job) (map[string]any, error)
 	agent.End(nil)
 
 	think(ctx, "conclude", 700, 90)
-	_, note := worker.Start(ctx, worker.Note, "routes by amount")
-	note.Set("amount", amount).End(nil)
-	return map[string]any{"amount": amount}, nil
+
+	// Ask before the side effect. A denial or rejection is an outcome of
+	// the step, not a failure: report it and let the process route on.
+	post, call := worker.Start(ctx, worker.Tool, "post_journal_entry")
+	args := map[string]any{"amount": amount, "supplier": "Phuc An", "invoice": file}
+	if _, err := worker.Gate(post, "post_journal_entry", args); err != nil {
+		call.End(err)
+		if errors.Is(err, worker.ErrDenied) {
+			return map[string]any{"amount": amount, "booked": false}, nil
+		}
+		return nil, err
+	}
+	pause(300)
+	call.Record(args, map[string]any{"entry": "JE-" + job.BusinessKey}).End(nil)
+	return map[string]any{"amount": amount, "booked": true}, nil
 }
 
 func think(ctx context.Context, name string, ms, out int64) {

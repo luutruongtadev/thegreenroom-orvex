@@ -119,13 +119,8 @@ func (e *Engine) ReportActivity(ctx context.Context, t, id string, c Command, ac
 		if err := gate(ctx, tx, t, "activity"); err != nil {
 			return err
 		}
-		var held bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM orvex_waits WHERE tenant=$1 AND id=$2 AND step=$3 AND revision=$4
- AND status='job' AND lease=$5 AND expires>clock_timestamp() FOR SHARE)`, t, id, c.Step, c.Revision, c.Lease).Scan(&held); err != nil {
+		if err := leaseHeld(ctx, tx, t, id, c); err != nil {
 			return err
-		}
-		if !held {
-			return ErrConflict
 		}
 		// Serialize writers of one attempt so the count and parents hold.
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,2))", fmt.Sprintf("%s/%s/%s/%d", t, id, c.Step, c.Revision)); err != nil {
@@ -217,4 +212,18 @@ func (e *Engine) Activities(ctx context.Context, t, id string, after int64) ([]A
 		}
 		return a, nil
 	})
+}
+
+// leaseHeld checks that c names the current, unexpired lease of a job and
+// keeps the job from completing until tx ends.
+func leaseHeld(ctx context.Context, tx pgx.Tx, t, id string, c Command) error {
+	var held bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM orvex_waits WHERE tenant=$1 AND id=$2 AND step=$3 AND revision=$4
+ AND status='job' AND lease=$5 AND expires>clock_timestamp() FOR SHARE)`, t, id, c.Step, c.Revision, c.Lease).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return ErrConflict
+	}
+	return nil
 }
