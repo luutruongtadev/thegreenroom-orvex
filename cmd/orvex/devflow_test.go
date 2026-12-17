@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +36,10 @@ func devFlow(t *testing.T, flow, format string, vars map[string]any) (ctx contex
 			t.Fatal(string(out))
 		}
 	}
-	if _, err := devkit.Init(root, flow, format == ".yaml"); err != nil {
+	if _, err := devkit.Setup(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := devkit.Example(root, flow, format == ".yaml"); err != nil {
 		t.Fatal(err)
 	}
 	source, err := os.ReadFile(filepath.Join(root, "flows", flow+format))
@@ -163,5 +168,64 @@ func TestParallelFlowMergesBehindTheGate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// "orvex dev run FILE" runs whatever flow the file draws: it loads the file
+// when it changed, and reuses the loaded version when it did not.
+func TestRunTakesTheFlowFile(t *testing.T) {
+	url := os.Getenv("ORVEX_TEST_DB")
+	if url == "" {
+		t.Skip("set ORVEX_TEST_DB")
+	}
+	ctx := context.Background()
+	e, err := engine.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	tenant := uuid.NewString()
+	if _, err := e.SaveTenant(ctx, engine.Tenant{ID: tenant, Name: tenant}, true); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(engineRouter(e, nil))
+	defer srv.Close()
+	c := &devClient{base: srv.URL + "/api/v1/tenants/" + tenant}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mine.yaml")
+	flow := `apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: MyFlow}
+spec:
+  variables: {goal: string}
+  start: Ask
+  steps:
+    Ask: {type: human, next: Done}
+    Done: {type: end}
+`
+	os.WriteFile(path, []byte(flow), 0o600)
+	t.Chdir(dir)
+	var out bytes.Buffer
+	for range 2 {
+		if err := devRun(c, []string{"-var", "goal=x", path}, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	versions, _ := e.Versions(ctx, tenant, "MyFlow")
+	if len(versions) != 1 {
+		t.Fatalf("an unchanged file must not be loaded again: %v\n%s", versions, out.String())
+	}
+	os.WriteFile(path, []byte(strings.Replace(flow, "Ask: {type: human", "Ask: {type: human, name: Ask me", 1)), 0o600)
+	if err := devRun(c, []string{path}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if versions, _ = e.Versions(ctx, tenant, "MyFlow"); len(versions) != 2 {
+		t.Fatalf("a changed file must be loaded: %v", versions)
+	}
+	if err := devRun(c, []string{"MyFlow"}, &out); err != nil {
+		t.Fatal("a loaded process can still be run by name:", err)
+	}
+	if err := devRun(c, []string{filepath.Join(dir, "missing.bpmn")}, &out); err == nil {
+		t.Fatal("a missing file must be an error")
 	}
 }

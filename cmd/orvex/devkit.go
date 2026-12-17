@@ -22,15 +22,15 @@ import (
 
 const devUsage = `orvex dev: run coding-agent workflows from the terminal
 
-  orvex dev init [solo]                      write a flow and orvex.dev.yaml into this project
+  orvex dev init [-example NAME [-yaml]]     prepare this project (orvex.dev.yaml, flows/)
   orvex dev up [-addr A] [-grpc A]           start the engine, its database and the step runner (keep it open)
-  orvex dev import FLOW.{yaml,bpmn}          load a flow into the engine
-  orvex dev run [-task TEXT] [-var k=v] [-f] PROCESS
-                                             start a run; -f follows it
+  orvex dev run [-var k=v] [-task T] [-f] FLOW_FILE
+                                             run the flow drawn in a BPMN, YAML or JSON file; -f follows it
   orvex dev status [RUN]                     list runs, or show one
   orvex dev logs RUN [STEP]                  output of the commands of a run
   orvex dev approve|reject RUN               answer the step that waits for you
   orvex dev cancel RUN                       stop a run
+  orvex dev import FLOW_FILE                 load a flow without running it (run does this for you)
   orvex dev doctor                           check that everything needed is present
 
 The database is a private PostgreSQL kept under ~/.orvex (ORVEX_HOME): the one

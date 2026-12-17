@@ -131,12 +131,18 @@ func TestEachRunGetsItsOwnWorktree(t *testing.T) {
 func TestInitNeverOverwritesAndLoads(t *testing.T) {
 	for _, yaml := range []bool{false, true} {
 		dir := t.TempDir()
+		if _, err := Setup(dir); err != nil {
+			t.Fatal(err)
+		}
+		if again, err := Setup(dir); err != nil || len(again) != 0 {
+			t.Fatal("setup must keep an existing orvex.dev.yaml", again, err)
+		}
 		for _, flow := range Flows() {
-			if _, err := Init(dir, flow, yaml); err != nil {
+			if _, _, err := Example(dir, flow, yaml); err != nil {
 				t.Fatal(flow, err)
 			}
-			if _, err := Init(dir, flow, yaml); err == nil || !strings.Contains(err.Error(), "already exists") {
-				t.Fatal("second init of", flow, err)
+			if _, _, err := Example(dir, flow, yaml); err == nil || !strings.Contains(err.Error(), "already exists") {
+				t.Fatal("second copy of", flow, err)
 			}
 		}
 		cfg, err := Load(dir)
@@ -152,7 +158,7 @@ func TestInitNeverOverwritesAndLoads(t *testing.T) {
 			t.Fatalf("drawn steps must carry their settings: %+v", cfg.Steps["Integrate"])
 		}
 	}
-	if _, err := Init(t.TempDir(), "nope", false); err == nil {
+	if _, _, err := Example(t.TempDir(), "nope", false); err == nil {
 		t.Fatal("unknown flow")
 	}
 }

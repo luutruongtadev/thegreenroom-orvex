@@ -74,30 +74,64 @@ func (c *devClient) do(method, path string, in, out any) error {
 	return nil
 }
 
+// devInit prepares a project: the settings file and a flows folder. The flow
+// itself is the developer's own BPMN, YAML or JSON file; -example copies one
+// of the samples to start from.
 func devInit(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("dev init", flag.ContinueOnError)
-	yaml := flags.Bool("yaml", false, "write a YAML flow with its commands in flows/FLOW.dev.yaml, instead of a BPMN file")
-	usage := fmt.Errorf("usage: orvex dev init [-yaml] [%s]", strings.Join(devkit.Flows(), "|"))
-	if err := flags.Parse(args); err != nil || flags.NArg() > 1 {
-		return usage
+	example := flags.String("example", "", "also copy a sample flow into flows/: "+strings.Join(devkit.Flows(), ", "))
+	yaml := flags.Bool("yaml", false, "with -example, the YAML version of the sample")
+	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
+		return fmt.Errorf("usage: orvex dev init [-example NAME [-yaml]]")
 	}
-	flow := "solo"
-	if flags.NArg() == 1 {
-		flow = flags.Arg(0)
-	}
-	files, err := devkit.Init(".", flow, *yaml)
+	files, err := devkit.Setup(".")
 	if err != nil {
 		return err
+	}
+	flow := "flows/YOUR_FLOW.bpmn"
+	if *example != "" {
+		var more []string
+		if flow, more, err = devkit.Example(".", *example, *yaml); err != nil {
+			return err
+		}
+		files = append(files, more...)
 	}
 	for _, f := range files {
 		fmt.Fprintln(out, "wrote", f)
 	}
-	ext := ".bpmn"
-	if *yaml {
-		ext = ".yaml"
+	if *example == "" {
+		fmt.Fprintln(out, "put your flow in flows/ (BPMN, YAML or JSON); each service task says what to run in an orvex.dev property")
 	}
-	fmt.Fprintf(out, "next: orvex dev up   (in one terminal)\n      orvex dev import flows/%s%s\n      %s\n", flow, ext, devkit.RunHint(flow))
+	fmt.Fprintf(out, "next: orvex dev up    (in another terminal, keep it open)\n      orvex dev run -f -var name=value %s\n", flow)
 	return nil
+}
+
+// deployFile loads a flow file into the engine, unless its latest version
+// already is this exact file, and returns the deployment to start.
+func deployFile(c *devClient, path string) (engine.Deployment, error) {
+	source, err := os.ReadFile(path)
+	if err != nil {
+		return engine.Deployment{}, err
+	}
+	def := engine.Definition{Format: filepath.Ext(path), Source: string(source)}
+	plan, err := def.Check()
+	if err != nil {
+		return engine.Deployment{}, fmt.Errorf("%s: %w", path, err)
+	}
+	var versions []engine.Deployment
+	if err := c.do("GET", "/definitions?process="+plan.Process, nil, &versions); err != nil {
+		return engine.Deployment{}, err
+	}
+	if len(versions) > 0 {
+		var latest engine.Definition
+		if err := c.do("GET", fmt.Sprintf("/definitions/%d", versions[0].Version), nil, &latest); err == nil &&
+			latest.Source == def.Source && latest.Format == def.Format {
+			return versions[0], nil
+		}
+	}
+	var dep engine.Deployment
+	err = c.do("POST", "/definitions", def, &dep)
+	return dep, err
 }
 
 func devImport(c *devClient, args []string, out io.Writer) error {
@@ -156,23 +190,33 @@ func devRun(c *devClient, args []string, out io.Writer) error {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return fmt.Errorf("usage: orvex dev run [-task TEXT] [-var name=value] [-f] PROCESS")
+		return fmt.Errorf("usage: orvex dev run [-task TEXT] [-var name=value] [-f] FLOW_FILE | PROCESS")
 	}
-	process := flags.Arg(0)
 	if *task != "" {
 		vars["task"] = *task
 	}
-	var versions []engine.Deployment
-	if err := c.do("GET", "/definitions?process="+process, nil, &versions); err != nil {
-		return err
+	target := flags.Arg(0)
+	var dep engine.Deployment
+	if info, err := os.Stat(target); err == nil && !info.IsDir() {
+		// The file is the flow: load it when it changed, then run it.
+		if dep, err = deployFile(c, target); err != nil {
+			return err
+		}
+	} else {
+		var versions []engine.Deployment
+		if err := c.do("GET", "/definitions?process="+target, nil, &versions); err != nil {
+			return err
+		}
+		if len(versions) == 0 {
+			return fmt.Errorf("%s is neither a flow file nor a loaded process", target)
+		}
+		dep = versions[0]
 	}
-	if len(versions) == 0 {
-		return fmt.Errorf("process %q is not imported: orvex dev import FILE", process)
-	}
+	process := dep.Process
 	key := make([]byte, 6)
 	rand.Read(key)
 	var inst engine.Instance
-	err := c.do("POST", "/instances", engine.StartRequest{Deployment: versions[0], BusinessKey: hex.EncodeToString(key), Variables: vars}, &inst)
+	err := c.do("POST", "/instances", engine.StartRequest{Deployment: dep, BusinessKey: hex.EncodeToString(key), Variables: vars}, &inst)
 	if err != nil {
 		return err
 	}
@@ -180,7 +224,7 @@ func devRun(c *devClient, args []string, out io.Writer) error {
 		data, _ := json.Marshal(runRecord{ID: inst.ID, Process: process, Task: *task, Started: time.Now()})
 		os.WriteFile(filepath.Join(runDir(inst.ID), "run.json"), data, 0o600)
 	}
-	fmt.Fprintf(out, "run %s started (%s v%d)\n", inst.ID, process, versions[0].Version)
+	fmt.Fprintf(out, "run %s started (%s v%d)\n", inst.ID, process, dep.Version)
 	if !*follow {
 		fmt.Fprintf(out, "follow it with: orvex dev status %s\n", inst.ID)
 		return nil

@@ -19,18 +19,23 @@ Dữ liệu được giữ giữa các lần chạy. Ctrl-C dừng cả engine l
 
 Engine ở chế độ dev: chỉ nghe localhost, không đăng nhập, không nạp dữ liệu demo. `~/.orvex/engine.json` ghi địa chỉ và pid để các lệnh sau tìm thấy engine.
 
-## G1: flow solo chạy bằng lệnh trong git worktree
+## G1: chạy flow của bạn, mỗi bước là một lệnh trong git worktree
+
+**File flow là nguồn duy nhất.** Tool không biết trước flow nào: bạn vẽ flow (BPMN, YAML hay JSON) theo cách của đội mình, `orvex dev run` chạy đúng theo file đó.
 
 ```bash
-cd my-project                       # một git repo có ít nhất một commit
-orvex dev init solo                 # tạo flows/solo.bpmn và orvex.dev.yaml (thêm -yaml nếu muốn flow YAML)
-orvex dev up                        # terminal 1: engine, database và bộ chạy bước (giữ mở)
-orvex dev import flows/solo.bpmn    # terminal 2
-orvex dev run -f -task "thêm cờ --version" Solo
-orvex dev approve RUN               # khi flow dừng ở bước Approve (hoặc: reject)
+cd my-project                        # một git repo có ít nhất một commit
+orvex dev init                       # tạo orvex.dev.yaml và thư mục flows/
+orvex dev up                         # terminal 1: engine, database và bộ chạy bước (giữ mở)
+orvex dev run -f -var task="thêm cờ --version" flows/my-flow.bpmn   # terminal 2
+orvex dev approve RUN                # khi flow dừng ở một bước của người (hoặc: reject)
 ```
 
-Flow `Solo`: `Plan → Code (kèm test, tối đa 3 vòng) → Review → Approve → Commit`. Các bước `job` dùng worker `agent-cmd`; **lệnh chạy cho từng bước nằm cạnh flow, trong `flows/<flow>.dev.yaml`** (và `orvex.dev.yaml` giữ cài đặt chung như `tenant`), không nằm trong flow. Nhờ vậy cùng một flow BPMN chạy được với Claude Code, Codex hay script bất kỳ. Mẫu mặc định dùng lệnh giả để chạy trọn vòng mà không cần agent; thay bằng lệnh thật (ví dụ `claude -p "$ORVEX_VAR_TASK"`).
+`orvex dev run FILE` nạp file vào engine nếu nó đổi so với lần trước (không đổi thì dùng lại bản đã nạp), rồi chạy. `-var` truyền biến đầu vào của flow; `-task T` là viết tắt của `-var task=T`. Đã nạp rồi thì cũng chạy được bằng tên process: `orvex dev run MyFlow`.
+
+Muốn có chỗ bắt đầu, `orvex dev init -example solo` hoặc `-example parallel` chép một flow mẫu vào `flows/` (thêm `-yaml` để lấy bản YAML). Mẫu chỉ là ví dụ, không bắt buộc. Mẫu dùng lệnh giả để chạy trọn vòng mà không cần agent; thay bằng lệnh thật (ví dụ `claude -p "$ORVEX_VAR_TASK"`).
+
+Ví dụ `solo`: `Plan → Code (kèm test, tối đa 3 vòng) → Review → Approve → Commit`.
 
 ### Vẽ flow bằng BPMN
 
@@ -42,7 +47,7 @@ Flow là file BPMN thường, mở và sửa được trong Camunda Modeler hay 
 
 ![Flow parallel vẽ bằng BPMN](screenshots/dev-parallel-bpmn.png)
 
-`orvex dev init parallel` và `orvex dev init solo` ghi hai flow mẫu như trên vào `flows/`. Task không có `orvex.dev` có thể nhận lệnh từ `flows/*.dev.yaml` (khóa là id task) hoặc `orvex.dev.yaml`; cùng một id không được khai báo hai nơi.
+Task không có `orvex.dev` có thể nhận lệnh từ `flows/*.dev.yaml` (khóa là id task) hoặc `orvex.dev.yaml`; cùng một id không được khai báo hai nơi.
 
 ### Lệnh cho bước trong YAML: flows/<flow>.dev.yaml
 
@@ -65,12 +70,11 @@ Không có `ok` mà lệnh thoát khác 0 thì job lỗi và engine thử lại 
 - Ngoài git repo (hoặc `worktree: false`) các bước chạy ngay trong thư mục dự án.
 - `orvex dev logs RUN [BƯỚC]` đọc output đầy đủ ở `.orvex/runs/<run>/<bước>.log`. Mỗi lệnh cũng là một span `tool` trong activity tracing của engine.
 
-### Flow song song với cổng merge (`parallel`)
+### Ví dụ song song với cổng merge (`parallel`)
 
 ```bash
-orvex dev init parallel             # flows/parallel.bpmn
-orvex dev import flows/parallel.bpmn
-orvex dev run -f -var feature="thêm --version" -var fix="sửa lỗi input rỗng" -var tests="phủ parser" Parallel
+orvex dev init -example parallel    # chép flows/parallel.bpmn (sơ đồ ở trên)
+orvex dev run -f -var feature="thêm --version" -var fix="sửa lỗi input rỗng" -var tests="phủ parser" flows/parallel.bpmn
 ```
 
 Ba agent (Feature, Fix, Tests) chạy cùng lúc, mỗi agent một worktree và một nhánh. Lỗi kiểm tra quay lại đúng agent đó kèm output lỗi (tối đa `rounds` lần). Sau đó cổng merge gộp từng nhánh vào một worktree tích hợp, chạy bộ kiểm tra đầy đủ trên kết quả gộp, và **nhánh chính chỉ nhúc nhích sau khi bạn duyệt**: `Join → Integrate → (Resolve) → Approve → Promote`.
