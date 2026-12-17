@@ -13,6 +13,8 @@ Deploy [examples/agent-invoice.yaml](../examples/agent-invoice.yaml), start mộ
 
 ## Tab Agent
 
+[Ảnh dạng cây](screenshots/agent-tree.png) · [Ảnh dạng waterfall](screenshots/agent-waterfall.png)
+
 - **Tree** hiện ai gọi ai. Các lời gọi của subagent nằm bên dưới subagent. Bấm mũi tên để thu gọn.
 - **Waterfall** hiện mỗi hoạt động trên trục thời gian của lần chạy, nên thấy ngay bước nào chậm và bước nào chạy song song.
 - Dòng tóm tắt cộng tổng thời gian, token, chi phí, số hoạt động theo loại và số lỗi.
