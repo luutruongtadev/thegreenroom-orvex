@@ -89,7 +89,7 @@ Approve:
   next: Approved
 ```
 
-- `timeout` chỉ dùng cho `job` và `human`, tối đa một timer mỗi task. Mặc định là interrupting. BPMN dùng `boundaryEvent attachedToRef` với `timerEventDefinition` dạng `PT<n>S`. Native đặt tên node là `<task>.timeout`.
+- `timeout` chỉ dùng cho `job` và `human`. Native YAML có tối đa một timer mỗi task; BPMN gắn được nhiều boundary, xem [Nhiều boundary trên một task](#nhiều-boundary-trên-một-task--523). Mặc định là interrupting. BPMN dùng `boundaryEvent attachedToRef` với `timerEventDefinition`. Thời lượng theo ISO 8601 như Camunda: `PT30S`, `PT15M`, `PT1H30M`, `P1D`, `P2W`. Tháng, năm, `timeDate` và biểu thức FEEL chưa được hỗ trợ. Native đặt tên node là `<task>.timeout`.
 - Khi hết hạn, task bị hủy và không ghi output. Lease của job bị thu hồi, nên worker gửi kết quả muộn nhận 409. Nhánh timer chỉ thấy các biến có trước khi task bắt đầu.
 - Verify chọn nhánh timer khi thời gian mock **lớn hơn** timeout. Hoàn thành đúng bằng timeout vẫn tính là kịp.
 - Engine lưu deadline tuyệt đối trong `orvex_waits.deadline`. `Tick` xử lý timer quá hạn, kể cả timer bị lỡ trong lúc dịch vụ dừng. Timeline ghi thao tác `timeout`.
@@ -110,13 +110,33 @@ Remind:
 Reminded: { type: end }
 ```
 
-- Hết giờ, task vẫn chờ như cũ. Job giữ nguyên lease và revision, nên worker đang chạy không bị ảnh hưởng. Đồng thời, nhánh timer chạy một lần bên cạnh. Timer không lặp lại.
+- Hết giờ, task vẫn chờ như cũ. Job giữ nguyên lease và revision, nên worker đang chạy không bị ảnh hưởng. Đồng thời, nhánh timer chạy bên cạnh. Muốn nhắc lặp lại, dùng `timeCycle` trong BPMN (xem bên dưới).
 - Nhánh timer phải kết thúc bằng end event riêng và không được gộp vào nhánh chính, kể cả trong parallel branch. Các bước trên nhánh này chỉ đọc biến, không có `outputs`, `results` hay `form`. Nhờ vậy kết quả không phụ thuộc vào việc task hay nhánh timer xong trước. Validate báo lỗi nếu vi phạm.
 - Instance chỉ hoàn thành khi cả nhánh chính và nhánh timer đều tới end event.
 - BPMN dùng `cancelActivity="false"`. Trong Modeler, chọn boundary timer rồi bỏ chọn **Interrupting**.
 - Verify chạy nhánh timer khi thời gian mock của task lớn hơn `seconds`. Nhánh timer thấy biến tại lúc task bắt đầu, còn task vẫn ghi output như bình thường.
 
-Chưa hỗ trợ nhiều boundary timer trên một task, timer lặp lại, timer gắn vào message event và receive task. Các phần này nên làm theo mẫu từ pilot thực tế.
+### Nhiều boundary trên một task · 5.23
+
+BPMN gắn được nhiều boundary event vào một `userTask` hoặc `serviceTask`, giống Camunda:
+
+```xml
+<boundaryEvent id="Late" attachedToRef="Approve"><timerEventDefinition><timeDuration>PT1H</timeDuration></timerEventDefinition></boundaryEvent>
+<boundaryEvent id="Cancel" attachedToRef="Approve"><messageEventDefinition messageRef="Msg_cancel"/></boundaryEvent>
+<boundaryEvent id="Remind" attachedToRef="Approve" cancelActivity="false"><timerEventDefinition><timeCycle>R3/PT1D</timeCycle></timerEventDefinition></boundaryEvent>
+```
+
+- **Message boundary**: interrupting hủy task và đi theo nhánh message, có thể ghi payload theo Result types. Non-interrupting thì mỗi message chạy nhánh phụ một lần nữa.
+- **Timer lặp** `timeCycle`: `R3/PT1D` nổ ba lần, `R/PT1H` nổ cho tới khi task hoặc scope kết thúc. Mỗi lần nổ chạy nhánh phụ một lần. Timer lặp chỉ có nghĩa khi non-interrupting; timer interrupting nổ một lần. Timer catch event giữa luồng không lặp.
+- Các nhánh phụ chạy song song được, kể cả trên cùng một bước. Lần đầu giữ tên bước, ví dụ `Nudge`; các lần sau có hậu tố riêng như `Nudge#1`. Inbox, worker và API dùng nguyên tên này trong `Step`. Operations gom chúng vào cùng node trên sơ đồ.
+- Khi task hoàn thành hoặc bị hủy, mọi subscription của nó kết thúc. Các nhánh phụ đã bắt đầu vẫn chạy tiếp tới end event của chúng.
+- Verify dùng đồng hồ ảo:
+  - Event sớm nhất trước khi task xong sẽ thắng.
+  - Nhánh phụ non-interrupting chỉ chạy nếu nổ trước khi task kết thúc hoặc bị cắt.
+  - Với timer lặp và message lặp, Verify chạy nhánh phụ một lần. Nhánh phụ không ghi biến, nên biến và output vẫn trùng với Engine; chỉ Path của Engine có thêm các lần lặp.
+- YAML có `timeout` cho một timer. Task có message boundary hoặc nhiều boundary chỉ sửa được ở BPMN.
+
+Chưa hỗ trợ: boundary error, escalation, signal và conditional; receive task; timer `timeDate`.
 
 ## Nâng cấp
 

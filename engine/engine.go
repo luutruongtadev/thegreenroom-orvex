@@ -63,6 +63,10 @@ type Instance struct {
 	Correlation       string     `json:",omitempty"`
 	Deadline          *time.Time `json:",omitempty"`
 	Race              string     `json:",omitempty"`
+	// Fired counts the firings of each non-interrupting scope event, and
+	// Spawned numbers the side paths of repeated firings.
+	Fired   map[string]int `json:",omitempty"`
+	Spawned int            `json:",omitempty"`
 	// focused is the wait the current transition acts on. kept names a
 	// wait a non-interrupting timer left running.
 	focused               Wait

@@ -6,6 +6,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -375,20 +377,24 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer") && t.Name == (xml.Name{Space: model, Local: "timerEventDefinition"}) && current.Seconds == 0 {
 				var timer struct {
 					Duration []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeDuration"`
+					Cycle    []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeCycle"`
 					Other    []struct{} `xml:",any"`
 				}
 				if err := d.DecodeElement(&timer, &t); err != nil {
 					return nil, err
 				}
-				if len(timer.Duration) != 1 || len(timer.Other) > 0 {
-					return nil, fmt.Errorf("%s: only fixed timer durations supported", current.ID)
+				if len(timer.Duration)+len(timer.Cycle) != 1 || len(timer.Other) > 0 {
+					return nil, fmt.Errorf("%s: a timer needs one timeDuration or timeCycle; timeDate is not supported", current.ID)
 				}
-				value := strings.TrimSpace(timer.Duration[0])
-				seconds, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(value, "PT"), "S"), 10, 32)
-				if err != nil || seconds <= 0 || value != fmt.Sprintf("PT%dS", seconds) {
-					return nil, fmt.Errorf("%s: expected PT<n>S", current.ID)
+				value := strings.Join(append(timer.Duration, timer.Cycle...), "")
+				seconds, repeat, err := Timer(value, len(timer.Cycle) == 1)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", current.ID, err)
 				}
-				current.Seconds = seconds
+				if repeat != 0 && current.Kind == "timer" {
+					return nil, fmt.Errorf("%s: a timer catch event cannot repeat; use timeDuration", current.ID)
+				}
+				current.Seconds, current.Repeat = seconds, repeat
 				continue
 			} else if depth == 3 && stack[2].Local == "sequenceFlow" && t.Name == (xml.Name{Space: model, Local: "conditionExpression"}) {
 				e := &g.Edges[len(g.Edges)-1]
@@ -450,4 +456,53 @@ func list(v string) []string {
 		}
 	}
 	return out
+}
+
+var (
+	isoDuration = regexp.MustCompile(`^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$`)
+	isoCycle    = regexp.MustCompile(`^R(\d*)/(P.+)$`)
+)
+
+// Timer reads an ISO 8601 duration such as PT30S, PT1H30M, P1D or P2W, or a
+// cycle such as R3/PT1H. repeat counts the firings of a cycle: 0 for a
+// duration, n for Rn, -1 for R (until the task or scope ends). Months and
+// years have no fixed length and are refused, as are FEEL expressions.
+func Timer(value string, cycle bool) (seconds int64, repeat int, err error) {
+	value = strings.TrimSpace(value)
+	if cycle {
+		m := isoCycle.FindStringSubmatch(value)
+		if m == nil {
+			return 0, 0, fmt.Errorf("expected a cycle such as R3/PT1H, got %q", value)
+		}
+		repeat = -1
+		if m[1] != "" {
+			n, err := strconv.Atoi(m[1])
+			if err != nil || n < 1 || n > 10000 {
+				return 0, 0, fmt.Errorf("invalid repetition count in %q", value)
+			}
+			repeat = n
+		}
+		value = m[2]
+	}
+	m := isoDuration.FindStringSubmatch(value)
+	if m == nil || value == "P" || strings.HasSuffix(value, "T") {
+		return 0, 0, fmt.Errorf("expected an ISO 8601 duration such as PT30S, PT1H or P1D, got %q", value)
+	}
+	for i, unit := range []int64{7 * 86400, 86400, 3600, 60, 1} {
+		if m[i+1] == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(m[i+1], 10, 64)
+		if err != nil || n > math.MaxInt32 {
+			return 0, 0, fmt.Errorf("duration %q is too long", value)
+		}
+		seconds += n * unit
+	}
+	if seconds <= 0 || seconds > math.MaxInt32 {
+		return 0, 0, fmt.Errorf("duration %q must be between 1 second and about 68 years", value)
+	}
+	if repeat == 1 {
+		repeat = 0
+	}
+	return seconds, repeat, nil
 }

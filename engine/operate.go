@@ -21,7 +21,8 @@ func (i Instance) Tokens() []Token {
 	}
 	out := []Token{}
 	for _, w := range i.Waits {
-		out = append(out, Token{i.ID + "/" + w.Step, w.Step, w.Status})
+		// Repeated side paths share their node: "Note#2" is on Note.
+		out = append(out, Token{i.ID + "/" + w.Step, base(w.Step), w.Status})
 	}
 	return out
 }
@@ -114,7 +115,7 @@ func (e *Engine) Overview(ctx context.Context, t string, v int64) (Overview, err
 	if err != nil {
 		return Overview{}, err
 	}
-	rows, err := e.db.Query(ctx, `SELECT w.step,count(*),count(*) FILTER(WHERE w.status='incident')
+	rows, err := e.db.Query(ctx, `SELECT split_part(w.step,'#',1),count(*),count(*) FILTER(WHERE w.status='incident')
  FROM orvex_waits w JOIN orvex_instances i USING(tenant,id) WHERE i.tenant=$1 AND i.version=$2 GROUP BY 1`, t, v)
 	if err != nil {
 		return Overview{}, err
@@ -140,7 +141,7 @@ func (e *Engine) Runs(ctx context.Context, t string, v int64, node, status, sear
  JOIN orvex_history h ON h.tenant=i.tenant AND h.id=i.id AND h.revision=1
  JOIN orvex_history last ON last.tenant=i.tenant AND last.id=i.id AND last.revision=i.revision
  WHERE i.tenant=$1 AND i.version=$2
- AND (($3='' AND ($4='' OR i.status=$4)) OR EXISTS (SELECT 1 FROM orvex_waits w WHERE w.tenant=i.tenant AND w.id=i.id AND ($3='' OR w.step=$3) AND ($4='' OR $4='active' OR w.status=$4)))
+ AND (($3='' AND ($4='' OR i.status=$4)) OR EXISTS (SELECT 1 FROM orvex_waits w WHERE w.tenant=i.tenant AND w.id=i.id AND ($3='' OR split_part(w.step,'#',1)=$3) AND ($4='' OR $4='active' OR w.status=$4)))
  AND ($5='' OR strpos(lower(i.business_key),lower($5))>0 OR strpos(i.id,$5)>0)
  ORDER BY last.recorded_at DESC,i.id LIMIT 25 OFFSET $6`, t, v, node, status, search, offset)
 	if err != nil {

@@ -42,6 +42,30 @@ export function focusOf(node?: Element) {
   return bo.id as string;
 }
 // Reserve room for the bpmn-js palette and top-right controls.
+// Read the seconds of an ISO 8601 duration such as PT1H30M or P1D, and the
+// repetitions of a cycle such as R3/PT1H: "" for none, "-1" until done.
+export function timerOf(def?: {
+  timeDuration?: { body?: string };
+  timeCycle?: { body?: string };
+}) {
+  let text = (def?.timeDuration?.body || def?.timeCycle?.body || "").trim();
+  let repeat = "";
+  const cycle = /^R(\d*)\/(P.+)$/.exec(text);
+  if (def?.timeCycle && cycle) {
+    repeat = cycle[1] || "-1";
+    text = cycle[2];
+  }
+  const m =
+    /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(
+      text,
+    );
+  const units = [604800, 86400, 3600, 60, 1];
+  const seconds = m
+    ? units.reduce((sum, u, i) => sum + Number(m[i + 1] || 0) * u, 0)
+    : 0;
+  return { seconds: seconds || "", repeat, text };
+}
+
 function fit(canvas: Canvas) {
   const { inner, outer } = canvas.viewbox();
   if (!outer.width || !outer.height) return;
@@ -259,6 +283,8 @@ function Properties({
   const timer = bo.eventDefinitions?.find(
     (x: { $type: string }) => x.$type === "bpmn:TimerEventDefinition",
   );
+  const schedule = timerOf(timer);
+  const [repeat, setRepeat] = useState(schedule.repeat);
   const [expr, setExpr] = useState<string>(bo.conditionExpression?.body || "");
   const [lang, setLang] = useState<Language>(() => {
     const l = String(
@@ -414,14 +440,22 @@ function Properties({
       });
     }
     if (data.has("seconds")) {
-      const timeDuration = moddle.create("bpmn:FormalExpression", {
-        body: "PT" + data.get("seconds") + "S",
+      // A repeating timer is a cycle, as Camunda writes it: R3/PT1H.
+      const every = "PT" + data.get("seconds") + "S";
+      const times = String(data.get("times") || "").trim();
+      const cyclic = repeat !== "";
+      if (cyclic && repeat !== "-1" && !/^[1-9]\d*$/.test(times))
+        throw Error("Enter how many times the timer fires");
+      const expression = moddle.create("bpmn:FormalExpression", {
+        body: cyclic
+          ? "R" + (repeat === "-1" ? "" : times) + "/" + every
+          : every,
       });
       const def = moddle.create("bpmn:TimerEventDefinition", {
         id: timer.id,
-        timeDuration,
+        [cyclic ? "timeCycle" : "timeDuration"]: expression,
       });
-      timeDuration.$parent = def;
+      expression.$parent = def;
       def.$parent = bo;
       props.eventDefinitions = [def];
     }
@@ -575,12 +609,50 @@ function Properties({
               max="2147483647"
               name="seconds"
               required
-              defaultValue={
-                timer.timeDuration?.body?.match(/^PT(\d+)S$/)?.[1] || ""
-              }
+              defaultValue={schedule.seconds}
             />
+            {schedule.text && !/^PT\d+S$/.test(schedule.text) && (
+              <small className="exprNote">
+                {schedule.seconds
+                  ? schedule.text + " in the source"
+                  : "Unsupported: " + schedule.text}
+              </small>
+            )}
           </label>
         )}
+      {timer && (bo.$type === "bpmn:BoundaryEvent" || triggered) && (
+        <>
+          <label>
+            Repeat
+            <select
+              value={repeat === "" ? "" : repeat === "-1" ? "-1" : "n"}
+              onChange={(e) =>
+                setRepeat(
+                  e.target.value === "n"
+                    ? schedule.repeat || "2"
+                    : e.target.value,
+                )
+              }
+            >
+              <option value="">Fire once</option>
+              <option value="n">Fire a number of times</option>
+              <option value="-1">Until the task or scope ends</option>
+            </select>
+          </label>
+          {repeat !== "" && repeat !== "-1" && (
+            <label>
+              Times
+              <input type="number" min="2" name="times" defaultValue={repeat} />
+            </label>
+          )}
+          {repeat !== "" && (
+            <small className="exprNote">
+              Repeats only when not interrupting: each firing runs the event
+              path again.
+            </small>
+          )}
+        </>
+      )}
       {(timer || message) &&
         (bo.$type === "bpmn:BoundaryEvent" || triggered) && (
           <>
@@ -602,8 +674,8 @@ function Properties({
                 ? "task or subprocess"
                 : "scope"}{" "}
               and takes the event path. Otherwise the work keeps running and the
-              event path runs once beside it; that path must end on its own and
-              cannot write variables.
+              event path runs beside it, again for every message or timer cycle;
+              that path must end on its own and cannot write variables.
             </small>
           </>
         )}

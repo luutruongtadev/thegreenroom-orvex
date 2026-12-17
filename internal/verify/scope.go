@@ -111,7 +111,7 @@ func Scope(src Source, types map[string]string, at string) ([]Variable, error) {
 	for _, id := range order {
 		m, p := writers{}, writers{}
 		join := nodes[id].Kind == "parallelGateway" && len(preds[id]) > 1
-		if b := nodes[id]; b.Kind == "boundaryTimer" && nodes[b.AttachedTo] != nil && must[b.AttachedTo] != nil {
+		if b := nodes[id]; b.Event() && nodes[b.AttachedTo] != nil && must[b.AttachedTo] != nil {
 			// The interrupted task wrote nothing, so the timer path sees
 			// only what was available when the task started.
 			must[id], may[id] = maps.Clone(must[b.AttachedTo]), maps.Clone(may[b.AttachedTo])

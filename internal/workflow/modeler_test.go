@@ -56,7 +56,14 @@ func TestTimerProjection(t *testing.T) {
 	if _, err := Native(g); err != nil || g.Nodes[1].Seconds != 60 {
 		t.Fatal(err, g)
 	}
-	for _, bad := range []string{"PT0S", "PT-2S", "P2D", "=now"} {
+	// Camunda models use any ISO 8601 duration with a fixed length.
+	for value, seconds := range map[string]int64{"PT1H": 3600, "PT1H30M": 5400, "P1D": 86400, "P1W": 604800, "P1DT2S": 86402} {
+		g, err := Parse(strings.NewReader(strings.Replace(src, "PT60S", value, 1)), ".bpmn")
+		if err != nil || g.Nodes[1].Seconds != seconds {
+			t.Error(value, err)
+		}
+	}
+	for _, bad := range []string{"PT0S", "PT-2S", "P1M", "P1Y", "PT", "P", "PT1.5S", "=now"} {
 		if _, err := Parse(strings.NewReader(strings.Replace(src, "PT60S", bad, 1)), ".bpmn"); err == nil {
 			t.Error(bad)
 		}

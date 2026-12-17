@@ -118,6 +118,28 @@ func (i Instance) syncWaits(ctx context.Context, tx pgx.Tx, t string) error {
 	}
 	return nil
 }
+
+// Steps of a side path started by a repeated non-interrupting event carry
+// a token suffix, "Note#3", so that several runs of the same path wait at
+// once. Suffixes nest: a token belongs to every scope entered under a
+// prefix of its suffix.
+func base(token string) string {
+	id, _, _ := strings.Cut(token, "#")
+	return id
+}
+func suffix(token string) string { return token[len(base(token)):] }
+func under(token, prefix string) bool {
+	s := suffix(token)
+	return s == prefix || strings.HasPrefix(s, prefix+"#")
+}
+func tokens(ids []string, suf string) []string {
+	out := make([]string, len(ids))
+	for k, id := range ids {
+		out[k] = id + suf
+	}
+	return out
+}
+
 func (i *Instance) advance(ctx context.Context, d Definition, output map[string]any, now time.Time) error {
 	p, err := d.program()
 	if err != nil {
@@ -128,33 +150,42 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 	}
 	queue := []string{p.Plan().Steps[0].ID}
 	// open subscribes to the events of a scope as it is entered.
-	open := func(scope string, local map[string]any) error {
+	open := func(scope, suf string, local map[string]any) error {
 		for _, e := range p.Events(scope) {
 			w, err := newWait(p, e, local, now, i.Revision+1)
 			if err != nil {
 				return err
 			}
-			w.Scope = scope
+			w.Step, w.Scope = e.ID+suf, scope+suf
 			i.Waits = append(i.Waits, w)
 		}
 		return nil
 	}
+	// within reports whether a wait or join belongs to one entry of a scope.
+	within := func(token, scope, suf string) bool {
+		return under(token, suf) && p.Within(base(token), scope)
+	}
+	// leave ends the subscriptions of one entry of a scope.
+	leave := func(scope string) {
+		i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool { return w.Scope == scope })
+	}
 	if i.Revision == 0 {
 		i.Variables, err = verify.Values(output, p.Types)
 		if err == nil {
-			err = open(p.Process(), i.Variables)
+			err = open(p.Process(), "", i.Variables)
 		}
 	} else {
-		s := p.Step(i.Step)
+		s := p.Step(base(i.Step))
 		if s == nil {
 			return ErrConflict
 		}
-		queue = s.Next
+		suf := suffix(i.Step)
+		queue = tokens(s.Next, suf)
 		if i.Race != "" {
 			// This event won its race: drop the other waits of the gateway.
 			i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool { return w.Race == i.Race })
 			i.Path = append(i.Path, s.ID)
-			i.Decisions = append(i.Decisions, p.Route(i.Race, s.ID))
+			i.Decisions = append(i.Decisions, p.Route(base(i.Race), s.ID))
 			i.Race = ""
 		}
 		if i.Action == "timeout" {
@@ -163,33 +194,64 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 			if b == nil {
 				return ErrConflict
 			}
-			queue = []string{s.Boundary}
+			queue = []string{s.Boundary + suf}
 			if b.NonInterrupting {
 				// The task keeps waiting, without its deadline.
 				w := i.focused
 				w.Deadline = nil
 				i.Waits = append(i.Waits, w)
 				i.kept = w.Step
+			} else if ts := p.TaskScope(s.ID); ts != "" {
+				leave(ts + suf)
 			}
 		} else if scope := p.EventScope(s.ID); scope != "" {
-			// A scope event fired. An interrupting one ends everything still
-			// running in the scope, its other events included. One that does
-			// not interrupt fires once per scope, like the side paths of
-			// task timers: a step holds one wait at a time.
 			i.Path = append(i.Path, s.ID)
 			if !s.NonInterrupting {
-				i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool { return w.Scope == scope || p.Within(w.Step, scope) })
+				// An interrupting event ends everything still running in this
+				// entry of the scope. A boundary event ends the scope with its
+				// other events; an event subprocess runs inside the scope, whose
+				// boundary events still apply until it completes.
+				trigger := p.Trigger(s.ID)
+				i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool {
+					return within(w.Step, scope, suf) || !trigger && w.Scope == scope+suf
+				})
 				for id := range i.Arrivals {
-					if p.Within(id, scope) {
+					if within(id, scope, suf) {
 						delete(i.Arrivals, id)
 					}
 				}
 				if i.Status != "timer" && i.Action != "replay" {
 					i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
 				}
+			} else {
+				// It fires again for every message, or every cycle of its
+				// timer, until the scope ends. The first run keeps the plain
+				// step names; later runs get a token of their own.
+				if i.Fired == nil {
+					i.Fired = map[string]int{}
+				}
+				i.Fired[i.Step]++
+				n := i.Fired[i.Step]
+				if n > 1 {
+					i.Spawned++
+					queue = tokens(s.Next, suf+"#"+strconv.Itoa(i.Spawned))
+				}
+				w := i.focused
+				w.Revision = i.Revision + 1
+				if s.Kind == "boundaryMessage" {
+					i.Waits = append(i.Waits, w)
+				} else if s.Repeat < 0 || n < s.Repeat {
+					due := w.Due.Add(time.Duration(s.Seconds) * time.Second)
+					w.Due = &due
+					i.Waits = append(i.Waits, w)
+				}
 			}
 		} else if i.Status != "timer" && i.Action != "replay" {
 			i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
+		}
+		// A task that completes leaves the scope of its extra boundaries.
+		if ts := p.TaskScope(s.ID); ts != "" && i.Action != "timeout" {
+			leave(ts + suf)
 		}
 	}
 	if err != nil {
@@ -208,38 +270,40 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 	}
 
 	for len(queue) > 0 {
-		id := queue[0]
+		token := queue[0]
 		queue = queue[1:]
+		id, suf := base(token), suffix(token)
 		s := p.Step(id)
 		if s == nil {
 			return fmt.Errorf("unknown step %q", id)
 		}
 		if s.Kind == "parallelGateway" && p.Degree[id] > 1 {
-			i.Arrivals[id]++
-			if i.Arrivals[id] < p.Degree[id] {
+			i.Arrivals[token]++
+			if i.Arrivals[token] < p.Degree[id] {
 				continue
 			}
-			delete(i.Arrivals, id)
+			delete(i.Arrivals, token)
 		}
 		local := p.Enter(s, i.Variables, i.Branches)
 		i.Path = append(i.Path, id)
 		if scope := p.Opens(id); scope != "" {
-			if err := open(scope, local); err != nil {
+			if err := open(scope, suf, local); err != nil {
 				return err
 			}
 		}
 		if scope := p.Closes(id); scope != "" {
-			i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool { return w.Scope == scope })
+			leave(scope + suf)
 		}
 		switch s.Kind {
 		case "endEvent":
 			i.Status = "completed"
-			i.Step = id
+			i.Step = token
 		case "userTask", "serviceTask", "timer", "message":
 			w, err := newWait(p, s, local, now, i.Revision+1)
 			if err != nil {
 				return err
 			}
+			w.Step = token
 			i.Waits = append(i.Waits, w)
 		case "eventBasedGateway":
 			// Every catch event waits at once; the first to fire wins.
@@ -249,7 +313,7 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				if err != nil {
 					return err
 				}
-				w.Race = s.ID
+				w.Step, w.Race = id+suf, token
 				i.Waits = append(i.Waits, w)
 			}
 		case "businessRuleTask":
@@ -262,7 +326,7 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 			if i.Variables, err = p.Commit(s, i.Variables, out, i.Branches); err != nil {
 				return fmt.Errorf("%s: %w", id, err)
 			}
-			queue = append(queue, s.Next...)
+			queue = append(queue, tokens(s.Next, suf)...)
 		case "exclusiveGateway":
 			vars := maps.Clone(local)
 			if vars == nil {
@@ -277,9 +341,9 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 			if decision != "" {
 				i.Decisions = append(i.Decisions, decision)
 			}
-			queue = append(queue, next)
+			queue = append(queue, next+suf)
 		default:
-			queue = append(queue, s.Next...)
+			queue = append(queue, tokens(s.Next, suf)...)
 		}
 	}
 	// Subscriptions alone do not keep an instance running.
