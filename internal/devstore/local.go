@@ -74,9 +74,10 @@ func startLocal(bin, dir string, port int) (*Store, error) {
 		// TCP only: no socket directory on Windows.
 		options = fmt.Sprintf("-p %d -c listen_addresses=127.0.0.1", port)
 	}
-	if out, err := exec.Command(filepath.Join(bin, "pg_ctl"), "start", "-D", data, "-w", "-t", "60",
-		"-l", filepath.Join(dir, "postgres.log"), "-o", options).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("pg_ctl start: %w\n%s", err, strings.TrimSpace(string(out)))
+	start := exec.Command(filepath.Join(bin, "pg_ctl"), "start", "-D", data, "-w", "-t", "60",
+		"-l", filepath.Join(dir, "postgres.log"), "-o", options)
+	if out, err := runToFile(start, filepath.Join(dir, "pg_ctl.log")); err != nil {
+		return nil, fmt.Errorf("pg_ctl start: %w\n%s", err, out)
 	}
 	return &Store{
 		URL:      fmt.Sprintf("postgres://%s:%s@127.0.0.1:%d/postgres?sslmode=disable", user, password, port),
@@ -89,4 +90,21 @@ func startLocal(bin, dir string, port int) (*Store, error) {
 			return nil
 		},
 	}, nil
+}
+
+// runToFile runs cmd with its output in a file rather than a pipe. On Windows
+// pg_ctl starts the server with inherited handles, so the server would hold
+// a pipe open and the wait for its end would never return.
+func runToFile(cmd *exec.Cmd, name string) (string, error) {
+	f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	cmd.Stdout, cmd.Stderr = f, f
+	if err := cmd.Run(); err != nil {
+		out, _ := os.ReadFile(name)
+		return strings.TrimSpace(string(out)), err
+	}
+	return "", nil
 }

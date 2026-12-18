@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -85,6 +86,10 @@ func Start(log io.Writer) (*Store, error) {
 	}
 	if bin := localBin(); bin != "" {
 		return startLocal(bin, dir, port)
+	}
+	if runtime.GOOS == "windows" && runtime.GOARCH != "amd64" {
+		// Maven Central has no embedded PostgreSQL for Windows on ARM.
+		return nil, fmt.Errorf("no embedded PostgreSQL for windows/%s: install PostgreSQL (or set PG_BIN to its bin folder), or set DATABASE_URL", runtime.GOARCH)
 	}
 	cfg := embedded.DefaultConfig().
 		Username(user).Password(password).Database(database).
