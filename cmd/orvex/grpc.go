@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -162,12 +163,17 @@ func job(tenant string, c engine.Claim) (*workerpb.Job, error) {
 	if err != nil {
 		return nil, err
 	}
+	key := tenant + "/" + c.ID + "/" + c.Step
+	if n := c.Visit(); n > 1 {
+		// A step the flow looped back to is a new effect.
+		key += "/" + strconv.Itoa(n)
+	}
 	return &workerpb.Job{
 		InstanceId: c.ID, Step: c.Step, Revision: c.Revision, Lease: c.Lease,
 		Expires: timestamppb.New(c.Expires), Worker: c.Worker,
 		Process: c.Process, Version: c.Version, BusinessKey: c.BusinessKey,
 		Variables: vars, Failures: int32(c.Failures), MaxAttempts: int32(attempts(c.MaxAttempts)),
-		IdempotencyKey: tenant + "/" + c.ID + "/" + c.Step,
+		IdempotencyKey: key,
 	}, nil
 }
 

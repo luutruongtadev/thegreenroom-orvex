@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,8 +73,12 @@ func (e *Engine) ParkJob(ctx context.Context, t, id string, c Command, key strin
 	if c.Step == "" || c.Lease == "" || key == "" {
 		return fmt.Errorf("step, revision, lease and key required")
 	}
+	key, err := e.visitKey(ctx, t, id, c.Step, key)
+	if err != nil {
+		return err
+	}
 	c.ParkKey = key
-	_, err := e.change(ctx, t, Instance{ID: id}, "park", c)
+	_, err = e.change(ctx, t, Instance{ID: id}, "park", c)
 	return err
 }
 
@@ -85,6 +90,23 @@ func (e *Engine) unpark(ctx context.Context, t, id, step string, revision int64)
 		return nil // not parked, or already released
 	}
 	return err
+}
+
+// visitKey scopes an action key to one visit of a step. A flow that loops
+// back runs a step again; a decision made on an earlier visit must not
+// answer the same key on a later one. The first visit keeps the plain key.
+func (e *Engine) visitKey(ctx context.Context, t, id, step, key string) (string, error) {
+	i, err := e.Get(ctx, t, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrConflict
+		}
+		return "", err
+	}
+	if n := i.visit(step); n > 1 {
+		return key + "@" + strconv.Itoa(n), nil
+	}
+	return key, nil
 }
 
 // Final reports whether the agent may stop waiting.
@@ -116,6 +138,9 @@ func (e *Engine) RequestAction(ctx context.Context, t, id string, c Command, r A
 	}
 	// An agent over budget gets no more approvals; its job stops here.
 	if err := e.enforceBudget(ctx, t, id, c); err != nil {
+		return out, err
+	}
+	if r.Key, err = e.visitKey(ctx, t, id, c.Step, r.Key); err != nil {
 		return out, err
 	}
 	err = pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
@@ -203,6 +228,10 @@ func (e *Engine) RequestAction(ctx context.Context, t, id string, c Command, r A
 func (e *Engine) WaitAction(ctx context.Context, t, id string, c Command, key string, wait time.Duration) (Action, error) {
 	wait = min(max(wait, 0), 30*time.Second)
 	deadline := time.Now().Add(wait)
+	key, err := e.visitKey(ctx, t, id, c.Step, key)
+	if err != nil {
+		return Action{}, err
+	}
 	for {
 		var a Action
 		err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {

@@ -20,7 +20,7 @@ Verify giúp đội dự án biết bản sửa quy trình làm đổi hành vi 
 ### Mức 1 · Mở và kiểm tra được model thật
 
 - **Camunda 7.** Khách mục tiêu là đội Java đang dùng Camunda 7 CE. Adapter hiện nhận external task qua `camunda:topic` và `camunda:type="external"`. Kiểm kê các thuộc tính và extension như `assignee`, `class`, `delegateExpression`, `formKey`, listener và biểu thức JUEL `${...}`. Báo chính xác node nào cần chuyển đổi hoặc xác minh. Với metadata không ảnh hưởng ca test, có thể cho phép phân tích kèm cảnh báo. Nếu assignment, listener hoặc Java delegate ảnh hưởng kết quả, đánh dấu ca chưa kiểm chứng cho đến khi có mock hoặc kết quả đối chứng.
-- **Vòng lặp.** Verify đã mô phỏng ca trả hồ sơ về sửa rồi duyệt lại với một token, một scope và giới hạn 1.000 bước. Compiler triển khai engine vẫn yêu cầu đồ thị không có chu trình. [Ví dụ vòng lặp](verify.md#rework-loops).
+- **Vòng lặp.** Verify đã mô phỏng ca trả hồ sơ về sửa rồi duyệt lại với một token, một scope và giới hạn 1.000 bước. Engine chạy cùng tập con này khi deploy ([vòng lặp](loops.md)). [Ví dụ vòng lặp](verify.md#rework-loops).
 - **FEEL.** Tập con hiện tại hỗ trợ so sánh số nguyên, so sánh bằng hoặc khác cho chuỗi và boolean, cùng `and`/`or`. Đánh giá ngày và hàm theo model thu được. [Giới hạn expression](expression.md).
 - **BPMN và DMN.** Đo tần suất gặp call activity, multi-instance, inclusive gateway, error boundary/end, signal, `timeDate` và receive task. DMN hiện hỗ trợ UNIQUE và FIRST. Đưa COLLECT, RULE ORDER, ANY và DRG có decision requirement vào backlog theo nhu cầu pilot.
 

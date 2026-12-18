@@ -139,3 +139,28 @@ func TestDiagramColorNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A flow drawn from a later step back to an earlier task loops: the task
+// takes both its flows without a merging gateway.
+func TestFlowBackToAnEarlierTask(t *testing.T) {
+	const diagram = `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"><process id="p">
+ <startEvent id="s"/><userTask id="code"/><userTask id="review"/>
+ <exclusiveGateway id="ok"/><endEvent id="e"/>
+ <sequenceFlow id="a" sourceRef="s" targetRef="code"/>
+ <sequenceFlow id="b" sourceRef="code" targetRef="review"/>
+ <sequenceFlow id="c" sourceRef="review" targetRef="ok"/>
+ <sequenceFlow id="d" sourceRef="ok" targetRef="e"><conditionExpression>= approved</conditionExpression></sequenceFlow>
+ <sequenceFlow id="f" sourceRef="ok" targetRef="code"/>
+ </process></definitions>`
+	plan, err := Compile(strings.NewReader(diagram))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Cyclic || plan.Steps[0].ID != "s" || len(plan.Steps) != 5 {
+		t.Fatalf("%+v", plan)
+	}
+	parallel := strings.Replace(diagram, `exclusiveGateway id="ok"`, `parallelGateway id="ok"`, 1)
+	if _, err := Compile(strings.NewReader(parallel)); err == nil || !strings.Contains(err.Error(), "single token") {
+		t.Fatal(err)
+	}
+}

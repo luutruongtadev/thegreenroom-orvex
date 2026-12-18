@@ -91,7 +91,7 @@ Ba agent (Feature, Fix, Tests) chạy cùng lúc, mỗi agent một worktree và
 
 ### Giới hạn của G1
 
-- **Engine chưa hỗ trợ vòng lặp trong flow** (flow là đồ thị không chu trình), nên vòng code → test → code nằm bên trong một bước (`until`/`rounds`). Vòng QC → Dev của SDLC ở G4 cần cách khác.
+- Vòng code → test → code ngắn nằm bên trong một bước (`until`/`rounds`). Vòng dài hơn, như QC trả về Dev, vẽ bằng một mũi tên đi lùi trong flow ([vòng lặp](loops.md)); flow đó chưa được có nhánh song song.
 - Cổng merge đã kiểm tra với xung đột và nhánh chính đổi giữa chừng, nhưng khi nhánh chính đổi thì `promote` chỉ báo lỗi, chưa tự rebase.
 - Một engine dùng chung `~/.orvex`; chạy `orvex dev up` trong thư mục dự án cần theo dõi. Một dự án một lần.
 - Chưa có adapter hiểu output của Claude Code/Codex (token, chi phí, tool call) và chưa gắn gate: đó là G2.

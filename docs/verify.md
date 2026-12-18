@@ -127,7 +127,7 @@ Copy [the GitLab template](../examples/ci/gitlab-verify.yml) into your repositor
 
 ## Rework loops
 
-Verify can simulate a cyclic workflow with one scope and one active token. Use an exclusive gateway to merge the first entry and the return path. Loops combined with subprocesses, parallel or event-based gateways, and boundary events are outside this subset. Each version of each case can visit up to 1,000 steps, including repeated visits. Exceeding the limit stops Verify with an error. Deploy and Engine still require an acyclic workflow.
+Verify can simulate a cyclic workflow with one scope and one active token. Use an exclusive gateway to merge the first entry and the return path. Loops combined with subprocesses, parallel or event-based gateways, and boundary events are outside this subset. Each version of each case can visit up to 1,000 steps, including repeated visits. Exceeding the limit stops Verify with an error. Deploy and Engine accept the same subset; see [loops](loops.md).
 
 Set `visits` on a user task or worker mock to provide different outputs and durations on successive calls. Calls after the list use the base mock. Counters reset for each version of each case. The trace includes repeated step IDs and records task inputs and outputs on each visit when either model is cyclic.
 

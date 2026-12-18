@@ -172,7 +172,7 @@ func (g *Workflow) Topology() (*Plan, error) {
 	return g.topology(false)
 }
 
-// VerifyTopology also allows a reachable, single-token graph with cycles.
+// VerifyTopology also allows inclusive gateways, which only Verify simulates.
 func (g *Workflow) VerifyTopology() (*Plan, error) {
 	return g.topology(true)
 }
@@ -317,19 +317,22 @@ func (g *Workflow) topology(allowCycles bool) (*Plan, error) {
 	for _, node := range g.Nodes {
 		n := nodes[node.ID]
 		in, out := incoming[n.ID], len(n.Next)
-		valid := in == 1 && out == 1
+		// Any step but the start may be reached from several steps: whichever
+		// arrives activates it, as an exclusive merge does in BPMN.
+		valid := in >= 1 && out == 1
 		switch n.Kind {
 		case "startEvent":
 			valid = in == 0 && out == 1
 		case "endEvent":
-			valid = in == 1 && out == 0
+			valid = in >= 1 && out == 0
 		case "task", "userTask", "serviceTask", "message", "businessRuleTask":
 		case "timer":
 			valid = valid && n.Seconds > 0
 		case "boundaryTimer":
-			valid = valid && n.Seconds > 0
+			// A boundary event is entered by its trigger alone.
+			valid = in == 1 && out == 1 && n.Seconds > 0
 		case "boundaryMessage":
-			valid = valid && n.Message != ""
+			valid = in == 1 && out == 1 && n.Message != ""
 		case "inclusiveGateway":
 			valid = allowCycles && in > 0 && out > 0
 		case "exclusiveGateway":
@@ -385,10 +388,9 @@ func (g *Workflow) topology(allowCycles bool) (*Plan, error) {
 		}
 	}
 	if len(p.Steps) != len(nodes) {
-		if allowCycles {
-			return g.sequentialCycle(start, nodes)
-		}
-		return nil, fmt.Errorf("cycle or unreachable nodes")
+		// A flow that goes back to an earlier step loops: the engine and
+		// Verify both run it as a single token moving step by step.
+		return g.sequentialCycle(start, nodes)
 	}
 	for _, n := range p.Steps {
 		if n.Event() && n.NonInterrupting {
@@ -400,11 +402,12 @@ func (g *Workflow) topology(allowCycles bool) (*Plan, error) {
 	return p, nil
 }
 
-// Keep cyclic simulation separate from the durable engine and from the
-// topological ordering required by subprocesses and concurrent events.
+// sequentialCycle orders a flow that loops. It holds one token at a time, so
+// the topological ordering that subprocesses, joins and concurrent events
+// need does not apply; the engine and Verify follow the flow step by step.
 func (g *Workflow) sequentialCycle(start string, nodes map[string]*Step) (*Plan, error) {
 	if len(g.Scopes) != 0 {
-		return nil, fmt.Errorf("Verify cycles require a single scope")
+		return nil, fmt.Errorf("a flow with a loop cannot have subprocesses or boundary events yet (or a step is unreachable)")
 	}
 	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}, Cyclic: true}
 	seen := map[string]bool{start: true}
@@ -413,7 +416,7 @@ func (g *Workflow) sequentialCycle(start string, nodes map[string]*Step) (*Plan,
 		switch n.Kind {
 		case "startEvent", "endEvent", "task", "userTask", "serviceTask", "businessRuleTask", "exclusiveGateway", "timer", "message":
 		default:
-			return nil, fmt.Errorf("%s: Verify cycles require a single token without gateways that fork or wait for events, or boundary events", n.ID)
+			return nil, fmt.Errorf("%s: a flow with a loop must run as a single token: no parallel, inclusive or event gateways and no boundary events yet", n.ID)
 		}
 		for _, next := range n.Next {
 			if !seen[next] {
@@ -423,7 +426,7 @@ func (g *Workflow) sequentialCycle(start string, nodes map[string]*Step) (*Plan,
 		}
 	}
 	if len(p.Steps) != len(nodes) {
-		return nil, fmt.Errorf("unreachable nodes in Verify graph")
+		return nil, fmt.Errorf("unreachable steps")
 	}
 	return p, nil
 }

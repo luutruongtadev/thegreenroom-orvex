@@ -45,8 +45,8 @@ func TestReworkLoop(t *testing.T) {
 	if len(got.TaskVisits) != 3 || got.TaskVisits[0].Output["status"] != "rework" || got.TaskVisits[2].Output["status"] != "ready" {
 		t.Fatal(got.TaskVisits)
 	}
-	if _, err := Compile(src, suite.Types); err == nil {
-		t.Fatal("deploy compiler accepted cycle")
+	if _, err := Compile(src, suite.Types); err != nil {
+		t.Fatal("deploy compiler rejected a single-token loop:", err)
 	}
 	suite.Mocks["ReviewTask"] = Mock{Output: map[string]any{"status": "rework"}}
 	if _, err := Compare(ctx, Request{Before: src, After: src, Suite: suite}); err == nil || !strings.Contains(err.Error(), "exceeded 1000 step visits") {

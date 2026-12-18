@@ -143,6 +143,24 @@ func tokens(ids []string, suf string) []string {
 	return out
 }
 
+// visit reports how many times the flow has entered the step of token,
+// counting the current entry: 1 unless the flow looped back to it.
+func (i Instance) visit(token string) int {
+	n := 0
+	for _, id := range i.Path {
+		if id == base(token) {
+			n++
+		}
+	}
+	return max(n, 1)
+}
+
+// Visit reports which entry of its step the instance's current job is.
+func (i Instance) Visit() int { return i.visit(i.Step) }
+
+// maxMoves bounds the steps one transition may pass without waiting.
+const maxMoves = 10000
+
 func (i *Instance) advance(ctx context.Context, d Definition, output map[string]any, now time.Time) error {
 	p, err := d.program()
 	if err != nil {
@@ -278,7 +296,12 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		scope := p.Closes(base(token))
 		return scope != "" && slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Scope == "" && within(w.Step, scope, suffix(token)) })
 	}
+	// A loop must pass a step that waits; one that does not would spin.
+	moves := 0
 	for {
+		if moves++; moves > maxMoves {
+			return fmt.Errorf("the flow passed %d steps without waiting: a loop needs a task, timer or message on its way", maxMoves)
+		}
 		if len(queue) == 0 {
 			i.Deferred = slices.DeleteFunc(i.Deferred, func(exit string) bool {
 				if busy(exit) {
@@ -329,6 +352,9 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				return err
 			}
 			w.Step = token
+			if slices.ContainsFunc(i.Waits, func(o Wait) bool { return o.Step == token }) {
+				return fmt.Errorf("%s: two paths reached it at once; join them with a parallel gateway first", id)
+			}
 			i.Waits = append(i.Waits, w)
 		case "eventBasedGateway":
 			// Every catch event waits at once; the first to fire wins.
