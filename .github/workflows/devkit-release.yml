@@ -1,7 +1,7 @@
 name: Dev Kit native release
 on:
   push:
-    tags: ["devkit-v*"]
+    tags: ["devkit-v*", "orvex-v*"]
 permissions:
   contents: read
 jobs:
@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir dist
           bin="orvex-$GOOS-$GOARCH"
-          go build -trimpath -ldflags="-s -w -X main.buildVersion=${GITHUB_REF_NAME#devkit-v}" -o "$bin" ./cmd/orvex
+          go build -trimpath -buildvcs=false -ldflags="-s -w -X main.buildVersion=${GITHUB_REF_NAME#*-v}" -o "$bin" ./cmd/orvex
           sha256sum "$bin" > "dist/$bin.sha256"
           gzip -n -c "$bin" > "dist/$bin.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -40,7 +40,7 @@ jobs:
         env:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
-        run: ORVEX_VERSION="${GITHUB_REF_NAME#devkit-v}" scripts/package-claude-plugin.sh plugin-dist
+        run: ORVEX_VERSION="${GITHUB_REF_NAME#*-v}" scripts/package-claude-plugin.sh plugin-dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: plugin-${{ matrix.os }}-${{ matrix.arch }}
@@ -72,6 +72,6 @@ jobs:
           test "$(ls plugins/orvex-plugin-*.zip | wc -l)" -eq 6
           (cd plugins && cat orvex-plugin-*.zip.sha256 > PLUGIN-SHA256SUMS && sha256sum -c PLUGIN-SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "Orvex Dev Kit ${GITHUB_REF_NAME#devkit-v}" \
+            --title "Orvex Dev Kit ${GITHUB_REF_NAME#*-v}" \
             --notes "Claude Code MCP and hook binaries for Linux, Windows and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation, or unzip orvex-plugin-<os>-<arch>-<version>.zip for your machine and run /plugin marketplace add on the folder (see INSTALL.md inside)." \
             orvex-*.gz SHA256SUMS plugins/orvex-plugin-*.zip plugins/PLUGIN-SHA256SUMS
