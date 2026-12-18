@@ -213,8 +213,8 @@ func TestV2Inclusive(t *testing.T) {
 	if r.Metrics.Branch.Covered != 2 || r.Metrics.Branch.Total != 3 || r.Metrics.Flow.Covered != 3 {
 		t.Fatal(r.Summary)
 	}
-	if _, err := Compile(src, q.Suite.Types); err == nil {
-		t.Fatal("preview-only gateway passed engine validation")
+	if _, err := Compile(src, q.Suite.Types); err != nil {
+		t.Fatal("the engine runs inclusive gateways:", err)
 	}
 }
 func TestV2Unreachable(t *testing.T) {

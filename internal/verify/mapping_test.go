@@ -200,8 +200,8 @@ func TestBoundaryTimerVerify(t *testing.T) {
 			t.Fatal("accepted", bad)
 		}
 	}
-	if _, err := Compile(Source{Format: ".yaml", Source: strings.Replace(escalation, "Escalate: {type: human", "Escalate: {type: human, timeout: {seconds: 1, next: Review}", 1)}, nil); err == nil {
-		t.Fatal("accepted a cycle through a timer")
+	if _, err := Compile(Source{Format: ".yaml", Source: strings.Replace(escalation, "Escalate: {type: human", "Escalate: {type: human, timeout: {seconds: 1, next: Review}", 1)}, nil); err != nil {
+		t.Fatal("rejected escalating again through a timer:", err)
 	}
 }
 

@@ -159,8 +159,7 @@ func TestFlowBackToAnEarlierTask(t *testing.T) {
 	if !plan.Cyclic || plan.Steps[0].ID != "s" || len(plan.Steps) != 5 {
 		t.Fatalf("%+v", plan)
 	}
-	parallel := strings.Replace(diagram, `exclusiveGateway id="ok"`, `parallelGateway id="ok"`, 1)
-	if _, err := Compile(strings.NewReader(parallel)); err == nil || !strings.Contains(err.Error(), "single token") {
-		t.Fatal(err)
+	if len(plan.Loops) != 1 || plan.Loops[0].From != "ok" || plan.Loops[0].To != "code" || len(plan.Loops[0].Body) != 3 {
+		t.Fatalf("%+v", plan.Loops)
 	}
 }

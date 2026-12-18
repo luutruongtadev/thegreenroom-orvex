@@ -114,7 +114,7 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 				step["retries"] = value
 			}
 		}
-		if kind == "choice" && len(n.Next) > 1 {
+		if (kind == "choice" || kind == "inclusive") && len(n.Next) > 1 {
 			var routes []map[string]string
 			var fallback string
 			for _, edge := range outgoing[n.ID] {
@@ -133,10 +133,13 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 				spec["expressionLanguage"] = lang
 				routes = append(routes, map[string]string{"next": edge.Target, "when": x.Source})
 			}
-			if fallback == "" {
+			if fallback == "" && kind == "choice" {
 				return nil, fmt.Errorf("%s: default flow required", n.ID)
 			}
-			step["routes"] = append(routes, map[string]string{"next": fallback})
+			if fallback != "" {
+				routes = append(routes, map[string]string{"next": fallback})
+			}
+			step["routes"] = routes
 			continue
 		}
 		for _, e := range outgoing[n.ID] {

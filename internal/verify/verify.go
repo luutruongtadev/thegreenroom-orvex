@@ -392,20 +392,21 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 	if err := m.place(&t, c, branches, vars, now, mocks); err != nil {
 		return t, err
 	}
-	var indices map[string]int
-	if m.plan.Cyclic {
-		indices = make(map[string]int, len(m.plan.Steps))
-		for i, s := range m.plan.Steps {
-			indices[s.ID] = i
-		}
+	indices := make(map[string]int, len(m.plan.Steps))
+	for i, s := range m.plan.Steps {
+		indices[s.ID] = i
 	}
+	// done marks the steps run in this round of every loop around them. A
+	// flow back clears the body of its loop and resumes the sweep there.
+	done := map[string]bool{}
 	visits := map[string]int{}
 	instances := 0
 	for index := 0; index < len(m.plan.Steps); index++ {
 		s := m.plan.Steps[index]
-		if ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
+		if done[s.ID] || ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
 			continue
 		}
+		done[s.ID] = true
 		if m.matches(m.scenario.Stop, s.ID) {
 			t.Waiting = append(t.Waiting, s.ID)
 			t.Now = max(t.Now, clocks[s.ID])
@@ -578,29 +579,15 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			targets = []string{winner}
 		}
 		if s.Kind == "inclusiveGateway" && len(m.routes[s.ID]) > 1 {
-			targets = nil
 			data := maps.Clone(local)
 			data["now"] = at
-			for _, r := range m.routes[s.ID] {
-				if r.test == nil && len(targets) > 0 {
-					continue
-				}
-				if r.test != nil {
-					ok, err := r.test.Evaluate(ctx, data)
-					if err != nil {
-						return t, fmt.Errorf("%s: %w", s.ID, err)
-					}
-					if !ok {
-						continue
-					}
-				}
-				targets = append(targets, r.Target)
-				t.Decisions = append(t.Decisions, r.ID)
-				t.Flows = append(t.Flows, r.ID)
+			var flows []string
+			var err error
+			if targets, flows, err = m.Inclusive(ctx, s.ID, data); err != nil {
+				return t, err
 			}
-			if len(targets) == 0 {
-				return t, fmt.Errorf("%s: no match", s.ID)
-			}
+			t.Decisions = append(t.Decisions, flows...)
+			t.Flows = append(t.Flows, flows...)
 		}
 		if s.Kind == "exclusiveGateway" {
 			local = maps.Clone(local)
@@ -625,16 +612,30 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 				}
 			}
 		}
-		if m.plan.Cyclic {
-			if len(targets) == 0 {
-				break
-			}
-			id := targets[0]
-			ready[id], clocks[id] = 1, at
-			index = indices[id] - 1
-			continue
-		}
+		resume := -1
 		for _, id := range targets {
+			if m.plan.Back(s.ID, id) {
+				for _, l := range m.plan.Loops {
+					if l.From != s.ID || l.To != id {
+						continue
+					}
+					for _, b := range l.Body {
+						delete(done, b)
+						delete(ready, b)
+						delete(clocks, b)
+						delete(c.fired, b)
+						delete(c.deadline, b)
+					}
+				}
+				ready[id], clocks[id] = 1, at
+				if onSide {
+					side[id] = snapshot
+				}
+				if resume < 0 || indices[id] < resume {
+					resume = indices[id]
+				}
+				continue
+			}
 			if onSide {
 				side[id] = snapshot
 			}
@@ -642,6 +643,9 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			if prev, ok := clocks[id]; !ok || prev < at {
 				clocks[id] = at
 			}
+		}
+		if resume >= 0 {
+			index = resume - 1
 		}
 	}
 	t.Variables = vars
@@ -1117,6 +1121,34 @@ func (m Program) Next(ctx context.Context, id string, vars map[string]any) (stri
 	return "", "", nil
 }
 func (m Program) Plan() *ir.Plan { return m.plan }
+
+// Inclusive returns every target of an inclusive gateway whose condition
+// holds, or its default when none does, with the flows taken.
+func (m Program) Inclusive(ctx context.Context, id string, vars map[string]any) (targets, flows []string, err error) {
+	rs := m.routes[id]
+	for _, r := range rs {
+		if r.test == nil && len(targets) > 0 {
+			continue
+		}
+		if r.test != nil {
+			ok, err := r.test.Evaluate(ctx, vars)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", id, err)
+			}
+			if !ok {
+				continue
+			}
+		}
+		targets = append(targets, r.Target)
+		if len(rs) > 1 {
+			flows = append(flows, r.ID)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, nil, fmt.Errorf("%s: no match", id)
+	}
+	return targets, flows, nil
+}
 
 // Route returns the ID of the flow from one step to another.
 func (m Program) Route(from, to string) string {

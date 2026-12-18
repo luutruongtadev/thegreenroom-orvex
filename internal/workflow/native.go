@@ -148,7 +148,7 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "inclusive": "inclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions", "budget")
@@ -327,8 +327,9 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		g.Edges = append(g.Edges, ir.Edge{ID: b + ".next", Source: b, Target: t["next"].Value})
 	}
 	if routes := f["routes"]; routes != nil {
-		if step.Kind != "exclusiveGateway" || f["next"] != nil || f["when"] != nil || routes.Kind != yaml.SequenceNode || len(routes.Content) < 2 {
-			return fmt.Errorf("choice requires at least two routes and no next/when")
+		inclusive := step.Kind == "inclusiveGateway"
+		if step.Kind != "exclusiveGateway" && !inclusive || f["next"] != nil || f["when"] != nil || routes.Kind != yaml.SequenceNode || len(routes.Content) < 2 {
+			return fmt.Errorf("choice and inclusive require at least two routes and no next/when")
 		}
 		for i, item := range routes.Content {
 			route, err := mapping(item, "route", "when", "next")
@@ -339,7 +340,10 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 				return fmt.Errorf("route %d requires next", i)
 			}
 			e := ir.Edge{ID: fmt.Sprintf("%s.routes[%d]", id, i), Source: id, Target: route["next"].Value}
-			if i == len(routes.Content)-1 {
+			// The last route of a choice is its default. An inclusive
+			// gateway takes every route whose condition holds; a last
+			// route without one is taken when no other is.
+			if i == len(routes.Content)-1 && (!inclusive || route["when"] == nil) {
 				if route["when"] != nil {
 					return fmt.Errorf("last route must be unconditional")
 				}
