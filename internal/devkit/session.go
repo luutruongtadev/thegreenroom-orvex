@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -57,6 +58,15 @@ func clean(dir string) error {
 // SessionDir accepts a native Claude worktree from this repository. For
 // integration or clients without native isolation use the named Dev Kit branch.
 func (r *Runner) SessionDir(cfg *Config, run string, s Step, native string) (string, error) {
+	// A different agent may claim each revision. Reuse the named branch
+	// feeding a rework gate rather than starting over in a fresh checkout.
+	if s.Worktree != "" && cfg != nil {
+		for _, gate := range cfg.Steps {
+			if gate.Attempt != "" && (slices.Contains(gate.Merge, s.Worktree) || slices.Contains(gate.Merge, "*")) {
+				return r.workdir(cfg, run, s.Worktree)
+			}
+		}
+	}
 	if native != "" && native != r.Root && s.Worktree != "" && len(s.Merge) == 0 && s.Promote == "" {
 		common, err := git(native, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		own, e := git(r.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -94,6 +104,10 @@ func (r *Runner) RecordBranch(run, name, dir string) error {
 	return err
 }
 
+// ErrCheckFailed only denotes a normal non-zero exit with a clean, unchanged
+// checkout. A timeout, missing command or Git error requires intervention.
+var ErrCheckFailed = errors.New("integration check failed")
+
 func (r *Runner) Integration(ctx context.Context, c *Config, run string, s Step) (string, error) {
 	if len(s.Merge) == 0 || s.Worktree == "" || s.Until == "" {
 		return "", errors.New("configure merge, worktree and until on the integration step")
@@ -118,8 +132,11 @@ func (r *Runner) Integration(ctx context.Context, c *Config, run string, s Step)
 	}
 	code, err := execute(ctx, defaultTimeout, dir, s.Until, os.Environ(), io.Discard)
 	after, e := Head(dir)
-	if err != nil || code != 0 || e != nil || before != after || clean(dir) != nil {
+	if err != nil || ctx.Err() != nil || code < 0 || code >= 126 || e != nil || before != after || clean(dir) != nil {
 		return "", errors.New("integration check failed or changed the worktree, fix it and retry merge_gate")
+	}
+	if code != 0 {
+		return "", fmt.Errorf("%w (exit %d)", ErrCheckFailed, code)
 	}
 	return after, nil
 }

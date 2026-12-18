@@ -27,15 +27,29 @@ Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL đư
 
 Chọn một mẫu hoặc gọi `/orvex:init` để Claude hỏi. Lệnh chỉ tạo file trong flows/, không commit và không chạy workflow. Nếu file khác nội dung, Orvex giữ nguyên và báo xung đột. Nếu file giống hệt, lần chạy sau báo created=false.
 
-| Mẫu      | File          | Đầu vào             |
-| -------- | ------------- | ------------------- |
-| parallel | parallel.bpmn | feature, fix, tests |
-| solo     | solo.yaml     | task                |
-| bugfix   | bugfix.yaml   | task                |
-| review   | review.yaml   | task                |
-| custom   | custom.yaml   | task                |
+| Mẫu        | File            | Đầu vào             |
+| ---------- | --------------- | ------------------- |
+| autonomous | autonomous.bpmn | task                |
+| parallel   | parallel.bpmn   | feature, fix, tests |
+| solo       | solo.yaml       | task                |
+| bugfix     | bugfix.yaml     | task                |
+| review     | review.yaml     | task                |
+| custom     | custom.yaml     | task                |
 
-Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, mô tả bước và tiêu chí nghiệm thu trước khi chạy. Các mẫu yêu cầu xác nhận Bash. Mẫu review yêu cầu Claude chỉ đọc trong mô tả, chưa áp dụng sandbox chỉ đọc. Chỉ mẫu parallel có cổng merge và promote.
+Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, mô tả bước và tiêu chí nghiệm thu trước khi chạy. Các mẫu yêu cầu xác nhận Bash. Mẫu review yêu cầu Claude chỉ đọc trong mô tả, chưa áp dụng sandbox chỉ đọc. Hai mẫu parallel và autonomous có cổng merge và promote.
+
+## Sửa code theo phản hồi với autonomous
+
+Dùng bản plugin đóng gói từ nhánh có mẫu này. Dev Kit 0.1.3 chưa có autonomous. Mở Claude Code ở gốc repo Git sạch, bật chế độ duyệt tương tác và chạy `/orvex:init autonomous`. Đọc và commit file `flows/autonomous.bpmn` trước khi chạy. Sửa `until` của Check từ `go test ./...` thành lệnh test thật của dự án nếu cần. Chỉ dùng lệnh tin cậy vì test chạy trên máy của bạn.
+
+```text
+/orvex:run flows/autonomous.bpmn task="Sửa lỗi trả về 500 khi tìm kiếm với chuỗi rỗng và thêm regression test"
+```
+
+1. Claude sửa và commit trên worktree `dev`. Mỗi lần quay lại, Claude nhận lý do từ chối hoặc mã lỗi trong `feedback`. Khi test lỗi, chạy lại lệnh trong worktree dev để xem log. Orvex không chép stdout của test vào biến quy trình.
+2. Orvex gộp vào worktree `candidate` và chạy test. Chỉ khi test thành công mới hỏi người duyệt. Từ chối nghĩa là yêu cầu sửa tiếp. Mỗi lần duyệt dùng một khóa mới và chỉ cho phép fast-forward đúng SHA đã test trên nhánh gốc chưa thay đổi.
+3. Test thất bại hoặc người duyệt từ chối đều dùng một lượt. Sau 5 lượt chưa đạt, `Handoff` chờ developer tiếp quản. Xác nhận bàn giao sẽ kết thúc mà không merge. Đổi số lượt tại điều kiện `attempt < 5` của nhánh Revise. MCP tính `attempt` từ lịch sử bước Check, không nhận số lượt do Claude khai báo.
+4. Mỗi lần Develop có ngân sách 60 tool calls và 900 giây, kiểm tra khi ghi activity. Vượt ngân sách mở incident. Lỗi Git, timeout, lệnh không tồn tại hoặc test làm thay đổi checkout sẽ dừng ở cổng kiểm tra để xử lý. Các mã thoát 1–125 khi checkout sạch được coi là test không đạt, kể cả khi nguyên nhân là cấu hình dự án.
 
 ## Cài từ file zip
 
