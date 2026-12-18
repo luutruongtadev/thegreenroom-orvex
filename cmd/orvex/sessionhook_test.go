@@ -76,12 +76,22 @@ func TestSessionGate(t *testing.T) {
 		h.Event = event
 		fakeSessionHook(t, h)
 	}
+	// In auto mode Claude Code answers "ask" on its own: refuse and record it.
+	for _, mode := range []string{"auto", "dontAsk", "bypassPermissions"} {
+		h.ID, h.Event, h.Mode = "unattended-"+mode, "PreToolUse", mode
+		if out := fakeSessionHook(t, h); out["permissionDecision"] != "deny" {
+			t.Fatal(mode, out)
+		}
+		h.Event = "PostToolUse"
+		fakeSessionHook(t, h)
+	}
+	h.Mode = "default"
 	actions, err := d.e.InstanceActions(ctx, d.tenant(), run)
 	counts := map[string]int{}
 	for _, a := range actions {
 		counts[a.Status]++
 	}
-	if err != nil || counts[engine.ActionDenied] != 1 || counts[engine.ActionApproved] != 2 || counts[engine.ActionRejected] != 1 {
+	if err != nil || counts[engine.ActionDenied] != 1 || counts[engine.ActionApproved] != 2 || counts[engine.ActionRejected] != 4 {
 		t.Fatal(counts, err)
 	}
 	h.Event = "PreToolUse"

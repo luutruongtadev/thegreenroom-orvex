@@ -29,6 +29,7 @@ type hookInput struct {
 	ID      string      `json:"tool_use_id"`
 	Args    object      `json:"tool_input"`
 	Dir     string      `json:"cwd"`
+	Mode    string      `json:"permission_mode,omitempty"`
 }
 
 type hookTicket struct {
@@ -171,7 +172,7 @@ func sessionHook(input []byte) object {
 	if e != nil || json.Unmarshal(data, &endpoint) != nil || !strings.HasPrefix(endpoint.URL, "http://127.0.0.1:") || endpoint.Token == "" || h.ID == "" {
 		return deny
 	}
-	body, _ := json.Marshal(devkit.GateRequest{Tool: h.Tool, ToolUseID: h.ID, Args: h.Args, Event: h.Event})
+	body, _ := json.Marshal(devkit.GateRequest{Tool: h.Tool, ToolUseID: h.ID, Args: h.Args, Event: h.Event, Mode: h.Mode})
 	req, err := http.NewRequest("POST", endpoint.URL, bytes.NewReader(body))
 	if err != nil {
 		return deny
@@ -265,6 +266,17 @@ func (d *devMCP) bind(j *sessionJob) error {
 		}
 		if !a.Final() {
 			if len(a.CandidateGroups) == 1 && a.CandidateGroups[0] == "me" && len(a.CandidateUsers) == 0 {
+				if devkit.Unattended(r.Mode) {
+					// Claude Code would settle "ask" itself and the run after
+					// it would read as approval. Record the refusal instead.
+					no := false
+					reason := "Claude Code is in " + r.Mode + " mode, so no one can approve " + r.Tool + ". Switch to the default permission mode and retry."
+					ctx = engine.WithGroups(engine.WithActor(ctx, "developer"), []string{"me"}, false)
+					if _, err := d.e.DecideAction(ctx, t, j.Run, j.Cmd.Step, a.Key, engine.ActionDecision{Approve: &no, Reason: reason}); err != nil {
+						return fail
+					}
+					return devkit.GateAnswer{Reason: "Orvex: " + reason}
+				}
 				mu.Lock()
 				asked[key] = engine.Action{Tool: r.Tool, Key: a.Key}
 				mu.Unlock()
