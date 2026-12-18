@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 const temp = mkdtempSync(join(tmpdir(), "orvex plugin "));
 try {
@@ -19,12 +19,13 @@ try {
     ORVEX_HOME: join(temp, "state"),
   };
   if (process.platform === "win32") {
-    const git = spawnSync("where.exe", ["git.exe"], { encoding: "utf8" });
-    assert.equal(git.status, 0);
-    env.PATH = [
-      dirname(git.stdout.split(/\r?\n/)[0]),
-      join(env.SystemRoot, "System32"),
-    ].join(";");
+    // GitHub puts Git/bin (including bash.exe) first. Reproduce a normal
+    // Git for Windows installation exposing only the public cmd directory.
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === "PATH") delete env[key];
+    }
+    env.PATH = join(process.env.ProgramFiles, "Git", "cmd");
+    assert.equal(spawnSync("git.exe", ["--version"], { env }).status, 0);
     assert.notEqual(spawnSync("bash.exe", ["--version"], { env }).status, 0);
   }
   const cwd = join(temp, "repo", "sub folder");

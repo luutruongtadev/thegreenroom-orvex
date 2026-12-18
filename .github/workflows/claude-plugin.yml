@@ -18,10 +18,14 @@ permissions:
   contents: read
 jobs:
   installer:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: scripts/test-claude-install.sh
+      - if: runner.os == 'Linux'
+        run: scripts/test-claude-install.sh
       - run: node scripts/test-plugin-launch.mjs
   bundle:
     runs-on: ubuntu-latest
