@@ -2,6 +2,8 @@
 
 **v0.1.0 Public Alpha** · [Website & demo](https://orvex-alpha.t-l-u-5104.chatgpt.site) · [English quickstart](docs/public-alpha.md) · [Release notes](RELEASE_NOTES.md) · [Benchmark data](docs/results/alpha-load.json)
 
+**[Orvex Dev Kit cho Claude Code](docs/claude-plugin.md)** · Chạy flow BPMN, YAML hoặc JSON ngay trong phiên Claude Code. Claude làm việc trên từng nhánh, Orvex giữ trạng thái và kiểm tra điều kiện trước khi gộp. [Chế độ headless cho CI](docs/dev-kit.md).
+
 **Phase 5.28** · [Debugger và sandbox](docs/alpha.md#debugger) · [CLI và Camunda Migration Toolkit](docs/alpha.md#cli-cho-developer) · [MCP](docs/alpha.md#mcp-cho-claude-code-và-codex) · [Monitoring và recovery](docs/alpha.md#monitoring-và-recovery)
 
 Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.

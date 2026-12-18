@@ -1,8 +1,8 @@
 # Orvex Dev Kit
 
-> **Định vị của Dev Kit (xem [CLAUDE.md](../CLAUDE.md)), không phải của toàn bộ Orvex:** Dev Kit là một phần của việc dùng coding agent, đóng gói thành skill, connector (MCP) và hook cho Claude Code; không thay thế Claude Code. Những gì mô tả dưới đây (G0–G2: `orvex dev up/run`, bước `agent: claude` do Orvex tự gọi `claude -p`) là **chế độ headless**, dùng cho CI hoặc chạy nhiều agent không người ngồi. Cách dùng chính, ngay trong phiên Claude Code, đang được thiết kế lại; G3 (TUI riêng) bị bỏ vì kéo người dùng ra khỏi agent.
+> **[Dùng Dev Kit trong Claude Code](claude-plugin.md)**. Cài plugin rồi gọi `/orvex:run` để Claude tự thực hiện các bước. MCP mở Engine và PostgreSQL trong phiên. Hook áp dụng luật của bước đang giữ. [Nguyên tắc sản phẩm](../CLAUDE.md) áp dụng riêng cho Dev Kit.
 
-Chạy quy trình làm việc của coding agent (Claude Code, Codex, ...) không cần UI web.
+Phần dưới mô tả chế độ **headless** G0–G2 cho CI hoặc chạy tự động. Trong chế độ này bộ chạy tự gọi CLI của agent.
 
 ## G0: engine và database cục bộ
 
@@ -94,7 +94,7 @@ Ba agent (Feature, Fix, Tests) chạy cùng lúc, mỗi agent một worktree và
 - Vòng code → test → code ngắn nằm bên trong một bước (`until`/`rounds`). Vòng dài hơn, như QC trả về Dev, vẽ bằng một mũi tên đi lùi trong flow ([vòng lặp](loops.md)); vòng lặp đó có thể chứa cả các bước song song.
 - Cổng merge đã kiểm tra với xung đột và nhánh chính đổi giữa chừng, nhưng khi nhánh chính đổi thì `promote` chỉ báo lỗi, chưa tự rebase.
 - Một engine dùng chung `~/.orvex`; chạy `orvex dev up` trong thư mục dự án cần theo dõi. Một dự án một lần.
-- Chưa có adapter hiểu output của Claude Code/Codex (token, chi phí, tool call) và chưa gắn gate: đó là G2.
+- Xem G2 để bật adapter và gate trong chế độ headless.
 
 ## G2: điều khiển Claude Code và Codex, cổng kiểm soát, ngân sách
 

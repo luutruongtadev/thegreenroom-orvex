@@ -18,6 +18,7 @@ import (
 
 // GateRequest is what the hook sends for one tool call of an agent.
 type GateRequest struct {
+	Event     string         `json:"event,omitempty"`
 	Tool      string         `json:"tool"`
 	Args      map[string]any `json:"args"`
 	ToolUseID string         `json:"toolUseId,omitempty"`
@@ -25,6 +26,7 @@ type GateRequest struct {
 
 // GateAnswer is the decision returned to the hook.
 type GateAnswer struct {
+	Ask    bool   `json:"ask,omitempty"`
 	Allow  bool   `json:"allow"`
 	Reason string `json:"reason"`
 }
@@ -39,6 +41,37 @@ type gateServer struct {
 }
 
 func startGate(ctx context.Context, where func(toolUseID string) context.Context) (*gateServer, error) {
+	return listenGate(func(_ context.Context, r GateRequest) GateAnswer {
+		at := ctx
+		if where != nil {
+			at = where(r.ToolUseID)
+		}
+		answer := GateAnswer{Allow: true}
+		d, err := worker.Gate(at, r.Tool, r.Args)
+		switch {
+		case err == nil:
+			answer.Reason = d.Status
+			if d.Decider != "" {
+				answer.Reason += " by " + d.Decider
+			}
+		case errors.Is(err, worker.ErrDenied):
+			answer = GateAnswer{Reason: err.Error()}
+		default:
+			answer = GateAnswer{Reason: "the gate failed, so the call is refused: " + err.Error()}
+		}
+
+		return answer
+	})
+}
+
+func SessionGate(decide func(context.Context, GateRequest) GateAnswer) (string, string, func(), error) {
+	g, err := listenGate(decide)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return g.url, g.token, g.close, nil
+}
+func listenGate(decide func(context.Context, GateRequest) GateAnswer) (*gateServer, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -61,24 +94,8 @@ func startGate(ctx context.Context, where func(toolUseID string) context.Context
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		at := ctx
-		if where != nil {
-			at = where(r.ToolUseID)
-		}
-		answer := GateAnswer{Allow: true}
-		d, err := worker.Gate(at, r.Tool, r.Args)
-		switch {
-		case err == nil:
-			answer.Reason = d.Status
-			if d.Decider != "" {
-				answer.Reason += " by " + d.Decider
-			}
-		case errors.Is(err, worker.ErrDenied):
-			answer = GateAnswer{Reason: err.Error()}
-		default:
-			answer = GateAnswer{Reason: "the gate failed, so the call is refused: " + err.Error()}
-		}
-		json.NewEncoder(w).Encode(answer)
+		json.NewEncoder(w).Encode(decide(req.Context(), r))
+
 	})
 	// No write timeout: an approval may take as long as the step allows.
 	g.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
