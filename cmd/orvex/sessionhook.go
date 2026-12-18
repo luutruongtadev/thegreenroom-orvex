@@ -202,7 +202,7 @@ func (d *devMCP) bind(j *sessionJob) error {
 		return err
 	}
 	var mu sync.Mutex
-	asked := map[string]string{}
+	asked := map[string]engine.Action{}
 	// A supervisor may act after the hook wait times out. Only an identical
 	// retry can consume that outstanding decision, once.
 	awaiting := map[string]string{}
@@ -215,14 +215,14 @@ func (d *devMCP) bind(j *sessionJob) error {
 		key := digest([]string{j.Run, j.Cmd.Step, r.ToolUseID})
 		if r.Event != "PreToolUse" {
 			mu.Lock()
-			tool := asked[key]
+			pending := asked[key]
 			delete(asked, key)
 			mu.Unlock()
-			if tool == r.Tool && (r.Event == "PostToolUse" || r.Event == "PostToolUseFailure" || r.Event == "PermissionDenied" || r.Event == "BatchEnded") {
+			if pending.Tool == r.Tool && (r.Event == "PostToolUse" || r.Event == "PostToolUseFailure" || r.Event == "PermissionDenied" || r.Event == "BatchEnded") {
 				// Execution failure still proves the call passed the permission gate.
 				ok := r.Event == "PostToolUse" || r.Event == "PostToolUseFailure"
 				ctx = engine.WithGroups(engine.WithActor(ctx, "developer"), []string{"me"}, false)
-				_, err := d.e.DecideAction(ctx, t, j.Run, j.Cmd.Step, key, engine.ActionDecision{Approve: &ok, Reason: "Claude Code " + r.Event})
+				_, err := d.e.DecideAction(ctx, t, j.Run, j.Cmd.Step, pending.Key, engine.ActionDecision{Approve: &ok, Reason: "Claude Code " + r.Event})
 				if err != nil {
 					return fail
 				}
@@ -266,7 +266,7 @@ func (d *devMCP) bind(j *sessionJob) error {
 		if !a.Final() {
 			if len(a.CandidateGroups) == 1 && a.CandidateGroups[0] == "me" && len(a.CandidateUsers) == 0 {
 				mu.Lock()
-				asked[key] = r.Tool
+				asked[key] = engine.Action{Tool: r.Tool, Key: a.Key}
 				mu.Unlock()
 				return devkit.GateAnswer{Ask: true, Reason: "Orvex: " + j.Cmd.Step + " requires your approval for " + r.Tool}
 			}

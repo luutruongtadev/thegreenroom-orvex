@@ -235,7 +235,7 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 	}
 	for _, w := range i.Waits {
 		if w.Status == "human" {
-			pending = append(pending, object{"key": "task:" + w.Step, "step": w.Step, "groups": w.CandidateGroups, "form": w.Form})
+			pending = append(pending, object{"key": taskKey(w), "step": w.Step, "groups": w.CandidateGroups, "form": w.Form})
 		}
 	}
 	switch name {
@@ -249,7 +249,7 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 			return nil, errors.New("provide a decision reason")
 		}
 		for _, w := range i.Waits {
-			if w.Status != "human" || a.Key != "task:"+w.Step {
+			if w.Status != "human" || a.Key != taskKey(w) {
 				continue
 			}
 			cmd := engine.Command{Step: w.Step, Revision: w.Revision, Reason: a.Reason}
@@ -445,3 +445,6 @@ func (d *devMCP) checkpoint(ctx context.Context, j *sessionJob, phase string) er
 	_, err := d.e.ReportActivity(ctx, d.tenant(), j.Run, j.Cmd, []engine.Activity{{ID: uuid.NewString(), Name: phase, Kind: "note", Started: now, Finished: &now, Status: "ok"}})
 	return err
 }
+
+// Bind a human decision to the exact wait that was presented, even on a loop.
+func taskKey(w engine.Wait) string { return fmt.Sprintf("task:%s@%d", w.Step, w.Revision) }

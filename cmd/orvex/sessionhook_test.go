@@ -94,3 +94,70 @@ func TestSessionGate(t *testing.T) {
 		t.Fatal("failed open")
 	}
 }
+
+func TestSessionReapproval(t *testing.T) {
+	d := sessionTest(t)
+	d.claude = true
+	const flow = `apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Rework}
+spec:
+  variables: {accepted: bool}
+  start: Code
+  steps:
+    Code:
+      type: job
+      worker: claude-session
+      actions:
+        - {tool: Bash, decision: approve, candidateGroups: [me]}
+      next: Review
+    Review:
+      type: human
+      form: {accept: bool}
+      outputs: {accepted: accept}
+      next: Check
+    Check:
+      type: choice
+      routes:
+        - {when: "accepted", next: Done}
+        - {next: Code}
+    Done: {type: end}
+`
+	if err := os.WriteFile(filepath.Join(d.root, "rework.yaml"), []byte(flow), 0600); err != nil {
+		t.Fatal(err)
+	}
+	who := sessionIdentity{Owner: digest([]string{"loop", ""}), Dir: d.root}
+	ctx := context.Background()
+	start, err := d.start(ctx, flowArgs{File: "rework.yaml", Vars: object{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := start.(object)["run"].(string)
+	call := func(name string, args object, fail bool) any {
+		t.Helper()
+		args["run"] = run
+		raw, _ := json.Marshal(args)
+		result, err := d.flow(ctx, "orvex_"+name, raw, who)
+		if (err != nil) != fail {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return result
+	}
+	var old any
+	for n := 0; n < 2; n++ {
+		call("step_next", object{}, false)
+		h := hookInput{Session: "loop", Tool: "Bash", ID: "same", Event: "PreToolUse", Args: object{"command": "echo ok"}}
+		if fakeSessionHook(t, h)["permissionDecision"] != "ask" {
+			t.Fatal("required fresh decision")
+		}
+		h.Event = "PostToolUse"
+		fakeSessionHook(t, h)
+		call("step_done", object{"step": "Code", "results": object{}}, false)
+		key := call("approvals", object{}, false).([]object)[0]["key"]
+		if n > 0 {
+			call("decide", object{"key": old, "approve": true, "reason": "stale"}, true)
+		}
+		call("decide", object{"key": key, "approve": n > 0, "reason": "review"}, false)
+		old = key
+	}
+}
