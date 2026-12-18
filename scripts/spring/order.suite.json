@@ -1,0 +1,34 @@
+{
+  "types": {
+    "amount": "int"
+  },
+  "cases": [
+    {
+      "id": "below",
+      "variables": {
+        "amount": 9999999
+      },
+      "expect": {
+        "path": ["Start", "Review", "Merge", "Done"]
+      }
+    },
+    {
+      "id": "equal",
+      "variables": {
+        "amount": 10000000
+      },
+      "expect": {
+        "path": ["Start", "Review", "Merge", "Done"]
+      }
+    },
+    {
+      "id": "above",
+      "variables": {
+        "amount": 10000001
+      },
+      "expect": {
+        "path": ["Start", "Review", "Manager", "Merge", "Done"]
+      }
+    }
+  ]
+}

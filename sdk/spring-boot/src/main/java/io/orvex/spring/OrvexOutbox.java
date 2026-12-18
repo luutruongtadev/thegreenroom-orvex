@@ -18,11 +18,15 @@ public final class OrvexOutbox {
     limit = p.maxAttempts();
   }
 
-  public void enqueue(
-      String key, String process, long version, String businessKey, Object variables) {
+  void requireTransaction() {
     if (!TransactionSynchronizationManager.isActualTransactionActive()
         || !TransactionSynchronizationManager.hasResource(db.getDataSource()))
       throw new IllegalStateException("Business transaction required on the Orvex DataSource");
+  }
+
+  public void enqueue(
+      String key, String process, long version, String businessKey, Object variables) {
+    requireTransaction();
     String json = client.json.valueToTree(variables).toString();
     int n =
         db.update(

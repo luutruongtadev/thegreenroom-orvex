@@ -1,11 +1,11 @@
 name: Spring Boot Starter
 on:
   pull_request:
-    paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**"]
+    paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**", "scripts/spring/**"]
   push:
-    branches: [main, codex/spring-starter]
+    branches: [main, codex/spring-starter, codex/spring-roadmap]
     tags: ["spring-boot-starter-v*"]
-    paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**"]
+    paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**", "scripts/spring/**"]
   workflow_dispatch:
     inputs:
       stage_central:
@@ -27,6 +27,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: mvn -B -ntp -f sdk/spring-boot/pom.xml clean verify
+      - run: mvn -B -ntp -f sdk/spring-boot/test-kit/pom.xml clean verify
       - run: sdk/spring-boot/bundle.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -70,6 +71,11 @@ jobs:
           unzip -q 'orvex-spring-boot-starter-*.zip' -d "$RUNNER_TEMP/m2"
           ORVEX_TEST_DB="$DATABASE_URL" go test ./engine -run '^TestStartOnceConcurrent$' -count=1
           go build -o "$RUNNER_TEMP/orvex" ./cmd/orvex
+          export ORVEX_CLI="$RUNNER_TEMP/orvex"
+          if [[ "${{ matrix.java }}" == 17 ]]; then
+            python3 scripts/spring/probe.py "$ORVEX_CLI"
+            python3 scripts/spring/test_migration.py
+          fi
           cd sdk/spring-boot/consumer
           model=src/test/resources/order.bpmn
           "$RUNNER_TEMP/orvex" verify "$model" "$model" suite.json

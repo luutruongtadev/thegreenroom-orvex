@@ -10,7 +10,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.*;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @AutoConfiguration(after = JdbcTemplateAutoConfiguration.class)
@@ -40,6 +40,12 @@ public class OrvexAutoConfiguration {
   }
 
   @Bean
+  ProcessAdvice orvexProcessAdvice(
+      PlatformTransactionManager manager, OrvexOutbox outbox, OrvexProperties p) {
+    return new ProcessAdvice(manager, outbox, p);
+  }
+
+  @Bean
   @org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization
   OrvexWorkers orvexWorkers(
       OrvexClient client,
@@ -47,6 +53,7 @@ public class OrvexAutoConfiguration {
       ConfigurableListableBeanFactory beans,
       OrvexProperties properties,
       OrvexOutbox outbox,
+      PlatformTransactionManager manager,
       ResourceLoader resources)
       throws java.io.IOException {
     for (String path : properties.deploy()) {
@@ -55,12 +62,7 @@ public class OrvexAutoConfiguration {
       client.deploy(resources.getResource(path), properties.types());
     }
     return new OrvexWorkers(
-        client,
-        db,
-        new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource())),
-        beans,
-        properties,
-        outbox);
+        client, db, new TransactionTemplate(manager), beans, properties, outbox);
   }
 
   @Configuration(proxyBeanMethods = false)

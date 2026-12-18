@@ -14,6 +14,9 @@ class StarterTest {
   private final ApplicationContextRunner context =
       new ApplicationContextRunner()
           .withConfiguration(AutoConfigurations.of(OrvexAutoConfiguration.class))
+          .withBean(
+              org.springframework.transaction.PlatformTransactionManager.class,
+              () -> mock(org.springframework.transaction.PlatformTransactionManager.class))
           .withBean(ObjectMapper.class, () -> new ObjectMapper())
           .withBean(JdbcTemplate.class, () -> new JdbcTemplate(mock(DataSource.class)));
 

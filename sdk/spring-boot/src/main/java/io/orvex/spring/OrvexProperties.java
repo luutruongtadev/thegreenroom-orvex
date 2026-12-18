@@ -15,8 +15,11 @@ public record OrvexProperties(
     @DefaultValue("true") boolean publishing,
     @DefaultValue("true") boolean workers,
     @DefaultValue List<String> deploy,
-    java.util.Map<String, String> types) {
+    java.util.Map<String, String> types,
+    java.util.Map<String, Long> versions,
+    @DefaultValue("30") int shutdownSeconds) {
   public OrvexProperties {
+    versions = versions == null ? java.util.Map.of() : java.util.Map.copyOf(versions);
     types = types == null ? java.util.Map.of() : java.util.Map.copyOf(types);
     if (url == null
         || url.getHost() == null
@@ -27,6 +30,7 @@ public record OrvexProperties(
         || !url.getPath().matches("/?")
         || tenant == null
         || !tenant.matches("[A-Za-z0-9_-]{1,64}")
+        || shutdownSeconds < 0
         || pollMillis < 50
         || maxAttempts < 1)
       throw new IllegalArgumentException("Invalid Orvex origin, tenant or polling limits");

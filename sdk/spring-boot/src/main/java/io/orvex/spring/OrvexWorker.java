@@ -6,4 +6,6 @@ import java.lang.annotation.*;
 @Target(ElementType.METHOD)
 public @interface OrvexWorker {
   String type();
+
+  int concurrency() default 1;
 }

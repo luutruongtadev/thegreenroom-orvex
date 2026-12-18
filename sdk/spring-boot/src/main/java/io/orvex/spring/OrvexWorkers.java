@@ -24,10 +24,16 @@ public final class OrvexWorkers implements SmartInitializingSingleton, AutoClose
   private final OrvexProperties properties;
   private final OrvexOutbox outbox;
   private final Map<String, Handler> handlers = new LinkedHashMap<>();
-  private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2);
-  private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor();
+  private final ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+  private final AtomicBoolean closing = new AtomicBoolean();
+  private final ScheduledThreadPoolExecutor heartbeat = new ScheduledThreadPoolExecutor(1);
 
-  record Handler(Object bean, Method method) {}
+  record Handler(Object bean, Method method, int lanes) {
+    Handler {
+      if (lanes < 1 || lanes > 64)
+        throw new IllegalArgumentException("Worker concurrency must be 1..64");
+    }
+  }
 
   OrvexWorkers(
       OrvexClient client,
@@ -62,17 +68,26 @@ public final class OrvexWorkers implements SmartInitializingSingleton, AutoClose
           throw new IllegalArgumentException("Invalid or duplicate Orvex worker: " + type);
         Method method = AopUtils.selectInvocableMethod(m, bean.getClass());
         ReflectionUtils.makeAccessible(method);
-        handlers.put(type, new Handler(bean, method));
+        handlers.put(
+            type, new Handler(bean, method, m.getAnnotation(OrvexWorker.class).concurrency()));
       }
     }
+    int lanes = handlers.values().stream().mapToInt(Handler::lanes).sum();
+    scheduler.setCorePoolSize(1 + lanes);
+    heartbeat.setCorePoolSize(Math.max(1, lanes));
+    heartbeat.setRemoveOnCancelPolicy(true);
     if (properties.publishing())
       schedule(
           () -> {
-            for (int i = 0; i < 32 && !Thread.currentThread().isInterrupted(); i++)
-              if (!outbox.publishOne()) break;
+            for (int i = 0;
+                i < 32 && !closing.get() && !Thread.currentThread().isInterrupted();
+                i++) if (!outbox.publishOne()) break;
           });
     if (properties.workers() && !handlers.isEmpty())
-      schedule(() -> handlers.keySet().forEach(this::poll));
+      handlers.forEach(
+          (type, handler) -> {
+            for (int n = 0; n < handler.lanes; n++) schedule(() -> poll(type));
+          });
   }
 
   private void schedule(Runnable action) {
@@ -92,6 +107,7 @@ public final class OrvexWorkers implements SmartInitializingSingleton, AutoClose
   public boolean poll(String type) {
     if (org.springframework.transaction.support.TransactionSynchronizationManager
         .isActualTransactionActive()) throw new IllegalStateException("Poll outside a transaction");
+    if (closing.get()) return false;
     Handler handler = Objects.requireNonNull(handlers.get(type), "Unknown worker");
     JsonNode job = client.claim(type);
     if (job.isMissingNode()) return false;
@@ -114,6 +130,7 @@ public final class OrvexWorkers implements SmartInitializingSingleton, AutoClose
         result =
             tx.execute(
                 status -> {
+                  outbox.requireTransaction();
                   JsonNode response = handle(job, handler);
                   if (lost.get()) throw new IllegalStateException("Lease renewal failed");
                   return response;
@@ -178,9 +195,24 @@ public final class OrvexWorkers implements SmartInitializingSingleton, AutoClose
     return client.json.convertValue(input, client.json.constructType(p.getParameterizedType()));
   }
 
+  // Drain before Spring destroys transaction infrastructure and handler dependencies.
+  @org.springframework.context.event.EventListener
+  public void contextClosed(org.springframework.context.event.ContextClosedEvent event) {
+    if (event.getApplicationContext().getAutowireCapableBeanFactory() == beans) close();
+  }
+
   @Override
   public void close() {
-    scheduler.shutdownNow();
-    heartbeat.shutdownNow();
+    if (!closing.compareAndSet(false, true)) return;
+    scheduler.shutdown();
+    try {
+      if (!scheduler.awaitTermination(properties.shutdownSeconds(), TimeUnit.SECONDS))
+        scheduler.shutdownNow();
+    } catch (InterruptedException ex) {
+      scheduler.shutdownNow();
+      Thread.currentThread().interrupt();
+    } finally {
+      heartbeat.shutdownNow();
+    }
   }
 }
