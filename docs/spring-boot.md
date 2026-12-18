@@ -1,6 +1,6 @@
 # Orvex Spring Boot Starter 0.1.0
 
-Xem [hướng dẫn phát triển 0.2.0](spring-roadmap.md) cho Starter Test, JPA và worker song song. Các lệnh cài gói 0.1.0 bên dưới dùng source cùng tag.
+Xem [hướng dẫn cài bản phát hành 0.2.0](spring-roadmap.md) cho Starter Test, JPA và worker song song. Các lệnh cài gói 0.1.0 bên dưới dùng source cùng tag.
 
 Dùng cho ứng dụng Spring Boot 3.5 có một PostgreSQL DataSource và Spring JDBC. CI kiểm tra Java 17 và 21 với Spring Boot 3.5.12, PostgreSQL 16. Engine Go chạy riêng. Ứng dụng có thể dùng database khác với engine.
 

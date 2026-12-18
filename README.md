@@ -2,6 +2,8 @@
 
 **v0.1.0 Public Alpha** · [Website & demo](https://orvex-alpha.t-l-u-5104.chatgpt.site) · [English quickstart](docs/public-alpha.md) · [Release notes](RELEASE_NOTES.md) · [Benchmark data](docs/results/alpha-load.json)
 
+[Spring Boot 0.2.0 & ERP quickstart](docs/integration-guide.md) · [React SDK](sdk/react/README.md) · [Performance & Reliability Lab](docs/engine-lab.md)
+
 **[Orvex Dev Kit cho Claude Code](docs/claude-plugin.md)** · Chạy flow BPMN, YAML hoặc JSON ngay trong phiên Claude Code. Claude làm việc trên từng nhánh, Orvex giữ trạng thái và kiểm tra điều kiện trước khi gộp. [Chế độ headless cho CI](docs/dev-kit.md).
 
 ```text

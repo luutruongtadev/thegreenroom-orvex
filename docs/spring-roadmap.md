@@ -1,6 +1,6 @@
 # Orvex Spring 0.2.0 · J2–J8
 
-Bản phát triển dùng Spring Boot 3.5.12 và Java 17 trở lên. [Bản 0.1.0](spring-boot.md) vẫn có thể dùng với API lập trình trực tiếp. Hai gói Maven của 0.2.0 nằm trong cùng ZIP. Xem [workflow](../.github/workflows/spring-starter.yml) để biết trạng thái build. Chưa công bố 0.2.0 lên Maven Central.
+[Bản 0.2.0 đã phát hành](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/spring-boot-starter-v0.2.0) dùng Spring Boot 3.5.12 và Java 17 trở lên. [Bản 0.1.0](spring-boot.md) vẫn có thể dùng với API lập trình trực tiếp. Hai gói Maven của 0.2.0 nằm trong cùng ZIP. Xem [workflow](../.github/workflows/spring-starter.yml) để biết trạng thái build. Chưa công bố 0.2.0 lên Maven Central.
 
 | Giai đoạn          | Cách kiểm tra                                                                                                                                                               |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -14,7 +14,7 @@ Bản phát triển dùng Spring Boot 3.5.12 và Java 17 trở lên. [Bản 0.1.
 
 ## Cài từ source
 
-Chạy tại gốc repo với Go, Maven và JDK. Có thể dùng một Orvex CLI tương thích đã cài đặt bằng cách đặt `ORVEX_CLI`.
+Để build đúng 0.2.0, dùng tag `spring-boot-starter-v0.2.0`. Nhánh main hiện dùng 0.3.0-SNAPSHOT cho [tích hợp mới](engine-lab.md). Chạy tại gốc repo với Go, Maven và JDK. Có thể dùng một Orvex CLI tương thích đã cài đặt bằng cách đặt `ORVEX_CLI`.
 
 ```bash
 go build -o orvex ./cmd/orvex

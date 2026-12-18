@@ -200,9 +200,11 @@ def run(target, args):
     with concurrent.futures.ThreadPoolExecutor(args.concurrency) as pool:
         list(pool.map(lambda _: lane(), range(args.concurrency)))
     elapsed = time.monotonic()-start
-    if args.scenario == 'restart':
-        subprocess.run([args.restart_hook],check=True,timeout=120)
     after = resources(target)
+    if args.scenario == 'restart':
+        # Close the deployment connection before the engine PID disappears.
+        target.local.conn.close()
+        subprocess.run([args.restart_hook],check=True,timeout=120)
     missing = 0
     if target.name == 'orvex':
         for ident in ids:

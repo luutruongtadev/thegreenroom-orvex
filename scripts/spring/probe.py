@@ -18,10 +18,12 @@ class Engine:
         self.binary = binary
         self.tenant = 'drill-' + uuid.uuid4().hex
 
-    def start(self):
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            self.port = sock.getsockname()[1]
+    def start(self, port=None):
+        if port is None:
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+        self.port = port
         self.process = subprocess.Popen([self.binary, 'engine'], env={
             'DATABASE_URL': os.environ['DATABASE_URL'], 'GIN_MODE': 'release',
             'ORVEX_ADDR': f'127.0.0.1:{self.port}', 'ORVEX_NO_DEMO': '1',

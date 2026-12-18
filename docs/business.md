@@ -1,5 +1,7 @@
 # Giả thuyết kinh doanh và chiến lược
 
+[Kế hoạch pilot 90 ngày cho đội Spring Boot](pilot-90.md)
+
 ## Khách hàng đầu tiên
 
 Nhóm Java có Camunda 7 CE đang đánh giá đường nâng cấp và agency tích hợp quy trình cho ERP, HRM, duyệt chi. Người sử dụng là developer và vận hành. Người duyệt ngân sách là trưởng kỹ thuật hoặc chủ agency. Kiểm chứng số ngày họ tốn để kiểm kê model, sửa extension, so kết quả và vận hành sau chuyển đổi.
