@@ -189,6 +189,12 @@ func serveMCP(input io.Reader, output io.Writer) error {
 		return callTool(ctx, base, name, args)
 	}, 10*time.Second)
 }
+
+// toolUseKey carries the tool_use_id that Claude Code puts in a call's _meta.
+type toolUseKey struct{}
+
+func toolUseID(ctx context.Context) string { id, _ := ctx.Value(toolUseKey{}).(string); return id }
+
 func mcpLoop(input io.Reader, output io.Writer, tools []agentTool, call func(context.Context, string, json.RawMessage) (any, error), timeout time.Duration) error {
 	enc := json.NewEncoder(output)
 	scan := bufio.NewScanner(input)
@@ -228,12 +234,16 @@ func mcpLoop(input io.Reader, output io.Writer, tools []agentTool, call func(con
 				var p struct {
 					Name      string
 					Arguments json.RawMessage
+					Meta      map[string]any `json:"_meta"`
 				}
 				if json.Unmarshal(req.Params, &p) != nil || p.Name == "" {
 					fail(-32602, "Invalid tool parameters")
 					break
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), timeout)
+				if id, _ := p.Meta["claudecode/toolUseId"].(string); id != "" {
+					ctx = context.WithValue(ctx, toolUseKey{}, id)
+				}
 				result, e := call(ctx, p.Name, p.Arguments)
 				cancel()
 				raw, marshalErr := json.Marshal(result)
