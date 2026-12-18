@@ -71,7 +71,15 @@ jobs:
           sha256sum -c SHA256SUMS
           test "$(ls plugins/orvex-plugin-*.zip | wc -l)" -eq 6
           (cd plugins && cat orvex-plugin-*.zip.sha256 > PLUGIN-SHA256SUMS && sha256sum -c PLUGIN-SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "Orvex Dev Kit ${GITHUB_REF_NAME#devkit-v}" \
-            --notes "Claude Code MCP and hook binaries for Linux, Windows and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation, or unzip orvex-plugin-<os>-<arch>-<version>.zip for your machine and run /plugin marketplace add on the folder (see INSTALL.md inside)." \
-            orvex-*.gz SHA256SUMS plugins/orvex-plugin-*.zip plugins/PLUGIN-SHA256SUMS
+          assets=(orvex-*.gz SHA256SUMS plugins/orvex-plugin-*.zip plugins/PLUGIN-SHA256SUMS)
+          # A release made by hand from the tag (or an earlier attempt of
+          # this job) keeps its notes; the files are uploaded over it.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+              --title "Orvex Dev Kit ${GITHUB_REF_NAME#devkit-v}" \
+              --notes "Claude Code MCP and hook binaries for Linux, Windows and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation, or unzip orvex-plugin-<os>-<arch>-<version>.zip for your machine and run /plugin marketplace add on the folder (see INSTALL.md inside)." \
+              "${assets[@]}"
+          fi
+          test "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')" -ge 14

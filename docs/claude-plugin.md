@@ -68,7 +68,7 @@ Người phát hành tạo gói bằng `scripts/package-claude-plugin.sh [thư m
 
 ## Dành cho người phát hành
 
-Đẩy tag devkit-vX.Y.Z cho commit binary đã kiểm thử để chạy devkit-release.yml. Workflow build sáu binary và sáu gói `orvex-plugin-<os>-<arch>-X.Y.Z.zip` (plugin và binary cùng version X.Y.Z), rồi gắn tất cả vào release kèm SHA256SUMS và PLUGIN-SHA256SUMS. Sau khi cả sáu file được phát hành, ghi X.Y.Z vào plugin/BINARY_VERSION, tăng version của plugin và chép SHA256SUMS của release vào plugin/SHA256SUMS trong cùng một commit. Kiểm tra bằng scripts/test-claude-install.sh và cài từ marketplace sạch trước khi đưa launcher lên main. Tag đánh dấu mã nguồn binary. Marketplace dùng nhánh main có chứa checksum đã ghim.
+Đẩy tag devkit-vX.Y.Z cho commit binary đã kiểm thử để chạy devkit-release.yml. Workflow build sáu binary và sáu gói `orvex-plugin-<os>-<arch>-X.Y.Z.zip` (plugin và binary cùng version X.Y.Z), rồi gắn tất cả vào release kèm SHA256SUMS và PLUGIN-SHA256SUMS. Nếu release của tag đã có (tạo tay trên GitHub hoặc từ lần chạy trước), workflow giữ ghi chú và tải đè các file lên release đó. Sau khi cả sáu file được phát hành, ghi X.Y.Z vào plugin/BINARY_VERSION, tăng version của plugin và chép SHA256SUMS của release vào plugin/SHA256SUMS trong cùng một commit. Kiểm tra bằng scripts/test-claude-install.sh và cài từ marketplace sạch trước khi đưa launcher lên main. Tag đánh dấu mã nguồn binary. Marketplace dùng nhánh main có chứa checksum đã ghim.
 
 ## Chạy thử trong repo Git sạch
 
