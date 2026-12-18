@@ -13,6 +13,16 @@ Use the Orvex MCP tools in this session. Leave the reserved _orvex argument out.
 6. For human tasks or pending actions use orvex_approvals. Show the exact task, tested SHA, changes and test outcome. Wait for an explicit human decision. Only then call orvex_decide with that key, boolean and reason. Never approve on behalf of another group. If a hook asks for permission, let Claude Code collect it.
 7. Only after approval of that tested SHA, claim the promote step and call orvex_promote. Never push or merge by hand. Refresh status after each transition. Stop on completion, cancellation, incident or an external wait. Tell the user the final state and any outstanding action.
 
+## Honest evidence
+
+Orvex's check decides whether work advances, not your own summary. Make that check meaningful:
+
+- For a defect, write the test that reproduces it first, run it and see it fail for the expected reason, then fix. Commit `test(<KEY>): ...` before `fix(<KEY>): ...` when a ticket key is known, and name the test after the key.
+- Never weaken the check: no deleted or loosened assertions, no `@Disabled`/`@Ignore`, `t.Skip`, `.skip`/`xit`, `-DskipTests`, `--no-verify`, no edits to the flow file or its `until` during a run. If a test is genuinely wrong, stop and ask the developer.
+- If tests already fail before your change, prove it on the base commit and report them separately instead of absorbing them.
+- Touch only what the task requires; no drive-by refactors. If the change grows past the task's stated scope, stop and report.
+- In results, reasons and summaries, separate what was executed and observed from what was only reasoned from code. Say what you did not verify.
+
 ## Autonomous rework
 
 - Before starting autonomous.bpmn, verify that Check.until runs the project’s real tests. Stop if the command is missing, unsafe or inappropriate. Use the default interactive permission mode.

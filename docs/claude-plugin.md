@@ -30,6 +30,32 @@ Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luu
 
 Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL được tạo riêng dưới ~/.orvex/pg. Nếu máy không có PostgreSQL, lần đầu sẽ tải thêm bản nhúng từ Maven Central. Maven Central không có bản nhúng cho Windows trên ARM, nên trên máy này cần cài PostgreSQL (hoặc đặt PG_BIN tới thư mục bin của nó) hay dùng ORVEX_PLUGIN_DATABASE_URL. Chạy bằng tài khoản thường. Nếu muốn tự quản lý database, đặt ORVEX_PLUGIN_DATABASE_URL cho database riêng của Orvex trước khi mở Claude Code. Không trỏ tới production. Engine chạy migration và xử lý timer. Một cluster nhúng chỉ dành cho một tiến trình MCP tại một thời điểm. Khi nâng cấp từ cấu hình dùng DATABASE_URL, chuyển kết nối riêng của Dev Kit sang ORVEX_PLUGIN_DATABASE_URL để giữ lịch sử cũ.
 
+## Các lệnh
+
+| Lệnh                              | Dùng khi                                                                                   |
+| --------------------------------- | ------------------------------------------------------------------------------------------ |
+| `/orvex:guide [việc cần làm]`     | Chưa biết bắt đầu từ đâu. Claude chỉ lệnh phù hợp, không tự chạy.                          |
+| `/orvex:fix <KEY \| mô tả>`       | Sửa một lỗi từ ticket Jira hoặc mô tả, qua flow autonomous.                                |
+| `/orvex:init [mẫu]`               | Tạo flow mẫu trong `flows/`.                                                               |
+| `/orvex:run FILE [key=value ...]` | Chạy một flow trong phiên.                                                                 |
+| `/orvex:status [RUN]`             | Xem bước, ngân sách, yêu cầu duyệt và việc tiếp theo.                                      |
+| `/orvex:approve [RUN]`            | Duyệt hoặc từ chối một yêu cầu, kèm lý do.                                                 |
+| `/orvex:report [RUN]`             | Tóm tắt bằng chứng (SHA đã test, lệnh test, số lượt, người duyệt) để dán vào PR hoặc Jira. |
+
+### Sửa lỗi với `/orvex:fix`
+
+```text
+/orvex:fix ADIB-8021
+```
+
+1. Claude đọc ticket qua Atlassian MCP nếu đã kết nối, nếu không thì hỏi kết quả mong đợi và thực tế.
+2. Trước khi viết code, Claude tìm commit có mã ticket trên nhánh mặc định thật của repo (`git symbolic-ref refs/remotes/origin/HEAD`, ví dụ `sit`). Nếu đã có bản sửa, Claude kiểm tra lại và báo commit đó thay vì sửa lần hai.
+3. Claude đọc code để chỉ ra nguyên nhân bằng `file:dòng`. Không dùng SQL để giả lập trạng thái. Nếu bản sửa cần hơn khoảng năm file, migration, endpoint mới hay repo khác, Claude dừng và báo đây không còn là một lỗi đơn lẻ.
+4. Claude đề xuất nhánh theo quy ước của repo, kiểm tra `until` của flow autonomous là lệnh test thật (ví dụ `./mvnw -q test`), rồi chạy flow. Test tái hiện lỗi được viết trước, commit `test(<KEY>)` trước `fix(<KEY>)`.
+5. Orvex chạy test trên commit ứng viên, bạn duyệt, promote chỉ fast-forward ở máy. Claude in lệnh push và tạo PR, không tự push. Chỉ đăng bình luận hay chuyển trạng thái Jira khi bạn yêu cầu.
+
+Skill `orvex-flow` có thêm quy tắc bằng chứng trung thực cho mọi flow: không xóa hay nới assertion, không bỏ qua test (`@Disabled`, `-DskipTests`, `--no-verify`), không sửa flow trong lúc chạy, chứng minh lỗi có sẵn trên commit gốc, và tách rõ phần đã chạy kiểm chứng với phần chỉ suy ra từ code.
+
 ## Khởi tạo dự án
 
 ```text

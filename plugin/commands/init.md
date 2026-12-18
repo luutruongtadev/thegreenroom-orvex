@@ -9,4 +9,15 @@ On first use the MCP server may still be downloading. If missing, wait briefly a
 
 Call orvex_init once with the selected template. Omit _orvex. Report the file, Git prerequisites, any conflict and the next /orvex:run command. For parallel show feature, fix and tests inputs. For other templates show task. Never overwrite a file, change Git configuration, commit or start a run automatically.
 
-For autonomous, inspect the project test conventions. Explain the default go test ./... check and suggest the exact replacement for other stacks. Have the developer review the test command, budget and five-attempt limit before committing. Explain that rejecting Review requests changes and Handoff closes without merging.
+For autonomous, inspect the project test conventions (CLAUDE.md, README, build files). Explain the default go test ./... check and suggest the exact replacement for the Check step's `until`:
+
+| Found at the root                 | Suggested `until`                                            |
+| --------------------------------- | ------------------------------------------------------------ |
+| `mvnw`                            | `./mvnw -q test`                                             |
+| only `mvnw.cmd` (Windows team)    | `./mvnw.cmd -q test`, or `mvn -q test` when Maven is on PATH |
+| `gradlew`                         | `./gradlew test`                                             |
+| `package.json` with a test script | `npm test`                                                   |
+| `go.mod`                          | `go test ./...`                                              |
+| `pyproject.toml` or `pytest.ini`  | `pytest -q`                                                  |
+
+`until` runs in Git Bash on Windows too. It must pass offline on a clean checkout: if the suite needs a database, SIT services or secrets, propose the subset that does not (for Maven, `-Dtest=...`) and say what is left uncovered. Never put credentials into the flow. Have the developer review the test command, budget and five-attempt limit before committing. Explain that rejecting Review requests changes and Handoff closes without merging.
