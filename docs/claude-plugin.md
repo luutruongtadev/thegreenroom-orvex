@@ -41,7 +41,7 @@ Dùng một repo thử nghiệm có commit và danh tính Git. Chép `plugin/exa
 
 Có thể nói “Chạy flow flows/parallel.bpmn với feature=search, fix=empty, tests=coverage”. Mẫu yêu cầu ba subagent ghi mục tiêu vào ba file nhỏ. Mỗi subagent nhận một job, commit trong worktree được giao và báo kết quả. Parent gọi merge_gate khi đến bước Integrate. Kiểm tra SHA, diff và kết quả test trước khi trả lời. Từ chối đi đến Rejected. Duyệt cho phép nhận bước Promote. Lệnh promote chỉ fast-forward tại máy, không push lên GitHub.
 
-Claude Code tạo worktree native cho subagent khi hỗ trợ. Orvex lưu ref trỏ tới commit của từng nhánh để dùng sau khi subagent thoát. Khi không nhận được worktree riêng, Dev Kit dùng worktree của run để tránh sửa chung một checkout. Bước tích hợp cần thư mục ổn định qua nhiều lượt test và duyệt nên dùng worktree riêng của Dev Kit. Cổng kiểm tra lại HEAD, nhánh gốc, trạng thái sạch và SHA đã duyệt. Nếu nhánh đổi, dừng và chạy lại trên base mới.
+Claude Code tạo worktree native cho subagent khi hỗ trợ. Orvex lưu ref trỏ tới commit của từng nhánh để dùng sau khi subagent thoát. Khi không nhận được worktree riêng, Dev Kit dùng worktree của run để tránh sửa chung một checkout. Bước tích hợp cần thư mục ổn định qua nhiều lượt test và duyệt nên dùng worktree riêng của Dev Kit. Cổng kiểm tra lại HEAD, nhánh gốc, trạng thái sạch và SHA đã duyệt. Khi kiểm tra checkout gốc, các file chưa được Git theo dõi dưới .claude/worktrees/ được bỏ qua để các worktree native có thể tồn tại đến cuối phiên. Nếu nhánh đổi, dừng và chạy lại trên base mới.
 
 ## Giao thức MCP
 
@@ -72,6 +72,6 @@ Khai báo worker `claude-session` hoặc `agent-cmd`. Đặt mô tả vào name 
 
 Tham khảo [manifest](https://code.claude.com/docs/en/plugins-reference), [marketplace](https://code.claude.com/docs/en/plugin-marketplaces) và [hook](https://code.claude.com/docs/en/hooks). Chỉ manifest nằm trong thư mục metadata của plugin. Claude Code tự tìm cấu hình MCP, hook, skill và lệnh ở thư mục gốc plugin.
 
-Với gói Linux amd64 cài từ marketplace cục bộ, đã thử hai lượt trên PostgreSQL thật bằng Claude Code 2.1.352, API mô hình giả lập và phản hồi quyền tự động qua stdio. Hook chặn lệnh rm thử nghiệm và hỏi trước git push --dry-run. Cả lượt duyệt và từ chối đều kết thúc, không có push từ bài thử. Test Go riêng kiểm tra flow BPMN song song, worktree Git có sẵn, merge, đổi SHA sau duyệt và promote. Chưa kiểm chứng một phiên tương tác dùng model Anthropic thật để tự điều phối toàn bộ flow song song.
+Với gói Linux amd64 cài từ marketplace cục bộ, đã thử hai lượt trên PostgreSQL thật bằng Claude Code 2.1.352, API mô hình giả lập và phản hồi quyền tự động qua stdio. Hook chặn lệnh rm thử nghiệm và hỏi trước git push --dry-run. Cả lượt duyệt và từ chối đều kết thúc, không có push từ bài thử. Test Go riêng kiểm tra flow BPMN song song, worktree Git có sẵn, merge, đổi SHA sau duyệt và promote. Đã chạy thêm parallel.bpmn qua Claude Code với mô hình giả lập, ba subagent native tạo ba worktree, commit, gộp, duyệt và promote. SHA sau promote trùng SHA đã test. Chưa kiểm chứng khả năng tự lập kế hoạch của model Anthropic thật.
 
 Đã kiểm tra hai phiên Claude Code liên tiếp trên Linux với PG_BIN trỏ tới PostgreSQL 19 và không đặt DATABASE_URL. MCP tự khởi động cluster riêng, chạy flow rồi dừng cluster khi Claude đóng kết nối. Phiên sau dùng lại cùng thư mục dữ liệu và cổng.

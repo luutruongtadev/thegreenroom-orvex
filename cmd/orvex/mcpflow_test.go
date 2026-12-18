@@ -72,7 +72,7 @@ func TestSessionParallel(t *testing.T) {
 	}
 	testGit(t, d.root, "add", ".")
 	testGit(t, d.root, "commit", "-qm", "flow")
-	native := filepath.Join(t.TempDir(), "claude-tree")
+	native := filepath.Join(d.root, ".claude", "worktrees", "claude-tree")
 	testGit(t, d.root, "worktree", "add", "-qb", "claude-native", native)
 	var run string
 	call := func(owner, name string, args object, wantErr bool) any {
@@ -127,6 +127,14 @@ func TestSessionParallel(t *testing.T) {
 	testGit(t, dir, "commit", "--allow-empty", "-qm", "changed")
 	call("p", "promote", object{}, true)
 	testGit(t, dir, "reset", "--soft", "HEAD^")
+	extra := filepath.Join(d.root, "untracked.txt")
+	if err := os.WriteFile(extra, []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call("p", "promote", object{}, true)
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
 	call("p", "promote", object{}, false)
 	if _, err := os.Stat(filepath.Join(d.root, "feature.txt")); err != nil {
 		t.Fatal(err)

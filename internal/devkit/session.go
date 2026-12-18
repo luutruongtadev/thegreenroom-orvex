@@ -130,8 +130,15 @@ func (r *Runner) PromoteChecked(run, name, branch, base, tested string) error {
 	if err != nil || e != nil || current != base || ref != branch || tested == "" {
 		return errors.New("base changed or approval missing, review integration again")
 	}
-	if err = clean(r.Root); err != nil {
-		return err
+	// Claude leaves its native worktrees under the checkout. Ignore only
+	// untracked worktree metadata, without changing the user's gitignore.
+	tracked, err := git(r.Root, "status", "--porcelain", "--untracked-files=no")
+	if err != nil || tracked != "" {
+		return errors.New("commit or stash tracked changes before promotion")
+	}
+	other, err := git(r.Root, "status", "--porcelain", "--", ".", ":(exclude).claude/worktrees")
+	if err != nil || other != "" {
+		return errors.New("move untracked files out of the checkout before promotion")
 	}
 	return r.promoteRef(run, name, tested)
 }
