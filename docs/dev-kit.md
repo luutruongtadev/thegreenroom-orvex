@@ -1,6 +1,6 @@
 # Orvex Dev Kit
 
-> **[Dùng Dev Kit trong Claude Code](claude-plugin.md)**. Cài plugin rồi gọi `/orvex:run` để Claude tự thực hiện các bước. MCP mở Engine và PostgreSQL trong phiên. Hook áp dụng luật của bước đang giữ. [Nguyên tắc sản phẩm](../CLAUDE.md) áp dụng riêng cho Dev Kit.
+> **[Dùng Dev Kit trong Claude Code](claude-plugin.md)**. Cài plugin bằng `/plugin marketplace add luutruongtadev/thegreenroom-orvex` rồi `/plugin install orvex@orvex-dev-kit`, sau đó gọi `/orvex:run` để Claude tự thực hiện các bước. MCP mở Engine và PostgreSQL trong phiên. Hook áp dụng luật của bước đang giữ. [Nguyên tắc sản phẩm](../CLAUDE.md) áp dụng riêng cho Dev Kit.
 
 Phần dưới mô tả chế độ **headless** G0–G2 cho CI hoặc chạy tự động. Trong chế độ này bộ chạy tự gọi CLI của agent.
 
