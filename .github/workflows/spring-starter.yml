@@ -1,0 +1,92 @@
+name: Spring Boot Starter
+on:
+  pull_request:
+    paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**"]
+  push:
+    branches: [main, codex/spring-starter]
+    tags: ["spring-boot-starter-v*"]
+    paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: mvn -B -ntp -f sdk/spring-boot/pom.xml clean verify
+      - run: sdk/spring-boot/bundle.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: spring-maven
+          path: sdk/spring-boot/target/*.zip*
+          if-no-files-found: error
+  consumer:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      matrix:
+        java: [17, 21]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local-ci
+        ports: ["55441:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: "1.24.6"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spring-maven
+      - name: Verify and run the packaged dependency
+        env:
+          TEST_PASSWORD: local-ci
+          DATABASE_URL: postgres://postgres:local-ci@127.0.0.1:55441/postgres?sslmode=disable
+        run: |
+          sha256sum -c *.zip.sha256
+          unzip -q 'orvex-spring-boot-starter-*.zip' -d "$RUNNER_TEMP/m2"
+          ORVEX_TEST_DB="$DATABASE_URL" go test ./engine -run '^TestStartOnceConcurrent$' -count=1
+          go build -o "$RUNNER_TEMP/orvex" ./cmd/orvex
+          cd sdk/spring-boot/consumer
+          model=src/test/resources/order.bpmn
+          "$RUNNER_TEMP/orvex" verify "$model" "$model" suite.json
+          ORVEX_NO_DEMO=1 ORVEX_DEV=1 ORVEX_DEV_TENANT=spring ORVEX_ADDR=127.0.0.1:18788 "$RUNNER_TEMP/orvex" engine &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18788/api/v1/tenants/spring/definitions
+          mvn -B -ntp -Dmaven.repo.local="$RUNNER_TEMP/m2" clean verify
+  release:
+    if: startsWith(github.ref, 'refs/tags/spring-boot-starter-v')
+    needs: consumer
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spring-maven
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#spring-boot-starter-v}
+          file="orvex-spring-boot-starter-$version.zip"
+          sha256sum -c "$file.sha256"
+          gh release create "$GITHUB_REF_NAME" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "Orvex Spring Boot Starter $version" --notes "Maven repository with JAR, POM, sources and Javadoc. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/sdk/spring-boot/README.md for installation and required engine version."

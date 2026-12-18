@@ -1,0 +1,37 @@
+package io.orvex.spring;
+
+import java.net.URI;
+import java.util.List;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+@ConfigurationProperties("orvex")
+public record OrvexProperties(
+    URI url,
+    String tenant,
+    @DefaultValue("") String token,
+    @DefaultValue("1000") long pollMillis,
+    @DefaultValue("8") int maxAttempts,
+    @DefaultValue("true") boolean publishing,
+    @DefaultValue("true") boolean workers,
+    @DefaultValue List<String> deploy) {
+  public OrvexProperties {
+    if (url == null
+        || url.getHost() == null
+        || !List.of("http", "https").contains(url.getScheme())
+        || url.getUserInfo() != null
+        || url.getQuery() != null
+        || url.getFragment() != null
+        || !url.getPath().matches("/?")
+        || tenant == null
+        || !tenant.matches("[A-Za-z0-9_-]{1,64}")
+        || pollMillis < 50
+        || maxAttempts < 1)
+      throw new IllegalArgumentException("Invalid Orvex origin, tenant or polling limits");
+  }
+
+  @Override
+  public String toString() {
+    return "OrvexProperties[tenant=" + tenant + "]";
+  }
+}
