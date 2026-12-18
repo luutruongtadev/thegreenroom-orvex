@@ -225,7 +225,7 @@ func mcpLoop(input io.Reader, output io.Writer, tools []agentTool, call func(con
 				case "2024-11-05", "2025-03-26", "2025-11-25":
 					version = p.ProtocolVersion
 				}
-				response["result"] = object{"protocolVersion": version, "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "orvex", "version": "0.1.0-dev"}}
+				response["result"] = object{"protocolVersion": version, "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "orvex", "version": buildVersion}}
 			case "ping":
 				response["result"] = object{}
 			case "tools/list":

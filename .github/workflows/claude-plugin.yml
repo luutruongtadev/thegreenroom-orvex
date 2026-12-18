@@ -46,9 +46,11 @@ jobs:
         env:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
+      - id: version
+        run: echo "plugin=$(jq -r .version plugin/.claude-plugin/plugin.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: orvex-plugin-${{ matrix.os }}-${{ matrix.arch }}
+          name: orvex-plugin-${{ matrix.os }}-${{ matrix.arch }}-${{ steps.version.outputs.plugin }}
           path: dist/orvex-plugin-*
           if-no-files-found: error
   windows:
