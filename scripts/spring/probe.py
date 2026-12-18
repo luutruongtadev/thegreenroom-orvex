@@ -107,9 +107,12 @@ def cpu_ns(pid):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('binary')
+    parser.add_argument('--flowable', type=Path, help='optional Flowable 7.2 classpath file')
     parser.add_argument('--classpath', nargs=2, type=Path, metavar=('C7', 'C8'))
     parser.add_argument('--samples', type=int, default=30, choices=range(1, 201))
     args = parser.parse_args()
+    if args.flowable and not args.classpath:
+        parser.error('--flowable requires --classpath')
     engine = Engine(args.binary)
     engine.start()
     try:
@@ -133,7 +136,11 @@ def main():
     finally:
         engine.stop()
     if args.classpath:
-        for version, cp, profile in zip([7, 8], args.classpath, ['camunda_7.24_h2', 'zeebe_8.7_test_engine']):
+        profiles = [(7, args.classpath[0], 'camunda_7.24_h2'),
+                    (8, args.classpath[1], 'zeebe_8.7_test_engine')]
+        if args.flowable:
+            profiles.append(('Flowable', args.flowable, 'flowable_7.2_h2'))
+        for version, cp, profile in profiles:
             output = subprocess.check_output(['java', '-cp', cp.read_text().strip(),
                 f'Probe{version}.java', str(args.samples+5)], cwd=HERE, text=True, timeout=120)
             ns = [int(line.split()[1]) for line in output.splitlines() if line.startswith('SAMPLE ')]
