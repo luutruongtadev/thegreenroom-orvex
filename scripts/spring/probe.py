@@ -51,7 +51,7 @@ class Engine:
                           {'Content-Type': 'application/json'})
         response = self.conn.getresponse()
         result = json.load(response)
-        if response.status != 200:
+        if response.status not in (200, 202):
             raise RuntimeError(response.status, result)
         return result
 

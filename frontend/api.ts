@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 export type API = <T>(path: string, body?: unknown) => Promise<T>;
 type HostFrame = Element & { orvexToken?: () => string | Promise<string> };
 export const hostFrame =
-  location.pathname === "/modeler" &&
+  ["/modeler", "/inbox", "/"].includes(location.pathname) &&
   new URLSearchParams(location.search).get("embedded") === "1"
     ? (window.frameElement as HostFrame | null)
     : null;

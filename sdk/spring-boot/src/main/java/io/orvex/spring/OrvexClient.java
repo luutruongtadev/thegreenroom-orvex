@@ -14,10 +14,16 @@ public final class OrvexClient {
   final ObjectMapper json;
   private final URI base;
   private final String token;
+  private final OrvexTransport transport;
   private final HttpClient http =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
   public OrvexClient(OrvexProperties p, ObjectMapper mapper) {
+    this(p, mapper, (request, attempt) -> attempt.get());
+  }
+
+  public OrvexClient(OrvexProperties p, ObjectMapper mapper, OrvexTransport transport) {
+    this.transport = transport;
     json = mapper.copy().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     base = p.url().resolve("/api/v1/tenants/" + p.tenant() + "/");
     token = p.token();
@@ -40,7 +46,15 @@ public final class OrvexClient {
               .header("Content-Type", "application/json")
               .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
       if (!token.isBlank()) request.header("Authorization", "Bearer " + token);
-      var response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+      return transport.send(request, () -> send(request.build()));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private JsonNode send(HttpRequest request) {
+    try {
+      var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
       if (response.statusCode() != 200) throw new Rejected(response.statusCode());
       return json.readTree(response.body());
     } catch (IOException ex) {

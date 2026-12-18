@@ -5,7 +5,6 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.*;
 import org.springframework.boot.autoconfigure.condition.*;
-import org.springframework.boot.autoconfigure.jdbc.*;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.*;
 import org.springframework.core.io.ResourceLoader;
@@ -13,7 +12,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@AutoConfiguration(after = JdbcTemplateAutoConfiguration.class)
+@AutoConfiguration(
+    afterName = {
+      "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
+      "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration"
+    })
 @ConditionalOnProperty(prefix = "orvex", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(OrvexProperties.class)
 public class OrvexAutoConfiguration {
@@ -30,8 +33,11 @@ public class OrvexAutoConfiguration {
   @Bean
   @ConditionalOnMissingBean
   OrvexClient orvexClient(
-      OrvexProperties p, ObjectMapper mapper, java.util.Optional<LocalEngine> local) {
-    return new OrvexClient(p, mapper);
+      OrvexProperties p,
+      ObjectMapper mapper,
+      java.util.Optional<LocalEngine> local,
+      java.util.Optional<OrvexTransport> transport) {
+    return new OrvexClient(p, mapper, transport.orElse((request, attempt) -> attempt.get()));
   }
 
   @Bean

@@ -1,0 +1,8 @@
+databaseChangeLog:
+  - changeSet:
+      id: orvex-jdbc-1
+      author: orvex
+      changes:
+        - sqlFile:
+            path: orvex.sql
+            relativeToChangelogFile: false

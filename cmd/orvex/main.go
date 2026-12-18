@@ -29,6 +29,8 @@ var buildVersion = "dev"
 func run(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
+		case "bench":
+			return benchmarkCLI(args[1:])
 		case "version", "--version":
 			fmt.Println("orvex " + buildVersion)
 			return nil

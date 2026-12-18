@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**", "scripts/spring/**"]
   push:
-    branches: [main, codex/spring-starter, codex/spring-roadmap]
+    branches: [main, codex/spring-starter, codex/spring-roadmap, codex/performance-lab]
     tags: ["spring-boot-starter-v*"]
     paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**", "scripts/spring/**"]
   workflow_dispatch:
@@ -26,8 +26,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - run: mvn -B -ntp -f sdk/spring-boot/pom.xml clean verify
+      - run: mvn -B -ntp -f sdk/spring-boot/pom.xml clean install
       - run: mvn -B -ntp -f sdk/spring-boot/test-kit/pom.xml clean verify
+      - run: mvn -B -ntp -f sdk/spring-boot/enterprise/pom.xml clean verify
       - run: sdk/spring-boot/bundle.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -75,6 +76,11 @@ jobs:
           if [[ "${{ matrix.java }}" == 17 ]]; then
             python3 scripts/spring/probe.py "$ORVEX_CLI"
             python3 scripts/spring/test_migration.py
+            python3 scripts/spring/lab_test.py
+            python3 scripts/spring/reliability.py "$ORVEX_CLI" --pending 100
+            go test -race ./engine -run '^TestCachedProgram$'
+          else
+            mvn -B -ntp -Dmaven.repo.local="$RUNNER_TEMP/m2" -f sdk/spring-boot/boot4/pom.xml clean verify
           fi
           cd sdk/spring-boot/consumer
           model=src/test/resources/order.bpmn

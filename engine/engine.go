@@ -34,6 +34,7 @@ var backfill string
 var ErrConflict = errors.New("stale revision, duplicate business key or invalid transition")
 
 type Engine struct {
+	programs programCache
 	db       *pgxpool.Pool
 	policies map[string]Policy
 	// ready is closed after each committed transition to wake long polls.
@@ -483,17 +484,17 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 			if action == "timeout" && (i.Deadline == nil || now.Before(*i.Deadline)) {
 				return ErrConflict
 			}
+			p, err := e.programs.get(d)
+			if err != nil {
+				return err
+			}
 			if policy, ok := e.policies[tenant]; ok && action == "start" {
-				p, err := d.program()
-				if err != nil {
-					return err
-				}
 				if err = policy.check(p); err != nil {
 					return err
 				}
 			}
 			moved = true
-			if err := i.advance(ctx, d, c.Output, now); err != nil {
+			if err := i.advanceProgram(ctx, p, c.Output, now); err != nil {
 				return err
 			}
 		}
