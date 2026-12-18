@@ -61,7 +61,11 @@ func TestDevMCPProtocol(t *testing.T) {
 
 func TestSessionParallel(t *testing.T) {
 	d := sessionTest(t)
-	if _, _, err := devkit.Example(d.root, "parallel", false); err != nil {
+	model, err := os.ReadFile("../../plugin/examples/parallel.bpmn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(d.root, "flows", "parallel.bpmn"), model, 0600); err != nil {
 		t.Fatal(err)
 	}
 	testGit(t, d.root, "add", ".")
