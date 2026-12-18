@@ -37,35 +37,23 @@ Chọn một mẫu hoặc gọi `/orvex:init` để Claude hỏi. Lệnh chỉ t
 
 Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, mô tả bước và tiêu chí nghiệm thu trước khi chạy. Các mẫu yêu cầu xác nhận Bash. Mẫu review yêu cầu Claude chỉ đọc trong mô tả, chưa áp dụng sandbox chỉ đọc. Chỉ mẫu parallel có cổng merge và promote.
 
-## Cài từ gói có sẵn binary
+## Cài từ file zip
 
-Dùng Git, Claude Code và tài khoản hệ điều hành thường. Chọn artifact **Orvex Claude plugin** trong GitHub Actions của commit tin cậy. Linux chọn linux, macOS chọn darwin, Windows chọn windows. x86-64 dùng amd64, Apple Silicon và Windows trên ARM dùng arm64. Giải nén ZIP của artifact, kiểm tra SHA-256 rồi giải nén gói bên trong (tar.gz trên Linux và macOS, zip trên Windows). Ví dụ trên Linux:
+Mỗi máy dùng một file `orvex-plugin-<os>-<arch>-<version>.zip`: Linux chọn linux, macOS chọn darwin, Windows chọn windows; x86-64 dùng amd64, Apple Silicon và Windows trên ARM dùng arm64. File zip là một marketplace có sẵn plugin và binary, nên cài không cần mạng. Lấy file trong artifact **orvex-plugin-…** của workflow Orvex Claude plugin trên GitHub Actions, ở commit tin cậy.
 
-```sh
-sha256sum -c orvex-claude-linux-amd64.tar.gz.sha256
-tar -xzf orvex-claude-linux-amd64.tar.gz
-```
+Kiểm tra SHA-256 với file `.sha256` đi kèm (`sha256sum -c`, trên macOS `shasum -a 256 -c`, trên Windows so `(Get-FileHash <file>).Hash` với nội dung file `.sha256`). Giải nén vào một thư mục cố định và giữ thư mục đó. Trên Windows chạy thêm `Get-ChildItem -Recurse <thư mục> | Unblock-File`.
 
-Trên macOS dùng `shasum -a 256 -c`. Trên Windows, trong PowerShell:
-
-```powershell
-(Get-FileHash orvex-claude-windows-amd64.zip -Algorithm SHA256).Hash
-Get-Content orvex-claude-windows-amd64.zip.sha256
-Expand-Archive orvex-claude-windows-amd64.zip -DestinationPath .
-```
-
-Hai giá trị băm phải giống nhau (không phân biệt hoa thường). Gói Windows đặt `orvex.exe` trong `plugin/scripts`; hook và MCP gọi nó qua cùng tên `scripts/orvex`. Lệnh `run` và `until` của flow chạy bằng bash của Git for Windows, xem [Dev Kit trên Windows](dev-kit.md#windows).
-
-Giữ thư mục vừa giải nén. Trong Claude Code, dùng đường dẫn tuyệt đối tới thư mục có `.claude-plugin/marketplace.json`:
+Nếu đã cài từ GitHub, gỡ trước vì cùng tên marketplace: `/plugin uninstall orvex@orvex-dev-kit` rồi `/plugin marketplace remove orvex-dev-kit`. Sau đó:
 
 ```text
-/plugin marketplace add /path/to/orvex-claude-linux-amd64
-# Windows: /plugin marketplace add C:/Users/you/orvex-claude-windows-amd64
+/plugin marketplace add C:/Users/you/orvex-plugin-windows-amd64
 /plugin install orvex@orvex-dev-kit
 /reload-plugins
 ```
 
-Gói ZIP từ plugin 0.1.3 dùng cùng launcher và quy tắc cách ly database như marketplace. Gói ZIP cũ gọi trực tiếp file exe và vẫn dùng DATABASE_URL.
+Đường dẫn là thư mục có `.claude-plugin/marketplace.json`, dùng `/` kể cả trên Windows. Để cập nhật, giải nén bản mới đè lên cùng thư mục rồi chạy `/plugin marketplace update orvex-dev-kit`. Trong gói có `INSTALL.md` với cùng hướng dẫn. Lệnh `run` và `until` của flow chạy bằng bash của Git for Windows, xem [Dev Kit trên Windows](dev-kit.md#windows).
+
+Người phát hành tạo gói bằng `scripts/package-claude-plugin.sh [thư mục]` với `GOOS` và `GOARCH`. Gói build binary từ commit hiện tại và lấy version từ `plugin/.claude-plugin/plugin.json`.
 
 ## Dành cho người phát hành
 
