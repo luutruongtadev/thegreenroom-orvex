@@ -39,6 +39,9 @@ type Config struct {
 
 // Step is what runs for one flow step.
 type Step struct {
+	Agents     []SessionAgent `yaml:"agents"`
+	Execution  string         `yaml:"execution"`
+	Completion string         `yaml:"completion"`
 	// Worktree names the git worktree the step works in, so steps that run
 	// side by side do not share files. Empty means the run's own worktree.
 	// Each name is a branch orvex/<run>-<name> cut from the project's HEAD.
@@ -145,7 +148,8 @@ func Load(dir string) (*Config, error) {
 	return c, nil
 }
 
-func readConfig(path string) (*Config, error) {
+func readConfig(path string) (*Config, error) { return readBindings(path, false) }
+func readBindings(path string, session bool) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -157,11 +161,21 @@ func readConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	for name, step := range c.Steps {
-		if err := validateStep(path, name, step); err != nil {
+		if err := validateBinding(path, name, step, session); err != nil {
 			return nil, err
 		}
 	}
 	return &c, nil
+}
+
+func validateBinding(path, name string, s Step, session bool) error {
+	if s.Agents != nil || s.Execution != "" || s.Completion != "" {
+		if !session || len(s.Agents) == 0 {
+			return fmt.Errorf("%s: %s requires nonempty agents in plugin mode", path, name)
+		}
+		return nil
+	}
+	return validateStep(path, name, s)
 }
 
 func validateStep(where, name string, s Step) error {
@@ -205,7 +219,8 @@ func validateStep(where, name string, s Step) error {
 
 // bpmnSteps reads the commands drawn into a BPMN file: the property
 // orvex.dev on a service task holds its Step, as YAML or JSON.
-func bpmnSteps(path string) (map[string]Step, error) {
+func bpmnSteps(path string) (map[string]Step, error) { return embeddedSteps(path, false) }
+func embeddedSteps(path string, session bool) (map[string]Step, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -250,7 +265,7 @@ func bpmnSteps(path string) (map[string]Step, error) {
 				if err := dec.Decode(&step); err != nil {
 					return nil, fmt.Errorf("%s: step %s: orvex.dev: %w", path, task, err)
 				}
-				if err := validateStep(path, task, step); err != nil {
+				if err := validateBinding(path, task, step, session); err != nil {
 					return nil, err
 				}
 				if _, dup := steps[task]; dup {

@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions expressionLanguage="cel" xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+ xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+ xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+ xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:orvex:devkit">
+  <bpmn:process id="Fix" name="Fix with plan approval" isExecutable="true">
+    <bpmn:extensionElements><zeebe:properties>
+      <zeebe:property name="orvex.variables" value='{"task":"string","scope":"string","plan":"string","agreed":"bool","passed":"bool","attempt":"int","approved":"bool"}'/>
+    </zeebe:properties></bpmn:extensionElements>
+    <bpmn:startEvent id="Start"/>
+    <bpmn:serviceTask id="Plan" name="Analyze and plan">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="claude-session" retries="1"/>
+        <zeebe:ioMapping>
+          <zeebe:input source="task" target="task"/>
+          <zeebe:output source="scope" target="scope"/>
+          <zeebe:output source="plan" target="plan"/>
+        </zeebe:ioMapping>
+        <zeebe:properties>
+          <zeebe:property name="orvex.dev" value='{"execution": "sequential", "completion": "all", "agents": [{"role": "investigator", "prompt": "Check ticket status and local history on the actual default branch for an existing fix. Check whether the reported defect still exists. Cite affected files, expected versus actual behaviour and evidence. Stop if already fixed.", "results": ["scope"]}, {"role": "tester", "prompt": "Use previous.scope to propose a regression test and a minimal repair plan. Document any missing reproduction evidence.", "results": ["plan"]}]}'/>
+          <zeebe:property name="orvex.results" value='{"scope": "string", "plan": "string"}'/>
+          <zeebe:property name="orvex.actions" value='[{"tool": "Read", "decision": "allow"}, {"tool": "Glob", "decision": "allow"}, {"tool": "Grep", "decision": "allow"}, {"tool": "*", "decision": "deny"}]'/>
+        </zeebe:properties>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Agree" name="Approve plan?">
+      <bpmn:extensionElements>
+        <zeebe:ioMapping><zeebe:output source="accept" target="agreed"/></zeebe:ioMapping>
+        <zeebe:properties><zeebe:property name="orvex.form" value='{"accept":"bool"}'/></zeebe:properties>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Agreed" default="Replan"/>
+    <bpmn:serviceTask id="Develop" name="Reproduce the defect with a failing regression test, then repair and commit. Follow the approved plan.">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="claude-session" retries="1"/>
+        <zeebe:ioMapping><zeebe:input source="task" target="task"/><zeebe:input source="plan" target="plan"/><zeebe:input source="scope" target="scope"/></zeebe:ioMapping>
+        <zeebe:properties>
+          <zeebe:property name="orvex.dev" value='{"worktree": "dev", "run": "false"}'/>
+          <zeebe:property name="orvex.budget" value='{"toolCalls":60,"seconds":900}'/>
+          <zeebe:property name="orvex.actions" value='[{"tool":"Bash","decision":"approve","candidateGroups":["me"]},{"tool":"*","decision":"allow"}]'/>
+        </zeebe:properties>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Check" name="Test candidate">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="claude-session" retries="1"/>
+        <zeebe:ioMapping>
+          <zeebe:output source="passed" target="passed"/>
+          <zeebe:output source="attempt" target="attempt"/>
+        </zeebe:ioMapping>
+        <zeebe:properties>
+          <zeebe:property name="orvex.dev" value='{"worktree": "candidate", "merge": ["dev"], "until": "go test ./...", "ok": "passed", "attempt": "attempt"}'/>
+          <zeebe:property name="orvex.results" value='{"passed":"bool","attempt":"int"}'/>
+        </zeebe:properties>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Passed" name="Tests pass?" default="Failed"/>
+    <bpmn:userTask id="Review" name="Approve tested commit?">
+      <bpmn:extensionElements>
+        <zeebe:ioMapping><zeebe:output source="accept" target="approved"/></zeebe:ioMapping>
+        <zeebe:properties><zeebe:property name="orvex.form" value='{"accept":"bool"}'/></zeebe:properties>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Decision" name="Approved?" default="Rejected"/>
+    <bpmn:exclusiveGateway id="Retry" name="Attempts left?" default="Limit"/>
+    <bpmn:userTask id="Handoff" name="Developer takeover. Close without merging"/>
+    <bpmn:endEvent id="Stopped" name="Not merged"/>
+    <bpmn:serviceTask id="Promote" name="Fast-forward approved commit">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="claude-session" retries="1"/>
+        <zeebe:properties>
+          <zeebe:property name="orvex.dev" value='{"promote": "candidate"}'/>
+        </zeebe:properties>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="Done" name="Merged"/>
+    <bpmn:sequenceFlow id="BeginPlan" sourceRef="Start" targetRef="Plan"/>
+    <bpmn:sequenceFlow id="ReadPlan" sourceRef="Plan" targetRef="Agree"/>
+    <bpmn:sequenceFlow id="DecidePlan" sourceRef="Agree" targetRef="Agreed"/>
+    <bpmn:sequenceFlow id="Replan" sourceRef="Agreed" targetRef="Plan"/>
+    <bpmn:sequenceFlow id="Build" sourceRef="Agreed" targetRef="Develop"><bpmn:conditionExpression>agreed</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Develop_Check" sourceRef="Develop" targetRef="Check"/>
+    <bpmn:sequenceFlow id="Check_Passed" sourceRef="Check" targetRef="Passed"/>
+    <bpmn:sequenceFlow id="Passed_Review" sourceRef="Passed" targetRef="Review"><bpmn:conditionExpression>passed</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Review_Decision" sourceRef="Review" targetRef="Decision"/>
+    <bpmn:sequenceFlow id="Decision_Promote" sourceRef="Decision" targetRef="Promote"><bpmn:conditionExpression>approved</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Promote_Done" sourceRef="Promote" targetRef="Done"/>
+    <bpmn:sequenceFlow id="Failed" sourceRef="Passed" targetRef="Retry"/>
+    <bpmn:sequenceFlow id="Rejected" sourceRef="Decision" targetRef="Retry"/>
+    <bpmn:sequenceFlow id="Revise" sourceRef="Retry" targetRef="Develop"><bpmn:conditionExpression>attempt &lt; 5</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Limit" sourceRef="Retry" targetRef="Handoff"/>
+    <bpmn:sequenceFlow id="Close" sourceRef="Handoff" targetRef="Stopped"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram">
+    <bpmndi:BPMNPlane id="Plane" bpmnElement="Fix">
+      <bpmndi:BPMNShape id="Start_di" bpmnElement="Start"><dc:Bounds x="32" y="102" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Plan_di" bpmnElement="Plan"><dc:Bounds x="130" y="80" width="120" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Agree_di" bpmnElement="Agree"><dc:Bounds x="320" y="80" width="120" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Agreed_di" bpmnElement="Agreed"><dc:Bounds x="480" y="95" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Develop_di" bpmnElement="Develop"><dc:Bounds x="610" y="80" width="120" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Check_di" bpmnElement="Check"><dc:Bounds x="800" y="80" width="120" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Passed_di" bpmnElement="Passed" isMarkerVisible="true"><dc:Bounds x="985" y="95" width="50" height="50"/><bpmndi:BPMNLabel><dc:Bounds x="965" y="63" width="90" height="24"/></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Review_di" bpmnElement="Review"><dc:Bounds x="1110" y="80" width="120" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Decision_di" bpmnElement="Decision" isMarkerVisible="true"><dc:Bounds x="1295" y="95" width="50" height="50"/><bpmndi:BPMNLabel><dc:Bounds x="1275" y="63" width="90" height="24"/></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Promote_di" bpmnElement="Promote"><dc:Bounds x="1410" y="80" width="120" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Done_di" bpmnElement="Done"><dc:Bounds x="1592" y="102" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Retry_di" bpmnElement="Retry" isMarkerVisible="true"><dc:Bounds x="835" y="275" width="50" height="50"/><bpmndi:BPMNLabel><dc:Bounds x="815" y="243" width="90" height="24"/></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Handoff_di" bpmnElement="Handoff"><dc:Bounds x="800" y="410" width="120" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Stopped_di" bpmnElement="Stopped"><dc:Bounds x="992" y="432" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="BeginPlan_di" bpmnElement="BeginPlan"><di:waypoint x="68" y="120"/><di:waypoint x="130" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="ReadPlan_di" bpmnElement="ReadPlan"><di:waypoint x="250" y="120"/><di:waypoint x="320" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DecidePlan_di" bpmnElement="DecidePlan"><di:waypoint x="440" y="120"/><di:waypoint x="480" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Build_di" bpmnElement="Build"><di:waypoint x="530" y="120"/><di:waypoint x="610" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Replan_di" bpmnElement="Replan"><di:waypoint x="505" y="145"/><di:waypoint x="505" y="240"/><di:waypoint x="190" y="240"/><di:waypoint x="190" y="160"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Develop_Check_di" bpmnElement="Develop_Check"><di:waypoint x="730" y="120"/><di:waypoint x="800" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Check_Passed_di" bpmnElement="Check_Passed"><di:waypoint x="920" y="120"/><di:waypoint x="985" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Passed_Review_di" bpmnElement="Passed_Review"><di:waypoint x="1035" y="120"/><di:waypoint x="1110" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Review_Decision_di" bpmnElement="Review_Decision"><di:waypoint x="1230" y="120"/><di:waypoint x="1295" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Decision_Promote_di" bpmnElement="Decision_Promote"><di:waypoint x="1345" y="120"/><di:waypoint x="1410" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Promote_Done_di" bpmnElement="Promote_Done"><di:waypoint x="1530" y="120"/><di:waypoint x="1592" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Failed_di" bpmnElement="Failed"><di:waypoint x="1010" y="145"/><di:waypoint x="1010" y="210"/><di:waypoint x="860" y="210"/><di:waypoint x="860" y="275"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Rejected_di" bpmnElement="Rejected"><di:waypoint x="1320" y="145"/><di:waypoint x="1320" y="300"/><di:waypoint x="885" y="300"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Revise_di" bpmnElement="Revise"><di:waypoint x="835" y="300"/><di:waypoint x="670" y="300"/><di:waypoint x="670" y="160"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Limit_di" bpmnElement="Limit"><di:waypoint x="860" y="325"/><di:waypoint x="860" y="410"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Close_di" bpmnElement="Close"><di:waypoint x="920" y="450"/><di:waypoint x="992" y="450"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

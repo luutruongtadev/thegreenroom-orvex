@@ -18,19 +18,19 @@ import (
 func (d *devMCP) initFlow(template string) (any, error) {
 	var file string
 	switch template {
-	case "parallel", "autonomous":
+	case "parallel", "autonomous", "feature", "fix", "team-review", "release":
 		file = template + ".bpmn"
 	case "solo", "bugfix", "review", "custom":
 		file = template + ".yaml"
 	default:
-		return nil, errors.New("choose solo, parallel, autonomous, bugfix, review or custom")
+		return nil, errors.New("choose feature, fix, team-review, release, solo, parallel, autonomous, bugfix, review or custom")
 	}
 	content, err := examples.Files.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
 	check := ""
-	if template == "autonomous" {
+	if template == "autonomous" || template == "feature" || template == "fix" {
 		if check, err = projectCheck(d.root); err != nil {
 			return nil, err
 		}

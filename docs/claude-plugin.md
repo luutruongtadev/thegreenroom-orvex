@@ -35,26 +35,50 @@ Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL đư
 | Lệnh                              | Dùng khi                                                                                   |
 | --------------------------------- | ------------------------------------------------------------------------------------------ |
 | `/orvex:guide [việc cần làm]`     | Chưa biết bắt đầu từ đâu. Claude chỉ lệnh phù hợp, không tự chạy.                          |
-| `/orvex:fix <KEY \| mô tả>`       | Sửa một lỗi từ ticket Jira hoặc mô tả, qua flow autonomous.                                |
+| `/orvex:fix <KEY \| mô tả>`       | Sửa một lỗi từ ticket Jira hoặc mô tả, qua flows/fix.bpmn.                                 |
 | `/orvex:init [mẫu]`               | Tạo flow mẫu trong `flows/`.                                                               |
 | `/orvex:run FILE [key=value ...]` | Chạy một flow trong phiên.                                                                 |
 | `/orvex:status [RUN]`             | Xem bước, ngân sách, yêu cầu duyệt và việc tiếp theo.                                      |
 | `/orvex:approve [RUN]`            | Duyệt hoặc từ chối một yêu cầu, kèm lý do.                                                 |
 | `/orvex:report [RUN]`             | Tóm tắt bằng chứng (SHA đã test, lệnh test, số lượt, người duyệt) để dán vào PR hoặc Jira. |
 
-### Sửa lỗi với `/orvex:fix`
+### Workflow của dự án quyết định thứ tự và điều kiện
 
-```text
-/orvex:fix PROJ-123
+Các lệnh mới cần binary đi kèm bản build của nhánh này. Marketplace dùng binary 1.0.3 chưa có chức năng này. Dùng gói ZIP đúng hệ điều hành của bản build để thử.
+
+| Lệnh                    | File mặc định          | Hành vi của **mẫu**                                                                |
+| ----------------------- | ---------------------- | ---------------------------------------------------------------------------------- |
+| `/orvex:feature <task>` | flows/feature.bpmn     | Hai vai trò lập kế hoạch tuần tự, duyệt kế hoạch, phát triển và kiểm tra.          |
+| `/orvex:fix <task>`     | flows/fix.bpmn         | Điều tra lỗi, lập kế hoạch kiểm thử, duyệt và sửa. Có thể đọc ticket qua Jira MCP. |
+| `/orvex:review <task>`  | flows/team-review.bpmn | Hai người đánh giá song song trong một task.                                       |
+| `/orvex:release <task>` | flows/release.bpmn     | Đánh giá song song và xin ký duyệt khi đạt. Không phát hành hay deploy.            |
+| `/orvex:resume RUN`     | Run hiện tại           | Đọc lại trạng thái và tiếp tục phần còn thiếu.                                     |
+
+Lần đầu dùng shortcut khi chưa có file, Claude tạo mẫu và dừng để bạn đọc, sửa và commit. Lần sau dùng file đã có. Với tên file hoặc biến khác, dùng `/orvex:run`. Mỗi lần chạy mới lấy cấu hình lúc bắt đầu. Claude Code thực hiện công việc. Plugin giao task đang sẵn sàng và thu kết quả. Engine dùng gateway trong BPMN để chọn nhánh.
+
+Ví dụ, chạy `/orvex:init team-review`, đọc và commit file rồi chạy `/orvex:review Kiểm tra phân quyền API đặt hàng`. Task Inspect có hai vai trò. Dù ai xong trước, plugin chờ cả hai. Gateway Verdict kiểm tra `correct && safe`. Nếu một kết quả là false, mẫu đi đến NeedsWork. Bạn có thể sửa đích của nhánh trong BPMN và chạy lại với run mới.
+
+Cấu hình nằm trong thuộc tính `orvex.dev` của Inspect. Muốn tách riêng, xóa đúng thuộc tính này, giữ nguyên khai báo kết quả và mapping, rồi tạo `flows/team-review.dev.yaml` như sau.
+
+```yaml
+steps:
+  Inspect:
+    execution: parallel
+    completion: all
+    agents:
+      - role: correctness
+        prompt: Kiểm tra yêu cầu và dẫn chứng bằng file và dòng.
+        results: [correct, findings]
+      - role: risk
+        prompt: Đánh giá nguy cơ lộ dữ liệu và lỗi hồi quy.
+        results: [safe, risks]
 ```
 
-1. Claude đọc ticket qua Atlassian MCP nếu đã kết nối, nếu không thì hỏi kết quả mong đợi và thực tế.
-2. Trước khi viết code, Claude tìm commit có mã ticket trên nhánh mặc định thật của repo (`git symbolic-ref refs/remotes/origin/HEAD`, ví dụ `develop` hay `sit`, không mặc định là `main`). Nếu đã có bản sửa, Claude kiểm tra lại và báo commit đó thay vì sửa lần hai.
-3. Claude đọc code để chỉ ra nguyên nhân bằng `file:dòng`. Không dùng SQL để giả lập trạng thái. Nếu bản sửa cần hơn khoảng năm file, migration, endpoint mới hay repo khác, Claude dừng và báo đây không còn là một lỗi đơn lẻ.
-4. Claude đề xuất nhánh theo quy ước của repo, kiểm tra `until` của flow autonomous là lệnh test thật (ví dụ `./mvnw -q test`), rồi chạy flow. Test tái hiện lỗi được viết trước, commit `test(<KEY>)` trước `fix(<KEY>)`.
-5. Orvex chạy test trên commit ứng viên, bạn duyệt, promote chỉ fast-forward ở máy. Claude in lệnh push và tạo PR, không tự push. Chỉ đăng bình luận hay chuyển trạng thái Jira khi bạn yêu cầu.
-
-Skill `orvex-flow` có thêm quy tắc bằng chứng trung thực cho mọi flow: không xóa hay nới assertion, không bỏ qua test (`@Disabled`, `-DskipTests`, `--no-verify`), không sửa flow trong lúc chạy, chứng minh lỗi có sẵn trên commit gốc, và tách rõ phần đã chạy kiểm chứng với phần chỉ suy ra từ code.
+- Mỗi task có thể dùng một agent thường hoặc danh sách `agents`. Mỗi role cần một subagent riêng. Mặc định `sequential`, vai trò tiếp theo nhận `previous`. Chế độ `parallel` cho phép nhận việc đồng thời. Chỉ hỗ trợ `completion: all`. Tách các task có vòng đời độc lập bằng parallel gateway trong BPMN.
+- Có thể thay `prompt` bằng `instruction: agents/review.md` (từ gốc repo, tối đa 64 KiB, nội dung lưu lúc bắt đầu) và thêm `skill` để Claude tìm skill tương ứng. Plugin không tự cài hay chứng minh agent đã sử dụng skill.
+- Các role phải chia đủ trường kết quả của task, không trùng nhau. Để lấy `safe` từ lệnh kiểm tra, bỏ nó khỏi `results` của risk, thêm `until: "make security-test"` và `ok: safe` vào role đó. Exit 0 cho true, 1–125 cho false. Nếu không có `ok`, lệnh phải thành công mới nhận kết quả. Lỗi thực thi khác với kết quả nghiệp vụ âm. Báo lỗi bằng `step_fail` ảnh hưởng cả task.
+- Lệnh chạy trên máy với quyền của bạn. Đọc kỹ trước khi cho phép. Dùng `worktree` có tên riêng cho từng role ghi code song song. Role không khai báo tên có thể dùng chung thư mục của run. Worktree không cô lập quyền truy cập.
+- Dùng một MCP server cho mỗi run đang hoạt động. `/orvex:status RUN` hiển thị các vai trò và kết quả gần nhất theo task. Tiến độ từng vai trò nằm trong trạng thái cục bộ của plugin, cần giữ cả dữ liệu này và DB. Khi mất phiên, mở phiên mới trên cùng máy, dùng `/orvex:resume RUN`. Chờ lease hết hạn và xác nhận thao tác khôi phục nếu được đề nghị. Kết quả đã lưu của lần vào task đó được giữ lại. Vòng BPMN quay lại task sẽ thu kết quả mới. Không tự duyệt thay người hoặc bỏ qua lỗi ngân sách.
 
 ## Khởi tạo dự án
 
@@ -64,14 +88,18 @@ Skill `orvex-flow` có thêm quy tắc bằng chứng trung thực cho mọi flo
 
 Chọn một mẫu hoặc gọi `/orvex:init` để Claude hỏi. Lệnh chỉ tạo file trong flows/, không commit và không chạy workflow. Nếu file khác nội dung, Orvex giữ nguyên và báo xung đột. Nếu file giống hệt, lần chạy sau báo created=false.
 
-| Mẫu        | File            | Đầu vào             |
-| ---------- | --------------- | ------------------- |
-| autonomous | autonomous.bpmn | task                |
-| parallel   | parallel.bpmn   | feature, fix, tests |
-| solo       | solo.yaml       | task                |
-| bugfix     | bugfix.yaml     | task                |
-| review     | review.yaml     | task                |
-| custom     | custom.yaml     | task                |
+| Mẫu         | File             | Đầu vào             |
+| ----------- | ---------------- | ------------------- |
+| feature     | feature.bpmn     | task                |
+| fix         | fix.bpmn         | task                |
+| team-review | team-review.bpmn | task                |
+| release     | release.bpmn     | task                |
+| autonomous  | autonomous.bpmn  | task                |
+| parallel    | parallel.bpmn    | feature, fix, tests |
+| solo        | solo.yaml        | task                |
+| bugfix      | bugfix.yaml      | task                |
+| review      | review.yaml      | task                |
+| custom      | custom.yaml      | task                |
 
 Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, mô tả bước và tiêu chí nghiệm thu trước khi chạy. Các mẫu yêu cầu xác nhận Bash. Mẫu review yêu cầu Claude chỉ đọc trong mô tả, chưa áp dụng sandbox chỉ đọc. Hai mẫu parallel và autonomous có cổng merge và promote.
 
@@ -133,12 +161,14 @@ Plugin dùng `orvex mcp --dev --claude`. Các tool có tiền tố `orvex_`. C�
 | init(template)                                              | Tạo một mẫu đã validate trong flows/.                                                                         |
 | flow_start(file, vars)                                      | Đường dẫn tương đối trong dự án. Dùng lại phiên bản mới nhất nếu nội dung giống nhau.                         |
 | step_next(run)                                              | Claim job cho đúng phiên và agent. Trả input, mô tả, kiểu kết quả, until, worktree và tool để kết thúc.       |
+| agent_done(run, step, assignment, results)                  | Gửi kết quả của vai trò đang giữ.                                                                             |
+| recover(run, step, key)                                     | Thử lại khi lease hết hạn sau xác nhận.                                                                       |
 | step_done(run, step, results), step_fail(run, step, reason) | Hoàn tất hoặc báo lỗi job đang giữ.                                                                           |
 | run_status(run), approvals(run)                             | Xem bước, ngân sách, yêu cầu đang chờ, quyết định đã có kèm lý do, số tool call theo bước và SHA đã kiểm tra. |
 | decide(run, key, approve, reason)                           | Dùng key do approvals trả về. Hỗ trợ human task không form khi duyệt và form accept kiểu bool.                |
 | merge_gate(run), promote(run)                               | Gộp và chạy until, sau đó chỉ cập nhật nhánh gốc khi có phê duyệt đúng commit.                                |
 
-Khai báo worker `claude-session` hoặc `agent-cmd`. Đặt mô tả vào name của job. Cấu hình `orvex.dev` trong BPMN hoặc `<tên>.dev.yaml` cạnh model, có thể dùng thêm `orvex.dev.yaml`. Plugin bỏ qua run và agent của headless. Mẫu đặt run thành false để tránh chạy nhầm ở chế độ headless. Claude chạy until của từng nhánh. Cổng merge tự thực thi until tích hợp bằng shell với quyền người dùng. Kiểm tra kỹ lệnh trong model trước khi cho phép. Worktree không phải sandbox.
+Khai báo worker `claude-session` hoặc `agent-cmd`. Đặt mô tả vào name của job. Cấu hình `orvex.dev` trong BPMN hoặc `<tên>.dev.yaml` cạnh model, có thể dùng thêm `orvex.dev.yaml`. Plugin bỏ qua run và agent của headless. Mẫu đặt run thành false để tránh chạy nhầm ở chế độ headless. Plugin thực thi until khi nhận kết quả. Cổng merge tự thực thi until tích hợp bằng shell với quyền người dùng. Kiểm tra kỹ lệnh trong model trước khi cho phép. Worktree không phải sandbox.
 
 ## Quyền và giới hạn
 

@@ -181,7 +181,7 @@ func sessionHook(input []byte) object {
 				return deny
 			}
 			switch name {
-			case "orvex_init", "orvex_decide", "orvex_promote", "orvex_merge_gate", "orvex_flow_start":
+			case "orvex_step_done", "orvex_agent_done", "orvex_recover", "orvex_init", "orvex_decide", "orvex_promote", "orvex_merge_gate", "orvex_flow_start":
 				return hookResponse("ask", "Confirm this Orvex operation on a trusted workflow.", update)
 			}
 			return hookResponse("", "", update)

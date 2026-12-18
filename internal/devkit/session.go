@@ -21,9 +21,9 @@ func SessionConfig(root, file string) (*Config, error) {
 			if filepath.Ext(file) != ".bpmn" {
 				continue
 			}
-			steps, err = bpmnSteps(path)
+			steps, err = embeddedSteps(path, true)
 		} else {
-			cfg, e := readConfig(path)
+			cfg, e := readBindings(path, true)
 			if errors.Is(e, os.ErrNotExist) {
 				continue
 			}
