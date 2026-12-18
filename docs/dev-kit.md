@@ -1,6 +1,6 @@
 # Orvex Dev Kit
 
-> **Định vị (xem [CLAUDE.md](../CLAUDE.md)):** Orvex là một phần của việc dùng coding agent, đóng gói thành skill, connector (MCP) và hook cho Claude Code; không thay thế Claude Code. Những gì mô tả dưới đây (G0–G2: `orvex dev up/run`, bước `agent: claude` do Orvex tự gọi `claude -p`) là **chế độ headless**, dùng cho CI hoặc chạy nhiều agent không người ngồi. Cách dùng chính, ngay trong phiên Claude Code, đang được thiết kế lại; G3 (TUI riêng) bị bỏ vì kéo người dùng ra khỏi agent.
+> **Định vị của Dev Kit (xem [CLAUDE.md](../CLAUDE.md)), không phải của toàn bộ Orvex:** Dev Kit là một phần của việc dùng coding agent, đóng gói thành skill, connector (MCP) và hook cho Claude Code; không thay thế Claude Code. Những gì mô tả dưới đây (G0–G2: `orvex dev up/run`, bước `agent: claude` do Orvex tự gọi `claude -p`) là **chế độ headless**, dùng cho CI hoặc chạy nhiều agent không người ngồi. Cách dùng chính, ngay trong phiên Claude Code, đang được thiết kế lại; G3 (TUI riêng) bị bỏ vì kéo người dùng ra khỏi agent.
 
 Chạy quy trình làm việc của coding agent (Claude Code, Codex, ...) không cần UI web.
 
