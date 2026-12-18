@@ -58,6 +58,7 @@ type flowState struct {
 	Base, Branch, Tested, Integration, Approved string
 }
 type sessionJob struct {
+	Rules           []ir.ActionRule
 	Run, Dir, Owner string
 	Cmd             engine.Command
 	Step            devkit.Step
@@ -375,7 +376,15 @@ func (d *devMCP) next(ctx context.Context, i engine.Instance, st *flowState, who
 				return nil, e
 			}
 			life, stop := context.WithCancel(context.Background())
-			held = &sessionJob{Run: i.ID, Dir: dir, Cmd: c, Step: s, Owner: who.Owner, Gated: s.Gate || len(node.Actions) > 0, stop: stop}
+			held = &sessionJob{Run: i.ID, Dir: dir, Cmd: c, Step: s, Owner: who.Owner, Rules: node.Actions, Gated: s.Gate || len(node.Actions) > 0, stop: stop}
+			if d.claude {
+				if err := d.bind(held); err != nil {
+					stop()
+					c.Reason = "hook unavailable"
+					_, _ = d.e.Fail(ctx, t, i.ID, c)
+					return nil, err
+				}
+			}
 			d.jobs[who.Owner] = held
 			go d.renew(life, held)
 		}

@@ -81,7 +81,13 @@ func serveDevMCP(in io.Reader, out io.Writer, claude bool) error {
 		}
 		store.Stop()
 	}()
-	tools := append(toolsList(base != ""), flowTools()...)
+	flows := flowTools()
+	if claude {
+		for _, tool := range flows {
+			tool.Schema["properties"].(object)["_orvex"] = object{"type": "string", "description": "Reserved for the plugin hook. Omit."}
+		}
+	}
+	tools := append(toolsList(base != ""), flows...)
 	return mcpLoop(in, out, tools, func(ctx context.Context, name string, args json.RawMessage) (any, error) {
 		for _, tool := range toolsList(base != "") {
 			if tool.Name == name {
@@ -96,6 +102,14 @@ func serveDevMCP(in io.Reader, out io.Writer, claude bool) error {
 		if startup != nil {
 			return nil, fmt.Errorf("local engine unavailable, check orvex dev doctor and reconnect MCP")
 		}
-		return d.flow(ctx, name, args, sessionIdentity{Owner: "stdio"})
+		who := sessionIdentity{Owner: "stdio"}
+		if claude {
+			var err error
+			who, args, err = takeTicket(name, args)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return d.flow(ctx, name, args, who)
 	}, 2*time.Minute)
 }

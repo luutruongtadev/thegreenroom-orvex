@@ -63,6 +63,9 @@ func devKit(args []string, out io.Writer) error {
 		if err != nil {
 			input = nil
 		}
+		if len(args) == 2 && args[1] == "--session" {
+			return json.NewEncoder(out).Encode(sessionHook(input))
+		}
 		_, err = out.Write(append(devkit.AskGate(input, os.Getenv("ORVEX_GATE_URL"), os.Getenv("ORVEX_GATE_TOKEN")), '\n'))
 		return err
 	case "import", "run", "status", "approve", "reject", "cancel":
