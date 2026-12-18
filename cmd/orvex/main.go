@@ -23,9 +23,15 @@ func main() {
 	}
 }
 
+// buildVersion is set at build time: -ldflags "-X main.buildVersion=0.1.4".
+var buildVersion = "dev"
+
 func run(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
+		case "version", "--version":
+			fmt.Println("orvex " + buildVersion)
+			return nil
 		case "mcp":
 			if len(args) > 1 {
 				if args[1] != "--dev" || len(args) > 3 || (len(args) == 3 && args[2] != "--claude") {

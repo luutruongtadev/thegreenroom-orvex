@@ -27,7 +27,7 @@ mkdir "$root/plugin/examples"
 cp plugin/examples/*.bpmn plugin/examples/*.yaml "$root/plugin/examples/"
 # The launcher runs a bundled binary before it would download one.
 if [ "$os" = windows ]; then bin="$root/plugin/scripts/orvex.exe"; else bin="$root/plugin/scripts/orvex-native"; fi
-CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$bin" ./cmd/orvex
+CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags="-s -w -X main.buildVersion=$version" -o "$bin" ./cmd/orvex
 chmod 755 "$bin" "$root/plugin/scripts/orvex"
 archive="$name-$version.zip"
 rm -f "$out/$archive"

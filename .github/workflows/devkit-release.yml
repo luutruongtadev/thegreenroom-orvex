@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir dist
           bin="orvex-$GOOS-$GOARCH"
-          go build -trimpath -ldflags="-s -w" -o "$bin" ./cmd/orvex
+          go build -trimpath -ldflags="-s -w -X main.buildVersion=${GITHUB_REF_NAME#devkit-v}" -o "$bin" ./cmd/orvex
           sha256sum "$bin" > "dist/$bin.sha256"
           gzip -n -c "$bin" > "dist/$bin.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
