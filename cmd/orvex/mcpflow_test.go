@@ -70,6 +70,8 @@ func TestSessionParallel(t *testing.T) {
 	}
 	testGit(t, d.root, "add", ".")
 	testGit(t, d.root, "commit", "-qm", "flow")
+	native := filepath.Join(t.TempDir(), "claude-tree")
+	testGit(t, d.root, "worktree", "add", "-qb", "claude-native", native)
 	var run string
 	call := func(owner, name string, args object, wantErr bool) any {
 		t.Helper()
@@ -77,7 +79,11 @@ func TestSessionParallel(t *testing.T) {
 			args["run"] = run
 		}
 		raw, _ := json.Marshal(args)
-		v, err := d.flow(context.Background(), "orvex_"+name, raw, sessionIdentity{Owner: owner})
+		who := sessionIdentity{Owner: owner}
+		if owner == "0" {
+			who.Dir = native
+		}
+		v, err := d.flow(context.Background(), "orvex_"+name, raw, who)
 		if (err != nil) != wantErr {
 			t.Fatalf("%s %s %v %v", owner, name, v, err)
 		}
@@ -94,6 +100,9 @@ func TestSessionParallel(t *testing.T) {
 	for n := 0; n < 3; n++ {
 		owner := fmt.Sprint(n)
 		jobs[owner] = call(owner, "step_next", object{}, false).(object)
+	}
+	if jobs["0"]["worktree"] != native {
+		t.Fatal("native worktree ignored")
 	}
 	for owner, j := range jobs {
 		step, dir := j["step"].(string), j["worktree"].(string)

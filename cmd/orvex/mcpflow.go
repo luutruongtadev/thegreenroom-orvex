@@ -209,6 +209,20 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 	if err != nil {
 		return nil, err
 	}
+	// A budget incident or external cancellation can invalidate the job
+	// before step_done. Release the local binding only after confirming this.
+	if j := d.jobs[who.Owner]; j != nil && j.Run == i.ID {
+		current := false
+		for _, w := range i.Waits {
+			if w.Step == j.Cmd.Step && w.Revision == j.Cmd.Revision && w.Status == "job" {
+				current = true
+			}
+		}
+		if !current {
+			j.stop()
+			delete(d.jobs, who.Owner)
+		}
+	}
 	actions, err := d.e.InstanceActions(ctx, t, i.ID)
 	if err != nil {
 		return nil, err
@@ -276,8 +290,16 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 			return nil, errors.New("resolve pending approvals first")
 		}
 	}
+	if a.Step == "" && name == "orvex_step_fail" {
+		return nil, errors.New("specify the claimed step")
+	}
 	if _, err = d.e.Heartbeat(ctx, t, i.ID, c); err != nil {
 		return nil, errors.New("lease lost, check run_status")
+	}
+	if name != "orvex_step_fail" {
+		if err := d.checkpoint(ctx, j, "finish"); err != nil {
+			return nil, err
+		}
 	}
 	var next engine.Instance
 	switch name {
@@ -377,6 +399,10 @@ func (d *devMCP) next(ctx context.Context, i engine.Instance, st *flowState, who
 			}
 			life, stop := context.WithCancel(context.Background())
 			held = &sessionJob{Run: i.ID, Dir: dir, Cmd: c, Step: s, Owner: who.Owner, Rules: node.Actions, Gated: s.Gate || len(node.Actions) > 0, stop: stop}
+			if err := d.checkpoint(ctx, held, "start"); err != nil {
+				stop()
+				return nil, err
+			}
 			if d.claude {
 				if err := d.bind(held); err != nil {
 					stop()
@@ -411,4 +437,11 @@ func (d *devMCP) renew(ctx context.Context, j *sessionJob) {
 			}
 		}
 	}
+}
+
+// Checkpoints start the clock at claim and recheck elapsed budget at completion.
+func (d *devMCP) checkpoint(ctx context.Context, j *sessionJob, phase string) error {
+	now := time.Now()
+	_, err := d.e.ReportActivity(ctx, d.tenant(), j.Run, j.Cmd, []engine.Activity{{ID: uuid.NewString(), Name: phase, Kind: "note", Started: now, Finished: &now, Status: "ok"}})
+	return err
 }
