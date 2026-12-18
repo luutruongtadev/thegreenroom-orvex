@@ -1,0 +1,59 @@
+name: Dev Kit native release
+on:
+  push:
+    tags: ["devkit-v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, darwin]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.24.6"
+          cache: false
+      - name: Build native MCP and hook
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          mkdir dist
+          bin="orvex-$GOOS-$GOARCH"
+          go build -trimpath -ldflags="-s -w" -o "$bin" ./cmd/orvex
+          sha256sum "$bin" > "dist/$bin.sha256"
+          gzip -n -c "$bin" > "dist/$bin.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+      - name: Publish versioned binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat orvex-*.sha256 > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 4
+          for file in orvex-*.gz; do gzip -dk "$file"; done
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "Orvex Dev Kit ${GITHUB_REF_NAME#devkit-v}" \
+            --notes "Claude Code MCP and hook binaries for Linux and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation." \
+            orvex-*.gz SHA256SUMS

@@ -147,7 +147,7 @@ func sessionHook(input []byte) object {
 			}
 			h.Args["_orvex"] = id
 			switch name {
-			case "orvex_decide", "orvex_promote", "orvex_merge_gate", "orvex_flow_start":
+			case "orvex_init", "orvex_decide", "orvex_promote", "orvex_merge_gate", "orvex_flow_start":
 				return hookResponse("ask", "Confirm this Orvex operation on a trusted workflow.", h.Args)
 			}
 			return hookResponse("", "", h.Args)

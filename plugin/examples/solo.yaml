@@ -1,0 +1,35 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Solo}
+spec:
+  variables: {task: string}
+  start: Step1
+  steps:
+    Step1:
+      type: job
+      name: Plan the task
+      worker: claude-session
+      inputs: {task: task}
+      actions:
+        - {tool: Bash, decision: approve, candidateGroups: [me]}
+        - {tool: "*", decision: allow}
+      next: Step2
+    Step2:
+      type: job
+      name: Implement the plan and run tests
+      worker: claude-session
+      inputs: {task: task}
+      actions:
+        - {tool: Bash, decision: approve, candidateGroups: [me]}
+        - {tool: "*", decision: allow}
+      next: Step3
+    Step3:
+      type: job
+      name: Review the diff and summarize risks
+      worker: claude-session
+      inputs: {task: task}
+      actions:
+        - {tool: Bash, decision: approve, candidateGroups: [me]}
+        - {tool: "*", decision: allow}
+      next: Done
+    Done: {type: end}
