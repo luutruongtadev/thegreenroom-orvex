@@ -35,6 +35,17 @@ jobs:
           name: native-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
+      # The plugin as a zip to unpack and add with /plugin marketplace add.
+      - name: Package Claude plugin zip
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+        run: ORVEX_VERSION="${GITHUB_REF_NAME#devkit-v}" scripts/package-claude-plugin.sh plugin-dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: plugin-${{ matrix.os }}-${{ matrix.arch }}
+          path: plugin-dist/*
+          if-no-files-found: error
   publish:
     needs: build
     runs-on: ubuntu-latest
@@ -45,6 +56,11 @@ jobs:
         with:
           pattern: native-*
           merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: plugin-*
+          path: plugins
+          merge-multiple: true
       - name: Publish versioned binaries
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,7 +69,9 @@ jobs:
           test "$(wc -l < SHA256SUMS)" -eq 6
           for file in orvex-*.gz; do gzip -dk "$file"; done
           sha256sum -c SHA256SUMS
+          test "$(ls plugins/orvex-plugin-*.zip | wc -l)" -eq 6
+          (cd plugins && cat orvex-plugin-*.zip.sha256 > PLUGIN-SHA256SUMS && sha256sum -c PLUGIN-SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Orvex Dev Kit ${GITHUB_REF_NAME#devkit-v}" \
-            --notes "Claude Code MCP and hook binaries for Linux, Windows and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation." \
-            orvex-*.gz SHA256SUMS
+            --notes "Claude Code MCP and hook binaries for Linux, Windows and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation, or unzip orvex-plugin-<os>-<arch>-<version>.zip for your machine and run /plugin marketplace add on the folder (see INSTALL.md inside)." \
+            orvex-*.gz SHA256SUMS plugins/orvex-plugin-*.zip plugins/PLUGIN-SHA256SUMS

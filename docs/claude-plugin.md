@@ -39,7 +39,7 @@ Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, m
 
 ## Cài từ file zip
 
-Mỗi máy dùng một file `orvex-plugin-<os>-<arch>-<version>.zip`: Linux chọn linux, macOS chọn darwin, Windows chọn windows; x86-64 dùng amd64, Apple Silicon và Windows trên ARM dùng arm64. File zip là một marketplace có sẵn plugin và binary, nên cài không cần mạng. Lấy file trong artifact **orvex-plugin-…** của workflow Orvex Claude plugin trên GitHub Actions, ở commit tin cậy.
+Mỗi máy dùng một file `orvex-plugin-<os>-<arch>-<version>.zip`: Linux chọn linux, macOS chọn darwin, Windows chọn windows; x86-64 dùng amd64, Apple Silicon và Windows trên ARM dùng arm64. File zip là một marketplace có sẵn plugin và binary, nên cài không cần mạng. Tải file từ trang [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), mục Assets của bản devkit-vX.Y.Z. Chạy `$env:PROCESSOR_ARCHITECTURE` trong PowerShell để biết máy Windows là AMD64 hay ARM64. Chọn sai loại thì Git báo "Permission denied" khi chạy binary.
 
 Kiểm tra SHA-256 với file `.sha256` đi kèm (`sha256sum -c`, trên macOS `shasum -a 256 -c`, trên Windows so `(Get-FileHash <file>).Hash` với nội dung file `.sha256`). Giải nén vào một thư mục cố định và giữ thư mục đó. Trên Windows chạy thêm `Get-ChildItem -Recurse <thư mục> | Unblock-File`.
 
@@ -53,11 +53,11 @@ Nếu đã cài từ GitHub, gỡ trước vì cùng tên marketplace: `/plugin 
 
 Đường dẫn là thư mục có `.claude-plugin/marketplace.json`, dùng `/` kể cả trên Windows. Để cập nhật, giải nén bản mới đè lên cùng thư mục rồi chạy `/plugin marketplace update orvex-dev-kit`. Trong gói có `INSTALL.md` với cùng hướng dẫn. Lệnh `run` và `until` của flow chạy bằng bash của Git for Windows, xem [Dev Kit trên Windows](dev-kit.md#windows).
 
-Người phát hành tạo gói bằng `scripts/package-claude-plugin.sh [thư mục]` với `GOOS` và `GOARCH`. Gói build binary từ commit hiện tại và lấy version từ `plugin/.claude-plugin/plugin.json`.
+Người phát hành tạo gói bằng `scripts/package-claude-plugin.sh [thư mục]` với `GOOS` và `GOARCH`. Gói build binary từ commit hiện tại và lấy version từ `plugin/.claude-plugin/plugin.json`, hoặc từ `ORVEX_VERSION` nếu có. Workflow Orvex Claude plugin cũng tạo các gói này làm artifact cho mỗi commit để thử.
 
 ## Dành cho người phát hành
 
-Đẩy tag devkit-vX.Y.Z cho commit binary đã kiểm thử để chạy devkit-release.yml. Sau khi cả sáu file được phát hành, ghi X.Y.Z vào plugin/BINARY_VERSION, tăng version của plugin và chép SHA256SUMS của release vào plugin/SHA256SUMS trong cùng một commit. Kiểm tra bằng scripts/test-claude-install.sh và cài từ marketplace sạch trước khi đưa launcher lên main. Tag đánh dấu mã nguồn binary. Marketplace dùng nhánh main có chứa checksum đã ghim.
+Đẩy tag devkit-vX.Y.Z cho commit binary đã kiểm thử để chạy devkit-release.yml. Workflow build sáu binary và sáu gói `orvex-plugin-<os>-<arch>-X.Y.Z.zip` (plugin và binary cùng version X.Y.Z), rồi gắn tất cả vào release kèm SHA256SUMS và PLUGIN-SHA256SUMS. Sau khi cả sáu file được phát hành, ghi X.Y.Z vào plugin/BINARY_VERSION, tăng version của plugin và chép SHA256SUMS của release vào plugin/SHA256SUMS trong cùng một commit. Kiểm tra bằng scripts/test-claude-install.sh và cài từ marketplace sạch trước khi đưa launcher lên main. Tag đánh dấu mã nguồn binary. Marketplace dùng nhánh main có chứa checksum đã ghim.
 
 ## Chạy thử trong repo Git sạch
 
