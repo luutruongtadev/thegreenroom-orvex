@@ -13,7 +13,7 @@ Trong Claude Code CLI dùng hai lệnh sau tại một dự án tin cậy:
 
 Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Dùng Claude Code CLI hiện hành và Git. Trên Windows, chỉ cần Git for Windows với `git.exe` trong PATH. MCP và hook dùng shell đi kèm Git qua một alias tạm thời, không sửa cấu hình Git và không gọi bash của WSL. Không cần thêm Git Bash vào PATH, cài Node.js hoặc tải ZIP. Trên Linux và macOS, launcher dùng /bin/sh, curl, gzip và sha256sum hoặc shasum. Với Linux tối giản, các tiện ích này có thể chưa có sẵn.
 
-Nếu đang dùng bản 0.1.2, cập nhật marketplace bằng `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi chạy `/reload-plugins`. Plugin 0.1.3 dùng lại binary Dev Kit 0.1.2 đã kiểm chứng.
+Plugin 0.1.4 tự tải [Dev Kit 0.1.3](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/devkit-v0.1.3), bản sửa lỗi MCP chờ vô hạn khi khởi động PostgreSQL trên Windows. Nếu đang dùng plugin 0.1.3 trở xuống, cập nhật marketplace bằng `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi mở lại Claude Code.
 
 Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), đối chiếu SHA-256 của binary giải nén với plugin/SHA256SUMS rồi mới đưa vào `${CLAUDE_PLUGIN_DATA}/bin/<version>`. MCP và hook dùng cùng cache. Chỉ MCP tải file. Nếu có lỗi checksum, kiểm tra mạng, phiên bản marketplace và kết nối lại MCP. Không bỏ qua kiểm tra. Gói cài trực tiếp không cần Go, GitHub CLI hay Docker.
 
