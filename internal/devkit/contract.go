@@ -16,10 +16,11 @@ import (
 
 // Contract is local to Claude Code. Patterns are repository relative.
 type Contract struct {
-	Allow    []string `yaml:"allow" json:"allow,omitempty"`
-	Deny     []string `yaml:"deny" json:"deny,omitempty"`
-	Checks   []Check  `yaml:"checks" json:"checks,omitempty"`
-	ReadOnly bool     `yaml:"readonly" json:"readonly,omitempty"`
+	RequireChanges bool     `yaml:"requireChanges" json:"requireChanges,omitempty"`
+	Allow          []string `yaml:"allow" json:"allow,omitempty"`
+	Deny           []string `yaml:"deny" json:"deny,omitempty"`
+	Checks         []Check  `yaml:"checks" json:"checks,omitempty"`
+	ReadOnly       bool     `yaml:"readonly" json:"readonly,omitempty"`
 }
 type Check struct {
 	ID      string `yaml:"id" json:"id"`
@@ -33,8 +34,13 @@ type CheckResult struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-func (c Contract) Enabled() bool { return c.ReadOnly || len(c.Allow)+len(c.Deny)+len(c.Checks) > 0 }
+func (c Contract) Enabled() bool {
+	return c.RequireChanges || c.ReadOnly || len(c.Allow)+len(c.Deny)+len(c.Checks) > 0
+}
 func (c Contract) Validate() error {
+	if c.ReadOnly && c.RequireChanges {
+		return errors.New("read-only roles cannot require changes")
+	}
 	for _, p := range append(append([]string{}, c.Allow...), c.Deny...) {
 		if p == "" || p == "." || path.Clean(p) != p || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "../") || p == ".." || strings.Contains(p, "\\") || strings.Contains(strings.TrimSuffix(p, "/**"), "**") && p != "**" {
 			return fmt.Errorf("invalid scope pattern %q", p)
@@ -119,6 +125,9 @@ func (c Contract) Audit(dir, base string) ([]string, error) {
 			return nil, fmt.Errorf("scope violation: %q", f)
 		}
 		files = append(files, f)
+	}
+	if c.RequireChanges && len(files) == 0 {
+		return nil, errors.New("task requires committed changes relative to the run baseline")
 	}
 	return files, nil
 }

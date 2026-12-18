@@ -66,6 +66,9 @@ func TestPluginContract(t *testing.T) {
 		t.Fatal("read only")
 	}
 	sha, _ := devkit.Head(dir)
+	if _, e := (devkit.Contract{RequireChanges: true}).Audit(dir, sha); e == nil {
+		t.Fatal("unchanged baseline accepted")
+	}
 	c.Checks = []devkit.Check{{ID: "build", Command: "true"}, {ID: "test", Command: "echo token=SECRET; exit 3"}}
 	checks, pass, e := c.Verify(t.Context(), dir, sha, "")
 	if e != nil || pass || len(checks) != 2 || checks[1].Detail != "[redacted]" || checks[1].Exit != 3 {
