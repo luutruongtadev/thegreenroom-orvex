@@ -87,6 +87,9 @@ type Step struct {
 	// Without, it is true when Run exits 0, and a failing exit is then an
 	// answer for the flow to route on instead of an error of the job.
 	Ok string `yaml:"ok"`
+	// Attempt opts a session merge gate into routing clean test failures.
+	// It names the integer output for this visit, counted by the engine.
+	Attempt string `yaml:"attempt"`
 	// Capture names a string result that receives the end of the output.
 	Capture string `yaml:"capture"`
 }
@@ -190,6 +193,9 @@ func validateStep(where, name string, s Step) error {
 	}
 	if len(s.Merge) > 0 && s.Worktree == "" {
 		return fmt.Errorf("%s: step %s: merge needs a worktree of its own to merge into", where, name)
+	}
+	if s.Attempt != "" && (len(s.Merge) == 0 || s.Until == "" || s.Ok == "" || s.Attempt == s.Ok || s.Attempt == s.Capture) {
+		return fmt.Errorf("%s: step %s: attempt requires merge, until, ok and a distinct output", where, name)
 	}
 	if s.Rounds < 0 || s.Rounds > 20 || (s.Rounds > 1 && s.Until == "") {
 		return fmt.Errorf("%s: step %s: rounds needs until and must be 1 to 20", where, name)

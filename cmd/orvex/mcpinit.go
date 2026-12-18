@@ -15,12 +15,12 @@ import (
 func (d *devMCP) initFlow(template string) (any, error) {
 	var file string
 	switch template {
-	case "parallel":
-		file = "parallel.bpmn"
+	case "parallel", "autonomous":
+		file = template + ".bpmn"
 	case "solo", "bugfix", "review", "custom":
 		file = template + ".yaml"
 	default:
-		return nil, errors.New("choose solo, parallel, bugfix, review or custom")
+		return nil, errors.New("choose solo, parallel, autonomous, bugfix, review or custom")
 	}
 	content, err := examples.Files.ReadFile(file)
 	if err != nil {

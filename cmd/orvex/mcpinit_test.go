@@ -9,7 +9,7 @@ import (
 
 func TestPluginInit(t *testing.T) {
 	d := &devMCP{root: t.TempDir()}
-	for _, name := range []string{"parallel", "solo", "review", "bugfix", "custom"} {
+	for _, name := range []string{"parallel", "autonomous", "solo", "review", "bugfix", "custom"} {
 		for _, created := range []bool{true, false} {
 			v, err := d.flow(context.Background(), "orvex_init", []byte(`{"template":"`+name+`"}`), sessionIdentity{})
 			if err != nil || v.(object)["created"] != created {

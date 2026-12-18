@@ -20,11 +20,11 @@ claude plugin marketplace add luutruongtadev/thegreenroom-orvex
 claude plugin install orvex@orvex-dev-kit
 ```
 
-Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#devkit-v0.1.4`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
+Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#orvex-v1.0.2`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
 
 Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Dùng Claude Code CLI hiện hành và Git. Trên Windows, chỉ cần Git for Windows với `git.exe` trong PATH. MCP và hook dùng shell đi kèm Git qua một alias tạm thời, không sửa cấu hình Git và không gọi bash của WSL. Không cần thêm Git Bash vào PATH, cài Node.js hoặc tải ZIP. Trên Linux và macOS, launcher dùng /bin/sh, curl, gzip và sha256sum hoặc shasum. Với Linux tối giản, các tiện ích này có thể chưa có sẵn.
 
-Plugin 0.1.4 tự tải [Dev Kit 0.1.3](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/devkit-v0.1.3), bản sửa lỗi MCP chờ vô hạn khi khởi động PostgreSQL trên Windows. Nếu đang dùng plugin 0.1.3 trở xuống, cập nhật marketplace bằng `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi mở lại Claude Code.
+Plugin 1.0.2 tự tải [Dev Kit 1.0.2](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/orvex-v1.0.2) và hỗ trợ `/orvex:init autonomous`.
 
 Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), đối chiếu SHA-256 của binary giải nén với plugin/SHA256SUMS rồi mới đưa vào `${CLAUDE_PLUGIN_DATA}/bin/<version>`. MCP và hook dùng cùng cache. Chỉ MCP tải file. Nếu có lỗi checksum, kiểm tra mạng, phiên bản marketplace và kết nối lại MCP. Không bỏ qua kiểm tra. Gói cài trực tiếp không cần Go, GitHub CLI hay Docker.
 
@@ -38,19 +38,33 @@ Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL đư
 
 Chọn một mẫu hoặc gọi `/orvex:init` để Claude hỏi. Lệnh chỉ tạo file trong flows/, không commit và không chạy workflow. Nếu file khác nội dung, Orvex giữ nguyên và báo xung đột. Nếu file giống hệt, lần chạy sau báo created=false.
 
-| Mẫu      | File          | Đầu vào             |
-| -------- | ------------- | ------------------- |
-| parallel | parallel.bpmn | feature, fix, tests |
-| solo     | solo.yaml     | task                |
-| bugfix   | bugfix.yaml   | task                |
-| review   | review.yaml   | task                |
-| custom   | custom.yaml   | task                |
+| Mẫu        | File            | Đầu vào             |
+| ---------- | --------------- | ------------------- |
+| autonomous | autonomous.bpmn | task                |
+| parallel   | parallel.bpmn   | feature, fix, tests |
+| solo       | solo.yaml       | task                |
+| bugfix     | bugfix.yaml     | task                |
+| review     | review.yaml     | task                |
+| custom     | custom.yaml     | task                |
 
-Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, mô tả bước và tiêu chí nghiệm thu trước khi chạy. Các mẫu yêu cầu xác nhận Bash. Mẫu review yêu cầu Claude chỉ đọc trong mô tả, chưa áp dụng sandbox chỉ đọc. Chỉ mẫu parallel có cổng merge và promote.
+Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, mô tả bước và tiêu chí nghiệm thu trước khi chạy. Các mẫu yêu cầu xác nhận Bash. Mẫu review yêu cầu Claude chỉ đọc trong mô tả, chưa áp dụng sandbox chỉ đọc. Hai mẫu parallel và autonomous có cổng merge và promote.
+
+## Sửa code theo phản hồi với autonomous
+
+Mở Claude Code ở gốc repo Git sạch, bật chế độ duyệt tương tác và chạy `/orvex:init autonomous`. Đọc và commit file `flows/autonomous.bpmn` trước khi chạy. Sửa `until` của Check từ `go test ./...` thành lệnh test thật của dự án nếu cần. Chỉ dùng lệnh tin cậy vì test chạy trên máy của bạn.
+
+```text
+/orvex:run flows/autonomous.bpmn task="Sửa lỗi trả về 500 khi tìm kiếm với chuỗi rỗng và thêm regression test"
+```
+
+1. Claude sửa và commit trên worktree `dev`. Mỗi lần quay lại, Claude nhận lý do từ chối hoặc mã lỗi trong `feedback`. Khi test lỗi, chạy lại lệnh trong worktree dev để xem log. Orvex không chép stdout của test vào biến quy trình.
+2. Orvex gộp vào worktree `candidate` và chạy test. Chỉ khi test thành công mới hỏi người duyệt. Từ chối nghĩa là yêu cầu sửa tiếp. Mỗi lần duyệt dùng một khóa mới và chỉ cho phép fast-forward đúng SHA đã test trên nhánh gốc chưa thay đổi.
+3. Test thất bại hoặc người duyệt từ chối đều dùng một lượt. Sau 5 lượt chưa đạt, `Handoff` chờ developer tiếp quản. Xác nhận bàn giao sẽ kết thúc mà không merge. Đổi số lượt tại điều kiện `attempt < 5` của nhánh Revise. MCP tính `attempt` từ lịch sử bước Check, không nhận số lượt do Claude khai báo.
+4. Mỗi lần Develop có ngân sách 60 tool calls và 900 giây, kiểm tra khi ghi activity. Vượt ngân sách mở incident. Lỗi Git, timeout, lệnh không tồn tại hoặc test làm thay đổi checkout sẽ dừng ở cổng kiểm tra để xử lý. Các mã thoát 1–125 khi checkout sạch được coi là test không đạt, kể cả khi nguyên nhân là cấu hình dự án.
 
 ## Cài từ file zip
 
-Mỗi máy dùng một file `orvex-plugin-<os>-<arch>-<version>.zip`: Linux chọn linux, macOS chọn darwin, Windows chọn windows; x86-64 dùng amd64, Apple Silicon và Windows trên ARM dùng arm64. File zip là một marketplace có sẵn plugin và binary, nên cài không cần mạng. Tải file từ trang [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), mục Assets của bản devkit-vX.Y.Z. Chạy `$env:PROCESSOR_ARCHITECTURE` trong PowerShell để biết máy Windows là AMD64 hay ARM64. Chọn sai loại thì Git báo "Permission denied" khi chạy binary.
+Mỗi máy dùng một file `orvex-plugin-<os>-<arch>-<version>.zip`: Linux chọn linux, macOS chọn darwin, Windows chọn windows; x86-64 dùng amd64, Apple Silicon và Windows trên ARM dùng arm64. File zip là một marketplace có sẵn plugin và binary, nên cài không cần mạng. Tải file từ trang [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), mục Assets của bản orvex-vX.Y.Z. Chạy `$env:PROCESSOR_ARCHITECTURE` trong PowerShell để biết máy Windows là AMD64 hay ARM64. Chọn sai loại thì Git báo "Permission denied" khi chạy binary.
 
 Kiểm tra SHA-256 với file `.sha256` đi kèm (`sha256sum -c`, trên macOS `shasum -a 256 -c`, trên Windows so `(Get-FileHash <file>).Hash` với nội dung file `.sha256`). Giải nén vào một thư mục cố định và giữ thư mục đó. Trên Windows chạy thêm `Get-ChildItem -Recurse <thư mục> | Unblock-File`.
 
@@ -68,7 +82,7 @@ Người phát hành tạo gói bằng `scripts/package-claude-plugin.sh [thư m
 
 ## Dành cho người phát hành
 
-Đẩy tag devkit-vX.Y.Z cho commit binary đã kiểm thử để chạy devkit-release.yml. Workflow build sáu binary và sáu gói `orvex-plugin-<os>-<arch>-X.Y.Z.zip` (plugin và binary cùng version X.Y.Z), rồi gắn tất cả vào release kèm SHA256SUMS và PLUGIN-SHA256SUMS. Nếu release của tag đã có (tạo tay trên GitHub hoặc từ lần chạy trước), workflow giữ ghi chú và tải đè các file lên release đó. Sau khi cả sáu file được phát hành, ghi X.Y.Z vào plugin/BINARY_VERSION, tăng version của plugin và chép SHA256SUMS của release vào plugin/SHA256SUMS trong cùng một commit. Kiểm tra bằng scripts/test-claude-install.sh và cài từ marketplace sạch trước khi đưa launcher lên main. Tag đánh dấu mã nguồn binary. Marketplace dùng nhánh main có chứa checksum đã ghim.
+Đặt version của plugin và plugin/BINARY_VERSION thành X.Y.Z. Chạy workflow Orvex Claude plugin trên nhánh chuẩn bị phát hành. Chép sáu dòng SHA-256 từ log các job bundle vào plugin/SHA256SUMS theo thứ tự tên file. Đẩy tag orvex-vX.Y.Z cho commit đã kiểm thử chứa đủ checksum. Workflow devkit-release.yml kiểm tra từng binary trước khi xuất bản sáu gói ZIP và sáu binary nén cùng SHA256SUMS và PLUGIN-SHA256SUMS. Nếu release của tag đã có (tạo tay trên GitHub hoặc từ lần chạy trước), workflow giữ ghi chú và tải đè các file lên release đó. Kiểm tra cài đặt từ tag trước khi cập nhật main.
 
 ## Chạy thử trong repo Git sạch
 

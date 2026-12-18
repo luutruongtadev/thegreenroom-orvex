@@ -1,7 +1,7 @@
 name: Dev Kit native release
 on:
   push:
-    tags: ["devkit-v*"]
+    tags: ["devkit-v*", "orvex-v*"]
 permissions:
   contents: read
 jobs:
@@ -27,8 +27,13 @@ jobs:
         run: |
           mkdir dist
           bin="orvex-$GOOS-$GOARCH"
-          go build -trimpath -ldflags="-s -w -X main.buildVersion=${GITHUB_REF_NAME#devkit-v}" -o "$bin" ./cmd/orvex
+          go build -trimpath -buildvcs=false -ldflags="-s -w -X main.buildVersion=${GITHUB_REF_NAME#*-v}" -o "$bin" ./cmd/orvex
           sha256sum "$bin" > "dist/$bin.sha256"
+          if [[ "$GITHUB_REF_NAME" == orvex-v* ]]; then
+            test "$GITHUB_REF_NAME" = "orvex-v$(cat plugin/BINARY_VERSION)"
+            test "$GITHUB_REF_NAME" = "orvex-v$(jq -r .version plugin/.claude-plugin/plugin.json)"
+            grep -Fx -f "dist/$bin.sha256" plugin/SHA256SUMS
+          fi
           gzip -n -c "$bin" > "dist/$bin.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -40,7 +45,7 @@ jobs:
         env:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
-        run: ORVEX_VERSION="${GITHUB_REF_NAME#devkit-v}" scripts/package-claude-plugin.sh plugin-dist
+        run: ORVEX_VERSION="${GITHUB_REF_NAME#*-v}" scripts/package-claude-plugin.sh plugin-dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: plugin-${{ matrix.os }}-${{ matrix.arch }}
@@ -78,7 +83,7 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
           else
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-              --title "Orvex Dev Kit ${GITHUB_REF_NAME#devkit-v}" \
+              --title "Orvex Dev Kit ${GITHUB_REF_NAME#*-v}" \
               --notes "Claude Code MCP and hook binaries for Linux, Windows and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation, or unzip orvex-plugin-<os>-<arch>-<version>.zip for your machine and run /plugin marketplace add on the folder (see INSTALL.md inside)." \
               "${assets[@]}"
           fi

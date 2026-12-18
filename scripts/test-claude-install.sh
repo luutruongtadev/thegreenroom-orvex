@@ -44,7 +44,7 @@ test "$("$launcher" dev hook --session)" = 'dev hook --session'
 test "$(wc -l < "$tmp/requests")" -eq 1
 export SYSTEM=Darwin CPU=arm64 EXPECTED_DB=dedicated ORVEX_PLUGIN_DATABASE_URL=dedicated
 test "$("$launcher" mcp)" = mcp
-grep -q '/orvex-darwin-arm64.gz$' "$tmp/requests"
+grep -Fq "/download/orvex-v$(cat plugin/BINARY_VERSION)/orvex-darwin-arm64.gz" "$tmp/requests"
 export CPU=x86_64
 "$launcher" mcp >/dev/null
 export SYSTEM=Linux CPU=aarch64

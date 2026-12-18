@@ -109,7 +109,7 @@ install_native() (
     sleep 1
   done
   if valid "$bin"; then exit 0; fi
-  url="https://github.com/luutruongtadev/thegreenroom-orvex/releases/download/devkit-v$version/$asset.gz"
+  url="https://github.com/luutruongtadev/thegreenroom-orvex/releases/download/orvex-v$version/$asset.gz"
   echo "Orvex: downloading $asset v$version" >&2
   curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 60 --retry 2 -o "$tmp/download.gz" "$url" || exit 1
   gzip -dc "$tmp/download.gz" > "$tmp/native$suffix" || exit 1
