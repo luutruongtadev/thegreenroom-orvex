@@ -247,7 +247,32 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 		return pending, nil
 	case "orvex_run_status":
 		b, err := d.e.Budgets(ctx, t, i.ID)
-		return object{"run": i.ID, "status": i.Status, "path": i.Path, "steps": i.Tokens(), "pending": pending, "budget": b, "tested": st.Tested}, err
+		if err != nil {
+			return nil, err
+		}
+		// Settled tool approvals, so a run can be checked after the fact.
+		decisions := []object{}
+		for _, act := range actions {
+			if act.Final() {
+				decisions = append(decisions, object{"step": act.Step, "tool": act.Tool, "status": act.Status, "rule": act.Reason, "reason": act.Note, "decider": act.Decider, "decided": act.Decided})
+			}
+		}
+		// Tool calls the hook reported, counted per step and tool.
+		acts, err := d.e.Activities(ctx, t, i.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		activity := map[string]map[string]int{}
+		for _, a := range acts {
+			if a.Kind != "tool" {
+				continue
+			}
+			if activity[a.Step] == nil {
+				activity[a.Step] = map[string]int{}
+			}
+			activity[a.Step][a.Name]++
+		}
+		return object{"run": i.ID, "status": i.Status, "path": i.Path, "steps": i.Tokens(), "pending": pending, "decisions": decisions, "activity": activity, "budget": b, "tested": st.Tested}, nil
 	case "orvex_decide":
 		if strings.TrimSpace(a.Reason) == "" {
 			return nil, errors.New("provide a decision reason")

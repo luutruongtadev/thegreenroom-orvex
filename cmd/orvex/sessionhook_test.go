@@ -127,6 +127,21 @@ func TestSessionGate(t *testing.T) {
 		fakeSessionHook(t, h)
 	}
 	h.Mode = "default"
+	status, err := d.flow(ctx, "orvex_run_status", raw, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, _ := json.Marshal(status)
+	var view struct {
+		Decisions []struct{ Tool, Status, Reason string }
+		Activity  map[string]map[string]int
+	}
+	if json.Unmarshal(report, &view) != nil || len(view.Decisions) != 7 || view.Activity["Code"]["Bash"] != 7 {
+		t.Fatal(string(report))
+	}
+	if last := view.Decisions[len(view.Decisions)-1]; last.Status != engine.ActionRejected || !strings.Contains(last.Reason, "bypassPermissions mode") {
+		t.Fatal(last)
+	}
 	actions, err := d.e.InstanceActions(ctx, d.tenant(), run)
 	counts := map[string]int{}
 	for _, a := range actions {

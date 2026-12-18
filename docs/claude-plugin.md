@@ -89,15 +89,15 @@ Claude Code tạo worktree native cho subagent khi hỗ trợ. Orvex lưu ref tr
 
 Plugin dùng `orvex mcp --dev --claude`. Các tool có tiền tố `orvex_`. Cấu hình MCP thường `orvex mcp` vẫn giữ bộ tool cũ. Codex có thể dùng `orvex mcp --dev` cho một worker qua stdio. Tích hợp Codex này chưa có hook trước tool call, không thực thi action gate hay xác nhận bằng hộp thoại Claude. Chỉ kết nối client tin cậy.
 
-| Tool                                                        | Mục đích                                                                                                |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| init(template)                                              | Tạo một mẫu đã validate trong flows/.                                                                   |
-| flow_start(file, vars)                                      | Đường dẫn tương đối trong dự án. Dùng lại phiên bản mới nhất nếu nội dung giống nhau.                   |
-| step_next(run)                                              | Claim job cho đúng phiên và agent. Trả input, mô tả, kiểu kết quả, until, worktree và tool để kết thúc. |
-| step_done(run, step, results), step_fail(run, step, reason) | Hoàn tất hoặc báo lỗi job đang giữ.                                                                     |
-| run_status(run), approvals(run)                             | Xem bước, ngân sách, yêu cầu duyệt và SHA đã kiểm tra.                                                  |
-| decide(run, key, approve, reason)                           | Dùng key do approvals trả về. Hỗ trợ human task không form khi duyệt và form accept kiểu bool.          |
-| merge_gate(run), promote(run)                               | Gộp và chạy until, sau đó chỉ cập nhật nhánh gốc khi có phê duyệt đúng commit.                          |
+| Tool                                                        | Mục đích                                                                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| init(template)                                              | Tạo một mẫu đã validate trong flows/.                                                                         |
+| flow_start(file, vars)                                      | Đường dẫn tương đối trong dự án. Dùng lại phiên bản mới nhất nếu nội dung giống nhau.                         |
+| step_next(run)                                              | Claim job cho đúng phiên và agent. Trả input, mô tả, kiểu kết quả, until, worktree và tool để kết thúc.       |
+| step_done(run, step, results), step_fail(run, step, reason) | Hoàn tất hoặc báo lỗi job đang giữ.                                                                           |
+| run_status(run), approvals(run)                             | Xem bước, ngân sách, yêu cầu đang chờ, quyết định đã có kèm lý do, số tool call theo bước và SHA đã kiểm tra. |
+| decide(run, key, approve, reason)                           | Dùng key do approvals trả về. Hỗ trợ human task không form khi duyệt và form accept kiểu bool.                |
+| merge_gate(run), promote(run)                               | Gộp và chạy until, sau đó chỉ cập nhật nhánh gốc khi có phê duyệt đúng commit.                                |
 
 Khai báo worker `claude-session` hoặc `agent-cmd`. Đặt mô tả vào name của job. Cấu hình `orvex.dev` trong BPMN hoặc `<tên>.dev.yaml` cạnh model, có thể dùng thêm `orvex.dev.yaml`. Plugin bỏ qua run và agent của headless. Mẫu đặt run thành false để tránh chạy nhầm ở chế độ headless. Claude chạy until của từng nhánh. Cổng merge tự thực thi until tích hợp bằng shell với quyền người dùng. Kiểm tra kỹ lệnh trong model trước khi cho phép. Worktree không phải sandbox.
 
