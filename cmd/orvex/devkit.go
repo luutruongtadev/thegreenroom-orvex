@@ -118,7 +118,7 @@ func readDevState() (*devState, error) {
 	if json.Unmarshal(data, &s) != nil || s.PID == 0 {
 		return nil, nil
 	}
-	if syscall.Kill(s.PID, 0) != nil {
+	if !alive(s.PID) {
 		return nil, nil
 	}
 	return &s, nil
@@ -241,6 +241,7 @@ func devDoctor(out io.Writer) error {
 	} else {
 		add("git", true, true, path)
 	}
+	add("shell", true, true, devkit.ShellName())
 	for _, agent := range []string{"claude", "codex"} {
 		if path, err := exec.LookPath(agent); err != nil {
 			add(agent, false, false, "not found on PATH (optional)")

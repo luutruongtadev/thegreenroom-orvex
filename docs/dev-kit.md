@@ -14,12 +14,21 @@ orvex dev up       # chạy engine (HTTP 127.0.0.1:8788, worker gRPC 127.0.0.1:8
 `orvex dev up` không cần bạn dựng database:
 
 1. Nếu có `DATABASE_URL` thì dùng nó.
-2. Nếu máy đã cài PostgreSQL (`PG_BIN`, `pg_ctl` trong PATH, `/usr/lib/postgresql/*`, Homebrew) thì tạo một cluster riêng trong `~/.orvex/pg` (đổi bằng `ORVEX_HOME`), chỉ lắng nghe `127.0.0.1` cổng 54320 (`ORVEX_DEV_PG_PORT`).
+2. Nếu máy đã cài PostgreSQL (`PG_BIN`, `pg_ctl` trong PATH, `/usr/lib/postgresql/*`, Homebrew, trên Windows là `C:\Program Files\PostgreSQL\*\bin`) thì tạo một cluster riêng trong `~/.orvex/pg` (đổi bằng `ORVEX_HOME`), chỉ lắng nghe `127.0.0.1` cổng 54320 (`ORVEX_DEV_PG_PORT`).
 3. Còn không thì tải PostgreSQL nhúng từ Maven Central ở lần chạy đầu.
 
 Dữ liệu được giữ giữa các lần chạy. Ctrl-C dừng cả engine lẫn database. PostgreSQL không chạy được bằng root, nên chạy bằng user thường (hoặc đặt `DATABASE_URL`).
 
 Engine ở chế độ dev: chỉ nghe localhost, không đăng nhập, không nạp dữ liệu demo. `~/.orvex/engine.json` ghi địa chỉ và pid để các lệnh sau tìm thấy engine.
+
+### Windows
+
+Dev Kit chạy trên Windows 10 trở lên, amd64 và arm64, không cần WSL.
+
+- **Lệnh `run` và `until`** chạy bằng bash của Git for Windows (Claude Code trên Windows cũng cần Git for Windows), nên flow viết cho `sh` như `test -s file` và `$ORVEX_VAR_GOAL` chạy giống trên Linux và macOS. Orvex tìm bash qua `ORVEX_SHELL`, `CLAUDE_CODE_GIT_BASH_PATH`, rồi thư mục cài Git. Không có Git Bash thì dùng `cmd.exe /c`; đặt `ORVEX_SHELL=cmd` để luôn dùng `cmd.exe`. `orvex dev doctor` in ra shell đang dùng.
+- **Hết giờ** (`timeout`) dừng cả cây tiến trình của bước bằng Job Object. Windows không có tín hiệu dừng nhẹ nhàng như SIGTERM, nên các tiến trình bị dừng ngay.
+- **PostgreSQL** gắn với tiến trình `orvex`: khi Claude Code tắt MCP server hoặc `orvex dev up` bị dừng đột ngột, database dừng theo thay vì giữ cổng. Lần sau PostgreSQL tự phục hồi.
+- Nếu `claude` được cài qua npm (`claude.cmd`), Go từ chối truyền prompt có ký tự đặc biệt cho file `.cmd`. Dùng bản cài native (`claude.exe`) hoặc đặt `bin` của bước.
 
 ## G1: chạy flow của bạn, mỗi bước là một lệnh trong git worktree
 

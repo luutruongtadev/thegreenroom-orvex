@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        os: [linux, darwin]
+        os: [linux, darwin, windows]
         arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -50,10 +50,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat orvex-*.sha256 > SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 4
+          test "$(wc -l < SHA256SUMS)" -eq 6
           for file in orvex-*.gz; do gzip -dk "$file"; done
           sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Orvex Dev Kit ${GITHUB_REF_NAME#devkit-v}" \
-            --notes "Claude Code MCP and hook binaries for Linux and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation." \
+            --notes "Claude Code MCP and hook binaries for Linux, Windows and macOS. SHA256SUMS applies to the decompressed binaries. Use the plugin from main for automatic installation." \
             orvex-*.gz SHA256SUMS

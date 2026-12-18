@@ -371,7 +371,7 @@ func TestLoopThroughASubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	i, err := e.Start(ctx, tenant, StartRequest{Deployment: dep, BusinessKey: "O-9", Variables: map[string]any{"orderId": "O-9"}})
+	i, err := e.Start(ctx, tenant, StartRequest{Deployment: dep, BusinessKey: "O-9", Variables: map[string]any{"orderId": "O-9", "approved": false}})
 	if err != nil {
 		t.Fatal(err)
 	}
