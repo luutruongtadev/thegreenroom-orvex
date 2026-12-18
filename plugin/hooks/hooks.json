@@ -6,8 +6,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/orvex\" dev hook --session",
-            "timeout": 50
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
           }
         ]
       }
@@ -18,8 +28,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/orvex\" dev hook --session",
-            "timeout": 50
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
           }
         ]
       }
@@ -30,8 +50,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/orvex\" dev hook --session",
-            "timeout": 50
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
           }
         ]
       }
@@ -42,8 +72,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/orvex\" dev hook --session",
-            "timeout": 50
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
           }
         ]
       }
@@ -53,8 +93,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/orvex\" dev hook --session",
-            "timeout": 50
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
           }
         ]
       }

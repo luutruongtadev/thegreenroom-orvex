@@ -19,11 +19,6 @@ cp -R .claude-plugin LICENSE LICENSE.bpmn-js "$root/"
 cp docs/claude-plugin.md "$root/docs/"
 cp -R plugin/.claude-plugin plugin/.mcp.json plugin/commands plugin/hooks plugin/skills plugin/scripts plugin/examples "$root/plugin/"
 if [ "$os" = windows ]; then
-  # Hooks and the MCP server call scripts/orvex. Windows finds orvex.exe
-  # for that name, in Git Bash, cmd.exe and Claude Code alike; the POSIX
-  # launcher would shadow it in Git Bash.
-  rm "$root/plugin/scripts/orvex"
-  printf '%s\n' '{"orvex":{"command":"${CLAUDE_PLUGIN_ROOT}/scripts/orvex.exe","args":["mcp","--dev","--claude"]}}' > "$root/plugin/.mcp.json"
   bin="$root/plugin/scripts/orvex.exe"
   archive="$name.zip"
 else

@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export CLAUDE_PLUGIN_ROOT="$tmp/checkout dir" CLAUDE_PLUGIN_DATA="$tmp/cache dir" ORVEX_HOME="$tmp/state"
 mkdir -p "$CLAUDE_PLUGIN_ROOT" "$tmp/tools"
-cp -R plugin/.claude-plugin "$CLAUDE_PLUGIN_ROOT/"
+cp plugin/BINARY_VERSION "$CLAUDE_PLUGIN_ROOT/"
 export TEST_DIR=$tmp PATH="$tmp/tools:$PATH" DATABASE_URL=never-pass-app-db
 cat > "$tmp/tools/uname" <<'SH'
 #!/bin/sh

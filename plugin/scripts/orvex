@@ -2,6 +2,17 @@
 # Both MCP and hooks resolve the same pinned binary. Keep stdout for JSON-RPC.
 set -eu
 umask 077
+# Git for Windows supplies its own /bin/sh, even if bash on PATH is WSL.
+# Git runs shell aliases at the worktree root and exports its own GIT_DIR.
+if [ "${1:-}" = --git-launch ]; then
+  shift
+  if [ -n "${GIT_PREFIX:-}" ]; then cd "./$GIT_PREFIX" || exit 2; fi
+  unset GIT_DIR GIT_PREFIX GIT_WORK_TREE GIT_CONFIG_PARAMETERS GIT_EXEC_PATH GIT_PAGER
+  if [ -x /usr/bin/cygpath.exe ]; then
+    PATH="/usr/bin:/mingw64/bin:$PATH"
+    export PATH
+  fi
+fi
 root=${CLAUDE_PLUGIN_ROOT:?Missing Claude plugin root}
 # Never migrate an application's database merely because its editor opened.
 unset DATABASE_URL
@@ -9,6 +20,9 @@ if [ -n "${ORVEX_PLUGIN_DATABASE_URL:-}" ]; then
   export DATABASE_URL="$ORVEX_PLUGIN_DATABASE_URL"
 fi
 unset ORVEX_PLUGIN_DATABASE_URL
+if [ -x "$root/scripts/orvex.exe" ]; then
+  exec "$root/scripts/orvex.exe" "$@"
+fi
 if [ -x "$root/scripts/orvex-native" ]; then
   exec "$root/scripts/orvex-native" "$@"
 fi
@@ -32,8 +46,10 @@ case "$cpu" in
   arm64|aarch64|ARM64) arch=arm64 ;;
   *) fail "Requires an amd64 or arm64 CPU." ;;
 esac
-version=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$root/.claude-plugin/plugin.json")
-[ -n "$version" ] || fail "Missing plugin version."
+version=$(cat "$root/BINARY_VERSION")
+case "$version" in
+  ''|*[!0-9.]*) fail "Invalid binary version." ;;
+esac
 asset=orvex-$os-$arch
 expected=$(awk -v file="$asset" '$2==file {print $1}' "$root/SHA256SUMS")
 [ "${#expected}" = 64 ] || fail "Missing checksum for $asset."

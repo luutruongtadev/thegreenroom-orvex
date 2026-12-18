@@ -11,7 +11,9 @@ Trong Claude Code CLI dùng hai lệnh sau tại một dự án tin cậy:
 /plugin install orvex@orvex-dev-kit
 ```
 
-Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Cần Bash, curl, gzip và sha256sum hoặc shasum. Trên Windows, dùng Git Bash và bảo đảm lệnh bash trong PATH của Claude Code chạy Git Bash. Nếu máy chỉ có WSL bash hoặc không chạy được shell, dùng gói ZIP Windows bên dưới.
+Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Dùng Claude Code CLI hiện hành và Git. Trên Windows, chỉ cần Git for Windows với `git.exe` trong PATH. MCP và hook dùng shell đi kèm Git qua một alias tạm thời, không sửa cấu hình Git và không gọi bash của WSL. Không cần thêm Git Bash vào PATH, cài Node.js hoặc tải ZIP. Trên Linux và macOS, launcher dùng /bin/sh, curl, gzip và sha256sum hoặc shasum. Với Linux tối giản, các tiện ích này có thể chưa có sẵn.
+
+Nếu đang dùng bản 0.1.2, cập nhật marketplace bằng `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi chạy `/reload-plugins`. Plugin 0.1.3 dùng lại binary Dev Kit 0.1.2 đã kiểm chứng.
 
 Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), đối chiếu SHA-256 của binary giải nén với plugin/SHA256SUMS rồi mới đưa vào `${CLAUDE_PLUGIN_DATA}/bin/<version>`. MCP và hook dùng cùng cache. Chỉ MCP tải file. Nếu có lỗi checksum, kiểm tra mạng, phiên bản marketplace và kết nối lại MCP. Không bỏ qua kiểm tra. Gói cài trực tiếp không cần Go, GitHub CLI hay Docker.
 
@@ -63,11 +65,11 @@ Giữ thư mục vừa giải nén. Trong Claude Code, dùng đường dẫn tuy
 /reload-plugins
 ```
 
-Gói ZIP Windows gọi trực tiếp file exe và vẫn dùng DATABASE_URL. Đảm bảo biến này trống hoặc trỏ tới database dành riêng cho Orvex trước khi mở phiên.
+Gói ZIP từ plugin 0.1.3 dùng cùng launcher và quy tắc cách ly database như marketplace. Gói ZIP cũ gọi trực tiếp file exe và vẫn dùng DATABASE_URL.
 
 ## Dành cho người phát hành
 
-Đẩy tag devkit-vX.Y.Z cho commit binary đã kiểm thử để chạy devkit-release.yml. Sau khi cả sáu file được phát hành, cập nhật version của plugin và chép SHA256SUMS của release vào plugin/SHA256SUMS trong cùng một commit. Kiểm tra bằng scripts/test-claude-install.sh và cài từ marketplace sạch trước khi đưa launcher lên main. Tag đánh dấu mã nguồn binary. Marketplace dùng nhánh main có chứa checksum đã ghim.
+Đẩy tag devkit-vX.Y.Z cho commit binary đã kiểm thử để chạy devkit-release.yml. Sau khi cả sáu file được phát hành, ghi X.Y.Z vào plugin/BINARY_VERSION, tăng version của plugin và chép SHA256SUMS của release vào plugin/SHA256SUMS trong cùng một commit. Kiểm tra bằng scripts/test-claude-install.sh và cài từ marketplace sạch trước khi đưa launcher lên main. Tag đánh dấu mã nguồn binary. Marketplace dùng nhánh main có chứa checksum đã ghim.
 
 ## Chạy thử trong repo Git sạch
 

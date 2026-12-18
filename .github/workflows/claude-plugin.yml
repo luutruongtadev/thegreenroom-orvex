@@ -2,12 +2,13 @@ name: Orvex Claude plugin
 on:
   workflow_dispatch:
   push:
-    branches: [main, claude/jolly-hawking-sxd8qx]
+    branches: [main, claude/jolly-hawking-sxd8qx, codex/windows-launcher]
     paths:
       - "plugin/**"
       - ".claude-plugin/**"
       - "scripts/package-claude-plugin.sh"
       - "scripts/test-claude-install.sh"
+      - "scripts/test-plugin-launch.mjs"
       - ".github/workflows/claude-plugin.yml"
       - "cmd/orvex/**"
       - "internal/devkit/**"
@@ -21,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: scripts/test-claude-install.sh
+      - run: node scripts/test-plugin-launch.mjs
   bundle:
     runs-on: ubuntu-latest
     strategy:
@@ -56,6 +58,7 @@ jobs:
         with:
           go-version: "1.24.6"
           cache: false
+      - run: node scripts/test-plugin-launch.mjs
       - run: go vet ./cmd/orvex ./internal/devkit ./internal/devstore
       - run: go test ./internal/devkit ./internal/devstore -run Windows -count=1 -v
       - run: go build -o orvex.exe ./cmd/orvex

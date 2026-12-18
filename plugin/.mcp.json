@@ -1,6 +1,15 @@
 {
   "orvex": {
-    "command": "bash",
-    "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/orvex", "mcp", "--dev", "--claude"]
+    "command": "git",
+    "args": [
+      "-c",
+      "alias.orvex-launch=!exec /bin/sh",
+      "orvex-launch",
+      "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+      "--git-launch",
+      "mcp",
+      "--dev",
+      "--claude"
+    ]
   }
 }

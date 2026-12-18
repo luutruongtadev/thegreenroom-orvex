@@ -1,2 +1,3 @@
 plugin/scripts/* text eol=lf
 plugin/SHA256SUMS text eol=lf
+plugin/BINARY_VERSION text eol=lf
