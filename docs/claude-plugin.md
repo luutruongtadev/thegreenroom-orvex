@@ -4,12 +4,23 @@ Plugin dùng MCP, hook và skill trong phiên hiện tại. Claude Code đọc v
 
 ## Cài trực tiếp trong Claude Code
 
-Trong Claude Code CLI dùng hai lệnh sau tại một dự án tin cậy:
+Trong phiên Claude Code, tại một dự án tin cậy, gõ hai lệnh sau vào ô chat:
 
 ```text
 /plugin marketplace add luutruongtadev/thegreenroom-orvex
 /plugin install orvex@orvex-dev-kit
 ```
+
+Lệnh đầu thêm marketplace `orvex-dev-kit` từ repo GitHub. Chỉ cần `owner/repo`, không cần `https://github.com/`. Lệnh sau cài plugin `orvex` từ marketplace đó. Không cần tải zip, không cần quyền admin. Nếu máy không SSH được tới GitHub và lệnh đầu báo lỗi, dùng URL đầy đủ `https://github.com/luutruongtadev/thegreenroom-orvex.git`.
+
+Trong terminal (PowerShell, cmd, Git Bash, shell của Linux và macOS), thêm `claude` ở đầu thay cho dấu `/`:
+
+```sh
+claude plugin marketplace add luutruongtadev/thegreenroom-orvex
+claude plugin install orvex@orvex-dev-kit
+```
+
+Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#devkit-v0.1.4`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
 
 Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Dùng Claude Code CLI hiện hành và Git. Trên Windows, chỉ cần Git for Windows với `git.exe` trong PATH. MCP và hook dùng shell đi kèm Git qua một alias tạm thời, không sửa cấu hình Git và không gọi bash của WSL. Không cần thêm Git Bash vào PATH, cài Node.js hoặc tải ZIP. Trên Linux và macOS, launcher dùng /bin/sh, curl, gzip và sha256sum hoặc shasum. Với Linux tối giản, các tiện ích này có thể chưa có sẵn.
 
