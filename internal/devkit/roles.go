@@ -1,7 +1,6 @@
 package devkit
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +15,7 @@ import (
 // SessionAgent is a role within one job. Only the plugin dispatches roles.
 // Results are disjoint names from the BPMN task's result schema.
 type SessionAgent struct {
+	Contract    Contract `yaml:"contract"`
 	Role        string   `yaml:"role"`
 	Skill       string   `yaml:"skill"`
 	Instruction string   `yaml:"instruction"`
@@ -37,6 +37,22 @@ func (c *Config) PrepareRoles(root string, plan *ir.Plan) error {
 	}
 	for name, s := range c.Steps {
 		if len(s.Agents) == 0 {
+			if n := nodes[name]; n != nil {
+				fields := map[string]bool{}
+				for _, binding := range [][2]string{{s.Ok, "bool"}, {s.Attempt, "int"}, {s.Outcome, "string"}, {s.Capture, "string"}} {
+					k := binding[0]
+					if k != "" && (fields[k] || n.Results[k] != binding[1]) {
+						return fmt.Errorf("%s: invalid generated field %s", name, k)
+					}
+					fields[k] = true
+				}
+				if s.Ok != "" && s.Until == "" && len(s.Contract.Checks) == 0 {
+					return fmt.Errorf("%s: ok needs checks or until", name)
+				}
+				if s.Outcome != "" && len(s.Merge) == 0 || s.Promote != "" && s.Contract.Enabled() || len(s.Merge) > 0 && s.Until == "" {
+					return fmt.Errorf("%s: configure outcome and until on integration only", name)
+				}
+			}
 			continue
 		}
 		n := nodes[name]
@@ -46,8 +62,26 @@ func (c *Config) PrepareRoles(root string, plan *ir.Plan) error {
 		if s.Execution == "" {
 			s.Execution = "sequential"
 		}
-		if (s.Execution != "parallel" && s.Execution != "sequential") || (s.Completion != "" && s.Completion != "all") {
-			return fmt.Errorf("%s: use sequential or parallel execution and completion all", name)
+		if s.Completion == "" {
+			s.Completion = "all"
+		}
+		vote := s.Completion != "all"
+		if s.Execution != "parallel" && s.Execution != "sequential" || vote && s.Execution != "parallel" {
+			return fmt.Errorf("%s: invalid execution", name)
+		}
+		switch s.Completion {
+		case "all", "any", "competitive", "quorum", "first-success":
+		default:
+			return fmt.Errorf("%s: invalid completion", name)
+		}
+		if s.Completion == "quorum" && (s.Quorum <= len(s.Agents)/2 || s.Quorum > len(s.Agents)) || s.Completion != "quorum" && s.Quorum != 0 {
+			return fmt.Errorf("%s: quorum requires a strict majority", name)
+		}
+		if (s.Completion == "first-success" || s.Completion == "competitive") != (strings.TrimSpace(s.Judge) != "") {
+			return fmt.Errorf("%s: judge required only for first-success and competitive", name)
+		}
+		if s.Contract.Enabled() || s.Outcome != "" {
+			return fmt.Errorf("%s: use per-role contracts", name)
 		}
 		if len(s.Merge) > 0 || s.Promote != "" || s.Agent != "" || s.Run != "" || s.Worktree != "" || s.Capture != "" || s.Attempt != "" || s.Prompt != "" || s.Gate || len(s.Args) > 0 || s.Model != "" || s.Bin != "" || s.Timeout != 0 || s.Rounds != 0 || len(s.Env) > 0 {
 			return fmt.Errorf("%s: configure work and checks on the agents, keep integration and promotion separate", name)
@@ -62,6 +96,16 @@ func (c *Config) PrepareRoles(root string, plan *ir.Plan) error {
 		roles, outputs, trees := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		for k := range s.Agents {
 			a := &s.Agents[k]
+			if err := a.Contract.Validate(); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			if vote {
+				if a.Worktree != "" || a.Until != "" || a.Ok != "" || a.Contract.Enabled() {
+					return fmt.Errorf("%s: alternate completion is for read-only roles with common results", name)
+				}
+				a.Contract.ReadOnly = true
+				outputs = map[string]bool{}
+			}
 			if !roleName.MatchString(a.Role) || roles[a.Role] {
 				return fmt.Errorf("%s: invalid or duplicate role %q", name, a.Role)
 			}
@@ -82,7 +126,7 @@ func (c *Config) PrepareRoles(root string, plan *ir.Plan) error {
 				}
 				a.Prompt = text
 			}
-			if a.Ok != "" && (strings.TrimSpace(a.Until) == "" || n.Results[a.Ok] != "bool") {
+			if a.Ok != "" && (strings.TrimSpace(a.Until) == "" && len(a.Contract.Checks) == 0 || n.Results[a.Ok] != "bool") {
 				return fmt.Errorf("%s: ok requires until and a boolean output", name)
 			}
 			keys := append([]string{}, a.Results...)
@@ -94,6 +138,13 @@ func (c *Config) PrepareRoles(root string, plan *ir.Plan) error {
 					return fmt.Errorf("%s: unknown or duplicate result %q", name, key)
 				}
 				outputs[key] = true
+			}
+			if vote {
+				for key := range n.Results {
+					if !outputs[strings.Split(key, ".")[0]] {
+						return fmt.Errorf("%s: each voting role must return the full schema", name)
+					}
+				}
 			}
 		}
 		for key := range n.Results {
@@ -126,19 +177,4 @@ func instruction(dir, path string) (string, error) {
 		return "", errors.New("instruction must contain 1–65536 bytes of text")
 	}
 	return string(b), nil
-}
-
-// SessionCheck executes only the command captured from the reviewed binding.
-// An unavailable command, timeout or changed checkout is not a negative vote.
-func SessionCheck(ctx context.Context, dir, command string) (bool, error) {
-	before, err := Head(dir)
-	if err != nil || clean(dir) != nil {
-		return false, errors.New("commit changes before the configured check")
-	}
-	code, err := execute(ctx, defaultTimeout, dir, command, os.Environ(), io.Discard)
-	after, e := Head(dir)
-	if err != nil || ctx.Err() != nil || code < 0 || code >= 126 || e != nil || before != after || clean(dir) != nil {
-		return false, errors.New("check unavailable or checkout changed")
-	}
-	return code == 0, nil
 }

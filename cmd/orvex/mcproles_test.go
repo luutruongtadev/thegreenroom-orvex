@@ -116,9 +116,11 @@ func TestRoleRecovery(t *testing.T) {
 	r := newRoleRun(t, "release")
 	a, b := r.next("A"), r.next("B")
 	r.submit("A", a, object{"correct": true, "findings": "already done"}, false)
-	for k, j := range r.d.jobs {
-		j.stop()
-		delete(r.d.jobs, k)
+	leases := r.call("new", "run_status", object{}, false).(object)["assignments"].([]object)
+	r.call("new", "release_step", object{"step": "Inspect", "key": "stale"}, true)
+	r.call("new", "release_step", object{"step": "Inspect", "key": leases[0]["key"]}, false)
+	if len(r.d.jobs) != 0 {
+		t.Fatal("lease still active")
 	}
 	db, e := pgx.Connect(t.Context(), os.Getenv("ORVEX_TEST_DB"))
 	if e != nil {

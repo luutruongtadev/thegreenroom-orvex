@@ -20,11 +20,11 @@ claude plugin marketplace add luutruongtadev/thegreenroom-orvex
 claude plugin install orvex@orvex-dev-kit
 ```
 
-Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#orvex-v1.0.3`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
+Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#orvex-v1.1.0`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
 
 Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Dùng Claude Code CLI hiện hành và Git. Trên Windows, chỉ cần Git for Windows với `git.exe` trong PATH. MCP và hook dùng shell đi kèm Git qua một alias tạm thời, không sửa cấu hình Git và không gọi bash của WSL. Không cần thêm Git Bash vào PATH, cài Node.js hoặc tải ZIP. Trên Linux và macOS, launcher dùng /bin/sh, curl, gzip và sha256sum hoặc shasum. Với Linux tối giản, các tiện ích này có thể chưa có sẵn.
 
-Plugin 1.0.3 tự tải [Dev Kit 1.0.3](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/orvex-v1.0.3). `/orvex:init autonomous` chọn lệnh test của bước Check theo stack của dự án (Maven, Gradle, npm, Go, pytest).
+Plugin 1.1.0 tự tải [Dev Kit 1.1.0](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/orvex-v1.1.0). `/orvex:init autonomous` chọn lệnh test của bước Check theo stack của dự án (Maven, Gradle, npm, Go, pytest).
 
 Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), đối chiếu SHA-256 của binary giải nén với plugin/SHA256SUMS rồi mới đưa vào `${CLAUDE_PLUGIN_DATA}/bin/<version>`. MCP và hook dùng cùng cache. Chỉ MCP tải file. Nếu có lỗi checksum, kiểm tra mạng, phiên bản marketplace và kết nối lại MCP. Không bỏ qua kiểm tra. Gói cài trực tiếp không cần Go, GitHub CLI hay Docker.
 
@@ -42,9 +42,96 @@ Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL đư
 | `/orvex:approve [RUN]`            | Duyệt hoặc từ chối một yêu cầu, kèm lý do.                                                 |
 | `/orvex:report [RUN]`             | Tóm tắt bằng chứng (SHA đã test, lệnh test, số lượt, người duyệt) để dán vào PR hoặc Jira. |
 
-### Workflow của dự án quyết định thứ tự và điều kiện
+## Dev Kit 1.1.0 — từ yêu cầu đến commit đã duyệt
 
-Các lệnh mới cần binary đi kèm bản build của nhánh này. Marketplace dùng binary 1.0.3 chưa có chức năng này. Dùng gói ZIP đúng hệ điều hành của bản build để thử.
+Claude Code làm việc trong phiên của bạn. Dùng BPMN để quyết định nhánh nào phải làm lại và khi nào cần duyệt. Plugin thu kết quả, chạy các lệnh đã khai báo và giữ SHA được kiểm tra. Không cần thêm API key cho phần kiểm tra bằng lệnh.
+
+### Thử nhanh trong repo Git có commit
+
+```text
+/orvex:init team-review
+/orvex:validate flows/team-review.bpmn
+/orvex:dry-run flows/team-review.bpmn
+```
+
+Đọc file, kiểm tra quyền và commit trước khi chạy `/orvex:review Kiểm tra quyền truy cập API`. Mẫu này dùng hai reviewer. Để soạn quy trình mới trong Claude Code, thử lệnh sau.
+
+```text
+/orvex:create Backend Go và frontend npm làm song song. QA sở hữu tests/. Cho phép sửa mỗi nhánh tối đa ba lượt. Chạy bộ test chung trước khi tôi duyệt.
+```
+
+Claude soạn file từ mẫu và chạy kiểm tra cấu hình. Chất lượng file sinh ra phụ thuộc model. Đọc lại mọi lệnh trước khi chạy. Mẫu `delivery` giả định có Go module ở gốc và dự án npm ở frontend/. Chỉnh lệnh và phạm vi theo repo. QA chỉ kiểm tra biên dịch trước khi gộp vì hai nhánh còn lại có thể đang thay đổi API. Test nghiệp vụ chạy sau khi gộp.
+
+| Phiên bản roadmap | Cách sử dụng                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| P5.9–5.10         | Khai báo worker, biến, quyền và hợp đồng bàn giao trong BPMN.                       |
+| P5.11–5.12        | Chạy checks, nhận lỗi, số lượt và kết quả qua mapping. Gateway quyết định việc sửa. |
+| P5.13             | Gộp theo danh sách SHA đã xác minh vào worktree riêng, kiểm tra kết quả chung.      |
+| P5.14–5.15        | `/orvex:create`, `/orvex:validate FILE`, `/orvex:dry-run FILE [SUITE.json]`.        |
+| P5.16–5.17        | `/orvex:resume RUN`, `/orvex:status RUN`, `/orvex:report RUN`.                      |
+| P5.18             | Bài thử lặp lại được trong TestDeliveryBenchmark.                                   |
+| P5.19             | `/orvex:init delivery`, `hotfix` cho repo có src/, `consensus` cho biểu quyết.      |
+| P5.20             | Thu kết quả theo all, any, quorum, first-success hoặc competitive.                  |
+
+### Hợp đồng bàn giao trong BPMN
+
+Ví dụ giá trị JSON của thuộc tính Zeebe `orvex.dev` trên serviceTask dùng worker `claude-session`. Dùng dấu nháy đơn bao quanh giá trị XML và escape các ký tự đặc biệt. Các mẫu có sẵn diagram để mở bằng BPMN Modeler.
+
+```json
+{
+  "worktree": "backend",
+  "run": "false",
+  "contract": {
+    "allow": ["backend/**"],
+    "deny": ["backend/testdata/**"],
+    "checks": [
+      { "id": "build", "command": "go build ./backend/...", "seconds": 40 },
+      { "id": "unit", "command": "go test ./backend/...", "seconds": 60 }
+    ]
+  },
+  "ok": "passed",
+  "attempt": "attempt"
+}
+```
+
+- Khai báo `orvex.results` với `{"passed":"bool","attempt":"int"}`. Dùng zeebe:output ánh xạ vào biến riêng của từng nhánh, ví dụ backendPassed và backendAttempt. Gateway quay lại khi `!backendPassed && backendAttempt < 3`. Mỗi lần quay lại tính một lượt. Plugin tính hai trường này. Worker chỉ nộp trường được giao.
+- `run` dành cho headless. Trong phiên Claude Code, kiểm tra bằng `contract.checks` theo thứ tự rồi đến `until` nếu có. Checks dùng checkout tạm từ commit thật, không có file untracked, node_modules hay thay đổi chưa commit. Chuẩn bị dependency phù hợp. Mỗi lệnh có thể đặt 1–100 giây. Toàn bộ một MCP call có giới hạn hai phút. Lệnh lỗi dừng chuỗi. Khi thiếu `ok`, lỗi chặn bàn giao. Lỗi hạ tầng và checkout thay đổi luôn chặn.
+- Scope dùng đường dẫn từ gốc với dấu /, glob từng thành phần và hậu tố /**. Danh sách deny ưu tiên. Hook kiểm tra các tool sửa file được nhận diện. Khi bàn giao, plugin so sánh cây Git đã commit với base, bao gồm hai phía của rename. Không phát hiện mọi thay đổi tạm thời, file bị ignore hoặc tác động ngoài Git. Đặt `readonly: true` trong contract để giới hạn tool ở Read, Glob, Grep. Không coi máy chạy check là sandbox. Không chạy model, mã hay lệnh chưa tin cậy trên máy chứa dữ liệu nhạy cảm.
+- Với nhiều role đặt contract riêng trong từng agent. Dùng worktree riêng cho các nhánh ghi. Đặt `orvex.budget` cho giới hạn theo task, ví dụ `{"toolCalls":60,"seconds":900}`. Không suy ra token hoặc chi phí từ số lệnh. Khi Claude không báo usage, plugin không thể đảm bảo quota token hay chi phí.
+- Integration dùng `merge` là danh sách tên theo thứ tự, `worktree` riêng và `until`. Có thể thêm `outcome` trỏ đến trường kết quả string cho passed, conflict, build_failed (check tên build), integration_failed hoặc stale_base. Khai báo `ok` để định tuyến lỗi. Bản tích hợp thất bại không có SHA được duyệt. Xem queue, revision, commit, files, mã thoát và ms trong evidence của run_status. Đoạn lỗi giới hạn 1 KiB, lọc bí mật theo từ khóa chỉ là biện pháp hỗ trợ. Tránh in bí mật vào log. Dữ liệu cục bộ không có chữ ký chống giả mạo.
+- Nếu agent bị bỏ dở khi MCP còn sống, xác nhận đã dừng toàn bộ worker của task trước khi dùng `orvex_release_step(run,step,key)` qua resume. Chờ hết lease, đọc lại trạng thái rồi khôi phục. Có thể gắn lại worktree đã tháo sạch nếu branch còn nguyên. Khi Git còn đăng ký thư mục bị mất, dừng để kiểm tra. Không tự xóa branch hay file người dùng.
+
+### Mô phỏng và đánh giá
+
+`orvex_flow_plan(file)` đọc model và cấu hình. Nó kiểm tra kiểu kết quả, trường được giao, nhánh gộp, tên check và cảnh báo khi trùng mẫu allow, chia sẻ worktree hoặc có vòng lặp. Đây không phải chứng minh mọi đường đi đều hữu hạn. `orvex_dry_run(file,suite)` dùng Verify hiện có với mock ở mức task, không chạy shell, judge, agent hay kiểm tra quyền thực tế. Ví dụ suite cho team-review.
+
+```json
+{
+  "Cases": [{ "ID": "risk", "Variables": { "task": "kiểm tra API" } }],
+  "Mocks": {
+    "claude-session": {
+      "Output": {
+        "correct": true,
+        "safe": false,
+        "findings": "",
+        "risks": "thiếu kiểm tra quyền"
+      }
+    }
+  }
+}
+```
+
+Với `execution: parallel`, các chế độ khác all chỉ dùng cho vai trò chỉ đọc, mỗi role trả toàn bộ schema giống nhau. any nhận kết quả hợp lệ đầu tiên. quorum yêu cầu số phiếu giống hệt nhau lớn hơn một nửa, kể cả nội dung chuỗi. Dùng trường bool hoặc mã ngắn khi bỏ phiếu. first-success nhận kết quả đầu tiên được `judge` chấp nhận. competitive chờ mọi role rồi chọn điểm cao nhất, hòa điểm theo thứ tự khai báo. Judge là lệnh shell tin cậy nhận JSON qua biến môi trường ORVEX_RESULT, tối đa 30 giây. Exit 0 là chấp nhận, competitive yêu cầu stdout là số nguyên 0–100. Không dùng eval với kết quả. Không có kết quả hợp lệ thì báo lỗi task. Claude chịu trách nhiệm dừng các subagent còn chạy khi hoàn tất sớm, plugin từ chối kết quả đến muộn.
+
+Bài thử có thể chạy với Go, Git, Node/npm và PostgreSQL dành riêng cho test.
+
+```sh
+ORVEX_TEST_DB="$TEST_DATABASE_URL" go test ./cmd/orvex -run '^TestDeliveryBenchmark$' -count=3 -v
+```
+
+Bài thử tạo repo Go và npm, giao ba task trước khi nhận kết quả, cố ý sửa ngoài phạm vi và làm build lỗi, sửa một nhánh, chạy test chung rồi kiểm tra SHA sau duyệt. Worker và quyết định duyệt được lập trình sẵn. Các lệnh, Git và DB là thật. Thời gian này chỉ đo kịch bản trên máy chạy test, không đo năng lực hay chi phí model.
+
+### Workflow của dự án quyết định thứ tự và điều kiện
 
 | Lệnh                    | File mặc định          | Hành vi của **mẫu**                                                                |
 | ----------------------- | ---------------------- | ---------------------------------------------------------------------------------- |
@@ -74,7 +161,7 @@ steps:
         results: [safe, risks]
 ```
 
-- Mỗi task có thể dùng một agent thường hoặc danh sách `agents`. Mỗi role cần một subagent riêng. Mặc định `sequential`, vai trò tiếp theo nhận `previous`. Chế độ `parallel` cho phép nhận việc đồng thời. Chỉ hỗ trợ `completion: all`. Tách các task có vòng đời độc lập bằng parallel gateway trong BPMN.
+- Mỗi task có thể dùng một agent thường hoặc danh sách `agents`. Mỗi role cần một subagent riêng. Mặc định `sequential`, vai trò tiếp theo nhận `previous`. Chế độ `parallel` cho phép nhận việc đồng thời. Mặc định `completion: all`. Tách các task có vòng đời độc lập bằng parallel gateway trong BPMN.
 - Có thể thay `prompt` bằng `instruction: agents/review.md` (từ gốc repo, tối đa 64 KiB, nội dung lưu lúc bắt đầu) và thêm `skill` để Claude tìm skill tương ứng. Plugin không tự cài hay chứng minh agent đã sử dụng skill.
 - Các role phải chia đủ trường kết quả của task, không trùng nhau. Để lấy `safe` từ lệnh kiểm tra, bỏ nó khỏi `results` của risk, thêm `until: "make security-test"` và `ok: safe` vào role đó. Exit 0 cho true, 1–125 cho false. Nếu không có `ok`, lệnh phải thành công mới nhận kết quả. Lỗi thực thi khác với kết quả nghiệp vụ âm. Báo lỗi bằng `step_fail` ảnh hưởng cả task.
 - Lệnh chạy trên máy với quyền của bạn. Đọc kỹ trước khi cho phép. Dùng `worktree` có tên riêng cho từng role ghi code song song. Role không khai báo tên có thể dùng chung thư mục của run. Worktree không cô lập quyền truy cập.

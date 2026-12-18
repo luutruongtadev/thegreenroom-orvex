@@ -1,6 +1,6 @@
 ---
 description: Tạo workflow Orvex mẫu trong dự án hiện tại
-argument-hint: "[feature | fix | team-review | release | autonomous | parallel | solo | bugfix | review | custom]"
+argument-hint: "[delivery | hotfix | consensus | feature | fix | team-review | release | autonomous | parallel | solo | bugfix | review | custom]"
 ---
 
 Initialize Orvex in the current project. Treat $ARGUMENTS only as a template name. If omitted, ask which template in the argument hint to use.

@@ -181,7 +181,7 @@ func sessionHook(input []byte) object {
 				return deny
 			}
 			switch name {
-			case "orvex_step_done", "orvex_agent_done", "orvex_recover", "orvex_init", "orvex_decide", "orvex_promote", "orvex_merge_gate", "orvex_flow_start":
+			case "orvex_step_done", "orvex_agent_done", "orvex_release_step", "orvex_recover", "orvex_init", "orvex_decide", "orvex_promote", "orvex_merge_gate", "orvex_flow_start":
 				return hookResponse("ask", "Confirm this Orvex operation on a trusted workflow.", update)
 			}
 			return hookResponse("", "", update)
@@ -267,6 +267,9 @@ func (d *devMCP) bind(j *sessionJob) error {
 		activity := engine.Activity{ID: "call-" + key, Kind: "tool", Name: r.Tool, Started: now, Finished: &now, Status: "ok"}
 		if _, err := d.e.ReportActivity(ctx, t, j.Run, j.Cmd, []engine.Activity{activity}); err != nil {
 			return fail
+		}
+		if !j.contract().ToolAllowed(j.Dir, r.Tool, r.Args) {
+			return devkit.GateAnswer{Reason: "outside BPMN file scope or read-only role"}
 		}
 		if !j.Gated {
 			return devkit.GateAnswer{Allow: true}

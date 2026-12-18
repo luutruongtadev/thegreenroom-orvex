@@ -39,6 +39,10 @@ type Config struct {
 
 // Step is what runs for one flow step.
 type Step struct {
+	Contract   Contract       `yaml:"contract"`
+	Quorum     int            `yaml:"quorum"`
+	Judge      string         `yaml:"judge"`
+	Outcome    string         `yaml:"outcome"`
 	Agents     []SessionAgent `yaml:"agents"`
 	Execution  string         `yaml:"execution"`
 	Completion string         `yaml:"completion"`
@@ -169,11 +173,23 @@ func readBindings(path string, session bool) (*Config, error) {
 }
 
 func validateBinding(path, name string, s Step, session bool) error {
-	if s.Agents != nil || s.Execution != "" || s.Completion != "" {
+	if !session && (s.Contract.Enabled() || s.Outcome != "" || s.Judge != "" || s.Quorum != 0) {
+		return fmt.Errorf("%s requires plugin mode", name)
+	}
+	if err := s.Contract.Validate(); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if s.Agents != nil || s.Quorum != 0 || s.Judge != "" || s.Execution != "" || s.Completion != "" {
 		if !session || len(s.Agents) == 0 {
 			return fmt.Errorf("%s: %s requires nonempty agents in plugin mode", path, name)
 		}
 		return nil
+	}
+	if session && s.Contract.Enabled() && s.Run == "" && len(s.Merge) == 0 && s.Promote == "" {
+		s.Run = "false"
+	}
+	if session && len(s.Merge) == 0 && s.Attempt != "" && s.Ok != "" && (s.Until != "" || len(s.Contract.Checks) > 0) {
+		s.Attempt = ""
 	}
 	return validateStep(path, name, s)
 }

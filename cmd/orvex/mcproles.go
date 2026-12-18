@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -23,6 +24,7 @@ type roleProgress struct {
 	Done      map[string]roleResult
 }
 type roleResult struct {
+	Score   int
 	Owner   string
 	Results object
 	Commit  string
@@ -113,7 +115,7 @@ func (d *devMCP) nextRole(ctx context.Context, i engine.Instance, w engine.Wait,
 			if _, ok := p.Done[a.Role]; ok {
 				continue
 			}
-			active := false
+			active := d.busy(i.ID, a.Worktree)
 			for _, other := range d.jobs {
 				if other.Run == i.ID && other.Cmd.Step == w.Step && other.Role.Role == a.Role {
 					active = true
@@ -174,7 +176,7 @@ func (d *devMCP) nextRole(ctx context.Context, i engine.Instance, w engine.Wait,
 			maps.Copy(prior, v.Results)
 		}
 	}
-	return object{"step": w.Step, "description": n.Name, "input": w.Input, "feedback": st.Feedback, "previous": prior, "role": j.Role.Role, "skill": j.Role.Skill, "instruction": j.Role.Prompt, "assignment": j.Assignment, "results": j.Schema, "worktree": j.Dir, "commit": j.Role.Worktree != "", "until": j.Role.Until, "finish": "orvex_agent_done"}, nil
+	return object{"step": w.Step, "description": n.Name, "input": w.Input, "feedback": st.feedback(w.Step), "contract": j.Role.Contract, "completion": s.Completion, "previous": prior, "role": j.Role.Role, "skill": j.Role.Skill, "instruction": j.Role.Prompt, "assignment": j.Assignment, "results": j.Schema, "worktree": j.Dir, "commit": j.Role.Worktree != "", "until": j.Role.Until, "finish": "orvex_agent_done"}, nil
 }
 
 func (d *devMCP) submitRole(ctx context.Context, i engine.Instance, st *flowState, j *sessionJob, a flowArgs) (any, error) {
@@ -193,27 +195,22 @@ func (d *devMCP) submitRole(ctx context.Context, i engine.Instance, st *flowStat
 	if err != nil {
 		return nil, err
 	}
-	if j.Role.Until != "" {
-		pass, e := devkit.SessionCheck(ctx, j.Dir, j.Role.Until)
-		if e != nil {
-			return nil, e
-		}
-		if j.Role.Ok != "" {
-			out[j.Role.Ok] = pass
-		} else if !pass {
-			return nil, errors.New("required check failed")
-		}
+	sha, err := d.inspect(ctx, st, j, out)
+	if err != nil {
+		return nil, err
 	}
 	if err = d.checkpoint(ctx, j, "done."+j.Role.Role); err != nil {
 		return nil, err
 	}
-	r := roleResult{Owner: j.Owner, Results: out}
-	if j.Role.Worktree != "" {
-		if err = d.runner.RecordBranch(i.ID, j.Role.Worktree, j.Dir); err != nil {
-			return nil, err
+	r := roleResult{Owner: j.Owner, Results: out, Commit: sha}
+	if j.Step.Judge != "" {
+		data, e := json.Marshal(out)
+		if e != nil {
+			return nil, e
 		}
-		if r.Commit, err = devkit.Head(j.Dir); err != nil {
-			return nil, err
+		r.Score, e = devkit.Judge(ctx, j.Dir, j.Step.Judge, string(data), j.Step.Completion == "competitive")
+		if e != nil {
+			return nil, e
 		}
 	}
 	var p *roleProgress
@@ -226,7 +223,22 @@ func (d *devMCP) submitRole(ctx context.Context, i engine.Instance, st *flowStat
 		return nil, errors.New("step no longer active")
 	}
 	p.Done[j.Role.Role] = r
-	if len(p.Done) < len(j.Step.Agents) {
+	result, ready := p.collect(j.Step)
+	if !ready && len(p.Done) == len(j.Step.Agents) {
+		cmd := j.Cmd
+		cmd.Reason = "no qualifying " + j.Step.Completion + " result"
+		next, e := d.e.Fail(ctx, d.tenant(), i.ID, cmd)
+		if e != nil {
+			return nil, e
+		}
+		d.stopWait(i.ID, cmd.Step, cmd.Revision)
+		delete(st.Roles, cmd.Step)
+		if err := d.save(i.ID, st); err != nil {
+			return nil, err
+		}
+		return object{"run": i.ID, "status": next.Status, "reason": cmd.Reason}, nil
+	}
+	if !ready {
 		if err = d.save(i.ID, st); err != nil {
 			return nil, err
 		}
@@ -235,10 +247,7 @@ func (d *devMCP) submitRole(ctx context.Context, i engine.Instance, st *flowStat
 		return object{"run": i.ID, "status": "collecting", "agents": d.roster(i, st)}, nil
 	}
 	c := j.Cmd
-	c.Output = object{}
-	for _, v := range p.Done {
-		maps.Copy(c.Output, v.Results)
-	}
+	c.Output = result
 	// A named branch may have moved while another role was working.
 	latest := map[string]string{}
 	for _, role := range j.Step.Agents {
@@ -268,4 +277,45 @@ func (d *devMCP) submitRole(ctx context.Context, i engine.Instance, st *flowStat
 		reply["warning"] = "step completed but local role report could not be saved"
 	}
 	return reply, nil
+}
+
+// Alternate policies apply only to read-only candidates with identical schemas.
+// Ties are broken in declaration order. Late submissions lose their lease.
+func (p *roleProgress) collect(s devkit.Step) (object, bool) {
+	all := len(p.Done) == len(s.Agents)
+	output := object{}
+	votes := map[string]int{}
+	best := -1
+	for _, a := range s.Agents {
+		r, ok := p.Done[a.Role]
+		if !ok {
+			continue
+		}
+		switch s.Completion {
+		case "any":
+			return r.Results, true
+		case "quorum":
+			key := digest(r.Results)
+			votes[key]++
+			if votes[key] >= s.Quorum {
+				return r.Results, true
+			}
+		case "first-success", "competitive":
+			if r.Score > best {
+				best = r.Score
+				output = r.Results
+			}
+		default:
+			maps.Copy(output, r.Results)
+		}
+	}
+	switch s.Completion {
+	case "competitive":
+		return output, all && best >= 0
+	case "first-success":
+		return output, best >= 0
+	case "quorum", "any":
+		return nil, false
+	}
+	return output, all
 }
