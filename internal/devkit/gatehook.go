@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -127,7 +129,14 @@ func claudeSettings(hook string, timeout time.Duration) string {
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // HookCommand is the command line of the gate hook for the orvex binary.
-func HookCommand(binary string) string { return shellQuote(binary) + " dev hook" }
+// On Windows Claude Code may run it with Git Bash or cmd.exe: a quoted path
+// with forward slashes reads the same in both.
+func HookCommand(binary string) string {
+	if runtime.GOOS == "windows" {
+		return `"` + filepath.ToSlash(binary) + `" dev hook`
+	}
+	return shellQuote(binary) + " dev hook"
+}
 
 // AskGate is the hook's side: it reads Claude Code's PreToolUse input and
 // returns the decision as the hook output Claude Code expects. Any failure

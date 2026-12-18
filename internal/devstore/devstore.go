@@ -80,6 +80,9 @@ func Start(log io.Writer) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := holdChildren(); err != nil {
+		return nil, fmt.Errorf("tie the database to this process: %w", err)
+	}
 	if bin := localBin(); bin != "" {
 		return startLocal(bin, dir, port)
 	}

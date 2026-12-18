@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/api/workerpb"
@@ -273,7 +272,7 @@ func text(v any) string {
 // code. A command that cannot start, or is stopped by the timeout or the
 // context, returns an error.
 func execute(ctx context.Context, timeout time.Duration, dir, command string, env []string, out io.Writer) (int, error) {
-	cmd := exec.Command("sh", "-c", command)
+	cmd := shellCommand(command)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, out, out
 	return executeCmd(ctx, timeout, cmd)
 }
@@ -282,11 +281,18 @@ func execute(ctx context.Context, timeout time.Duration, dir, command string, en
 func executeCmd(ctx context.Context, timeout time.Duration, cmd *exec.Cmd) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	prepare(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		return -1, err
 	}
+	g, err := attach(cmd)
+	if err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		return -1, err
+	}
+	defer g.close()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
@@ -297,11 +303,11 @@ func executeCmd(ctx context.Context, timeout time.Duration, cmd *exec.Cmd) (int,
 		}
 		return 0, err
 	case <-ctx.Done():
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		g.stop(false)
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
-			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			g.stop(true)
 			<-done
 		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {

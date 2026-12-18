@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -19,7 +20,12 @@ func localBin() string {
 	if p, err := exec.LookPath("pg_ctl"); err == nil {
 		dirs = append(dirs, filepath.Dir(p))
 	}
-	for _, pattern := range []string{"/usr/lib/postgresql/*/bin", "/usr/pgsql-*/bin", "/opt/homebrew/opt/postgresql@*/bin", "/usr/local/opt/postgresql@*/bin"} {
+	patterns := []string{"/usr/lib/postgresql/*/bin", "/usr/pgsql-*/bin", "/opt/homebrew/opt/postgresql@*/bin", "/usr/local/opt/postgresql@*/bin"}
+	if runtime.GOOS == "windows" {
+		// The EnterpriseDB installer.
+		patterns = []string{filepath.Join(os.Getenv("ProgramFiles"), "PostgreSQL", "*", "bin")}
+	}
+	for _, pattern := range patterns {
 		found, _ := filepath.Glob(pattern)
 		sort.Sort(sort.Reverse(sort.StringSlice(found)))
 		dirs = append(dirs, found...)
@@ -27,7 +33,7 @@ func localBin() string {
 	for _, d := range dirs {
 		ok := true
 		for _, tool := range []string{"pg_ctl", "initdb"} {
-			if _, err := os.Stat(filepath.Join(d, tool)); err != nil {
+			if _, err := os.Stat(filepath.Join(d, tool+exe)); err != nil {
 				ok = false
 			}
 		}
@@ -37,6 +43,9 @@ func localBin() string {
 	}
 	return ""
 }
+
+// exe is the suffix of programs on this system.
+var exe = map[bool]string{true: ".exe"}[runtime.GOOS == "windows"]
 
 // HasLocalPostgres reports whether a PostgreSQL install can be used instead of
 // downloading one.
@@ -61,6 +70,10 @@ func startLocal(bin, dir string, port int) (*Store, error) {
 		}
 	}
 	options := fmt.Sprintf("-p %d -k %s -c listen_addresses=127.0.0.1", port, run)
+	if runtime.GOOS == "windows" {
+		// TCP only: no socket directory on Windows.
+		options = fmt.Sprintf("-p %d -c listen_addresses=127.0.0.1", port)
+	}
 	if out, err := exec.Command(filepath.Join(bin, "pg_ctl"), "start", "-D", data, "-w", "-t", "60",
 		"-l", filepath.Join(dir, "postgres.log"), "-o", options).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("pg_ctl start: %w\n%s", err, strings.TrimSpace(string(out)))

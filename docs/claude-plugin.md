@@ -4,17 +4,28 @@ Plugin dùng MCP, hook và skill trong phiên hiện tại. Claude Code đọc v
 
 ## Cài từ gói có sẵn binary
 
-Dùng Git, Claude Code và tài khoản hệ điều hành thường. Chọn artifact **Orvex Claude plugin** trong GitHub Actions của commit tin cậy. Linux chọn linux, macOS chọn darwin. x86-64 dùng amd64, Apple Silicon dùng arm64. Giải nén ZIP, kiểm tra SHA-256 rồi giải nén tar.gz. Ví dụ trên Linux:
+Dùng Git, Claude Code và tài khoản hệ điều hành thường. Chọn artifact **Orvex Claude plugin** trong GitHub Actions của commit tin cậy. Linux chọn linux, macOS chọn darwin, Windows chọn windows. x86-64 dùng amd64, Apple Silicon và Windows trên ARM dùng arm64. Giải nén ZIP của artifact, kiểm tra SHA-256 rồi giải nén gói bên trong (tar.gz trên Linux và macOS, zip trên Windows). Ví dụ trên Linux:
 
 ```sh
 sha256sum -c orvex-claude-linux-amd64.tar.gz.sha256
 tar -xzf orvex-claude-linux-amd64.tar.gz
 ```
 
-Trên macOS dùng `shasum -a 256 -c`. Giữ thư mục vừa giải nén. Trong Claude Code, dùng đường dẫn tuyệt đối tới thư mục có `.claude-plugin/marketplace.json`:
+Trên macOS dùng `shasum -a 256 -c`. Trên Windows, trong PowerShell:
+
+```powershell
+(Get-FileHash orvex-claude-windows-amd64.zip -Algorithm SHA256).Hash
+Get-Content orvex-claude-windows-amd64.zip.sha256
+Expand-Archive orvex-claude-windows-amd64.zip -DestinationPath .
+```
+
+Hai giá trị băm phải giống nhau (không phân biệt hoa thường). Gói Windows đặt `orvex.exe` trong `plugin/scripts`; hook và MCP gọi nó qua cùng tên `scripts/orvex`. Lệnh `run` và `until` của flow chạy bằng bash của Git for Windows, xem [Dev Kit trên Windows](dev-kit.md#windows).
+
+Giữ thư mục vừa giải nén. Trong Claude Code, dùng đường dẫn tuyệt đối tới thư mục có `.claude-plugin/marketplace.json`:
 
 ```text
 /plugin marketplace add /path/to/orvex-claude-linux-amd64
+# Windows: /plugin marketplace add C:/Users/you/orvex-claude-windows-amd64
 /plugin install orvex@orvex-dev-kit
 /reload-plugins
 ```
@@ -27,7 +38,7 @@ Có thể đưa đoạn sau cho coding agent:
 
 > Checkout nhánh claude/jolly-hawking-sxd8qx của luutruongtadev/thegreenroom-orvex vào thư mục mới. Xem CLAUDE.md và docs/claude-plugin.md. Kiểm tra Git, Go 1.24.6 và Claude Code. Kiểm tra biến DATABASE_URL có được đặt hay không, không in giá trị. Chạy scripts/package-claude-plugin.sh, kiểm tra checksum, giải nén vào một thư mục mới. Dùng claude plugin validate trên plugin và marketplace. Cài marketplace cục bộ bằng đường dẫn tuyệt đối và cài orvex@orvex-dev-kit. Không ghi đè cài đặt hiện có. Chép plugin/examples/parallel.bpmn vào flows/ của repo thử nghiệm nếu chưa có. Để developer tự duyệt mọi thao tác gộp hoặc phát hành.
 
-Nếu đã có binary `orvex` của đúng phiên bản trong PATH, thêm trực tiếp thư mục gốc checkout bằng `/plugin marketplace add /path/to/thegreenroom-orvex`. Bản GitHub trên nhánh thử nghiệm có thể tải bằng `git clone --branch claude/jolly-hawking-sxd8qx --single-branch https://github.com/luutruongtadev/thegreenroom-orvex.git`. Cài plugin như trên. Plugin ưu tiên binary đóng gói. Bản nguồn cần binary riêng. Không cần Node.js để build phần CLI.
+Nếu đã có binary `orvex` của đúng phiên bản trong PATH, thêm trực tiếp thư mục gốc checkout bằng `/plugin marketplace add /path/to/thegreenroom-orvex`. Bản GitHub trên nhánh thử nghiệm có thể tải bằng `git clone --branch claude/jolly-hawking-sxd8qx --single-branch https://github.com/luutruongtadev/thegreenroom-orvex.git`. Cài plugin như trên. Plugin ưu tiên binary đóng gói. Bản nguồn cần binary riêng. Trên Windows, launcher của bản nguồn là script POSIX mà Claude Code không chạy được làm MCP server, nên dùng gói Windows. Không cần Node.js để build phần CLI.
 
 ## Chạy thử trong repo Git sạch
 
