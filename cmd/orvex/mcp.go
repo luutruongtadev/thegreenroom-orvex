@@ -185,6 +185,11 @@ func serveMCP(input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return mcpLoop(input, output, toolsList(base != ""), func(ctx context.Context, name string, args json.RawMessage) (any, error) {
+		return callTool(ctx, base, name, args)
+	}, 10*time.Second)
+}
+func mcpLoop(input io.Reader, output io.Writer, tools []agentTool, call func(context.Context, string, json.RawMessage) (any, error), timeout time.Duration) error {
 	enc := json.NewEncoder(output)
 	scan := bufio.NewScanner(input)
 	scan.Buffer(make([]byte, 65536), 4<<20)
@@ -218,7 +223,7 @@ func serveMCP(input io.Reader, output io.Writer) error {
 			case "ping":
 				response["result"] = object{}
 			case "tools/list":
-				response["result"] = object{"tools": toolsList(base != "")}
+				response["result"] = object{"tools": tools}
 			case "tools/call":
 				var p struct {
 					Name      string
@@ -228,8 +233,8 @@ func serveMCP(input io.Reader, output io.Writer) error {
 					fail(-32602, "Invalid tool parameters")
 					break
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				result, e := callTool(ctx, base, p.Name, p.Arguments)
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
+				result, e := call(ctx, p.Name, p.Arguments)
 				cancel()
 				raw, marshalErr := json.Marshal(result)
 				if e == nil {

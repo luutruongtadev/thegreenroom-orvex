@@ -1,0 +1,6 @@
+{
+  "orvex": {
+    "command": "${CLAUDE_PLUGIN_ROOT}/bin/orvex",
+    "args": ["mcp", "--dev", "--claude"]
+  }
+}

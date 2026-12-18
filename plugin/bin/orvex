@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+if [ -x "$CLAUDE_PLUGIN_ROOT/bin/orvex-native" ]; then
+  exec "$CLAUDE_PLUGIN_ROOT/bin/orvex-native" "$@"
+fi
+if ! command -v orvex >/dev/null; then
+  echo "Install Orvex Dev Kit on PATH or use a bundled plugin." >&2
+  exit 2
+fi
+exec orvex "$@"

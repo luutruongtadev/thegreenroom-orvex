@@ -27,6 +27,12 @@ func run(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
 		case "mcp":
+			if len(args) > 1 {
+				if args[1] != "--dev" || len(args) > 3 || (len(args) == 3 && args[2] != "--claude") {
+					return fmt.Errorf("usage: orvex mcp [--dev [--claude]]")
+				}
+				return serveDevMCP(os.Stdin, os.Stdout, len(args) == 3)
+			}
 			return serveMCP(os.Stdin, os.Stdout)
 		case "init":
 			return initCLI(args[1:])
