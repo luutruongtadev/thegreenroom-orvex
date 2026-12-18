@@ -1,6 +1,6 @@
 {
   "name": "orvex",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "author": { "name": "Orvex" },
   "description": "Chạy workflow Orvex và kiểm soát tool trong phiên Claude Code."
 }

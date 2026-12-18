@@ -2,6 +2,39 @@
 
 Plugin dùng MCP, hook và skill trong phiên hiện tại. Claude Code đọc và sửa mã, tạo subagent, chạy test. Orvex giữ phiên bản workflow, bước đang chờ, ngân sách, lịch sử và cổng duyệt. Các lệnh headless không cần chạy khi dùng plugin.
 
+## Cài trực tiếp trong Claude Code
+
+Trong Claude Code CLI dùng hai lệnh sau tại một dự án tin cậy:
+
+```text
+/plugin marketplace add luutruongtadev/thegreenroom-orvex
+/plugin install orvex@orvex-dev-kit
+```
+
+Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Cần Bash, curl, gzip và sha256sum hoặc shasum. Trên Windows, dùng Git Bash và bảo đảm lệnh bash trong PATH của Claude Code chạy Git Bash. Nếu máy chỉ có WSL bash hoặc không chạy được shell, dùng gói ZIP Windows bên dưới.
+
+Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), đối chiếu SHA-256 của binary giải nén với plugin/SHA256SUMS rồi mới đưa vào `${CLAUDE_PLUGIN_DATA}/bin/<version>`. MCP và hook dùng cùng cache. Chỉ MCP tải file. Nếu có lỗi checksum, kiểm tra mạng, phiên bản marketplace và kết nối lại MCP. Không bỏ qua kiểm tra. Gói cài trực tiếp không cần Go, GitHub CLI hay Docker.
+
+Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL được tạo riêng dưới ~/.orvex/pg. Nếu máy không có PostgreSQL, lần đầu sẽ tải thêm bản nhúng từ Maven Central. Chạy bằng tài khoản thường. Nếu muốn tự quản lý database, đặt ORVEX_PLUGIN_DATABASE_URL cho database riêng của Orvex trước khi mở Claude Code. Không trỏ tới production. Engine chạy migration và xử lý timer. Một cluster nhúng chỉ dành cho một tiến trình MCP tại một thời điểm. Khi nâng cấp từ cấu hình dùng DATABASE_URL, chuyển kết nối riêng của Dev Kit sang ORVEX_PLUGIN_DATABASE_URL để giữ lịch sử cũ.
+
+## Khởi tạo dự án
+
+```text
+/orvex:init parallel
+```
+
+Chọn một mẫu hoặc gọi `/orvex:init` để Claude hỏi. Lệnh chỉ tạo file trong flows/, không commit và không chạy workflow. Nếu file khác nội dung, Orvex giữ nguyên và báo xung đột. Nếu file giống hệt, lần chạy sau báo created=false.
+
+| Mẫu      | File          | Đầu vào             |
+| -------- | ------------- | ------------------- |
+| parallel | parallel.bpmn | feature, fix, tests |
+| solo     | solo.yaml     | task                |
+| bugfix   | bugfix.yaml   | task                |
+| review   | review.yaml   | task                |
+| custom   | custom.yaml   | task                |
+
+Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, mô tả bước và tiêu chí nghiệm thu trước khi chạy. Các mẫu yêu cầu xác nhận Bash. Mẫu review yêu cầu Claude chỉ đọc trong mô tả, chưa áp dụng sandbox chỉ đọc. Chỉ mẫu parallel có cổng merge và promote.
+
 ## Cài từ gói có sẵn binary
 
 Dùng Git, Claude Code và tài khoản hệ điều hành thường. Chọn artifact **Orvex Claude plugin** trong GitHub Actions của commit tin cậy. Linux chọn linux, macOS chọn darwin, Windows chọn windows. x86-64 dùng amd64, Apple Silicon và Windows trên ARM dùng arm64. Giải nén ZIP của artifact, kiểm tra SHA-256 rồi giải nén gói bên trong (tar.gz trên Linux và macOS, zip trên Windows). Ví dụ trên Linux:
@@ -30,19 +63,15 @@ Giữ thư mục vừa giải nén. Trong Claude Code, dùng đường dẫn tuy
 /reload-plugins
 ```
 
-Kiểm tra `/mcp` và `/hooks`. Chỉ bật plugin trong dự án tin cậy. PostgreSQL mở khi MCP khởi động, trước cả flow đầu tiên. **Không để DATABASE_URL trỏ tới database ứng dụng hay production**. Dev Kit sẽ tạo schema, chạy migration và xử lý timer trên database đã chọn. Dùng database dành riêng cho Orvex hoặc bỏ biến này để dùng PostgreSQL cục bộ. Lần đầu có thể phải tải PostgreSQL. Một cluster nhúng phục vụ một tiến trình MCP tại một thời điểm. Với nhiều phiên đồng thời, dùng PostgreSQL riêng qua DATABASE_URL.
+Gói ZIP Windows gọi trực tiếp file exe và vẫn dùng DATABASE_URL. Đảm bảo biến này trống hoặc trỏ tới database dành riêng cho Orvex trước khi mở phiên.
 
-## Cài từ source hoặc giao cho coding agent
+## Dành cho người phát hành
 
-Có thể đưa đoạn sau cho coding agent:
-
-> Checkout nhánh claude/jolly-hawking-sxd8qx của luutruongtadev/thegreenroom-orvex vào thư mục mới. Xem CLAUDE.md và docs/claude-plugin.md. Kiểm tra Git, Go 1.24.6 và Claude Code. Kiểm tra biến DATABASE_URL có được đặt hay không, không in giá trị. Chạy scripts/package-claude-plugin.sh, kiểm tra checksum, giải nén vào một thư mục mới. Dùng claude plugin validate trên plugin và marketplace. Cài marketplace cục bộ bằng đường dẫn tuyệt đối và cài orvex@orvex-dev-kit. Không ghi đè cài đặt hiện có. Chép plugin/examples/parallel.bpmn vào flows/ của repo thử nghiệm nếu chưa có. Để developer tự duyệt mọi thao tác gộp hoặc phát hành.
-
-Nếu đã có binary `orvex` của đúng phiên bản trong PATH, thêm trực tiếp thư mục gốc checkout bằng `/plugin marketplace add /path/to/thegreenroom-orvex`. Bản GitHub trên nhánh thử nghiệm có thể tải bằng `git clone --branch claude/jolly-hawking-sxd8qx --single-branch https://github.com/luutruongtadev/thegreenroom-orvex.git`. Cài plugin như trên. Plugin ưu tiên binary đóng gói. Bản nguồn cần binary riêng. Trên Windows, launcher của bản nguồn là script POSIX mà Claude Code không chạy được làm MCP server, nên dùng gói Windows. Không cần Node.js để build phần CLI.
+Đẩy tag devkit-vX.Y.Z cho commit binary đã kiểm thử để chạy devkit-release.yml. Sau khi cả sáu file được phát hành, cập nhật version của plugin và chép SHA256SUMS của release vào plugin/SHA256SUMS trong cùng một commit. Kiểm tra bằng scripts/test-claude-install.sh và cài từ marketplace sạch trước khi đưa launcher lên main. Tag đánh dấu mã nguồn binary. Marketplace dùng nhánh main có chứa checksum đã ghim.
 
 ## Chạy thử trong repo Git sạch
 
-Dùng một repo thử nghiệm có commit và danh tính Git. Chép `plugin/examples/parallel.bpmn` của gói vào `flows/parallel.bpmn` và commit file mẫu trước khi bắt đầu. Mở Claude Code tại gốc repo.
+Dùng một repo thử nghiệm có commit và danh tính Git. Chạy `/orvex:init parallel`, kiểm tra và commit riêng `flows/parallel.bpmn` trước khi bắt đầu. Mở Claude Code tại gốc repo.
 
 ```text
 /orvex:run flows/parallel.bpmn feature="search" fix="empty input" tests="coverage"
@@ -60,6 +89,7 @@ Plugin dùng `orvex mcp --dev --claude`. Các tool có tiền tố `orvex_`. C�
 
 | Tool                                                        | Mục đích                                                                                                |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| init(template)                                              | Tạo một mẫu đã validate trong flows/.                                                                   |
 | flow_start(file, vars)                                      | Đường dẫn tương đối trong dự án. Dùng lại phiên bản mới nhất nếu nội dung giống nhau.                   |
 | step_next(run)                                              | Claim job cho đúng phiên và agent. Trả input, mô tả, kiểu kết quả, until, worktree và tool để kết thúc. |
 | step_done(run, step, results), step_fail(run, step, reason) | Hoàn tất hoặc báo lỗi job đang giữ.                                                                     |

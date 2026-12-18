@@ -23,6 +23,7 @@ if [ "$os" = windows ]; then
   # for that name, in Git Bash, cmd.exe and Claude Code alike; the POSIX
   # launcher would shadow it in Git Bash.
   rm "$root/plugin/scripts/orvex"
+  printf '%s\n' '{"orvex":{"command":"${CLAUDE_PLUGIN_ROOT}/scripts/orvex.exe","args":["mcp","--dev","--claude"]}}' > "$root/plugin/.mcp.json"
   bin="$root/plugin/scripts/orvex.exe"
   archive="$name.zip"
 else

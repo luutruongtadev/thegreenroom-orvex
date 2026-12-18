@@ -4,6 +4,14 @@
 
 **[Orvex Dev Kit cho Claude Code](docs/claude-plugin.md)** · Chạy flow BPMN, YAML hoặc JSON ngay trong phiên Claude Code. Claude làm việc trên từng nhánh, Orvex giữ trạng thái và kiểm tra điều kiện trước khi gộp. [Chế độ headless cho CI](docs/dev-kit.md).
 
+```text
+/plugin marketplace add luutruongtadev/thegreenroom-orvex
+/plugin install orvex@orvex-dev-kit
+/orvex:init parallel
+```
+
+MCP tự tải và kiểm tra binary phù hợp lần đầu. Xem [hướng dẫn cài đặt và các mẫu](docs/claude-plugin.md) trước khi chạy.
+
 **Phase 5.28** · [Debugger và sandbox](docs/alpha.md#debugger) · [CLI và Camunda Migration Toolkit](docs/alpha.md#cli-cho-developer) · [MCP](docs/alpha.md#mcp-cho-claude-code-và-codex) · [Monitoring và recovery](docs/alpha.md#monitoring-và-recovery)
 
 Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.

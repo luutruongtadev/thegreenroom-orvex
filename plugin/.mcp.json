@@ -1,6 +1,6 @@
 {
   "orvex": {
-    "command": "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
-    "args": ["mcp", "--dev", "--claude"]
+    "command": "bash",
+    "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/orvex", "mcp", "--dev", "--claude"]
   }
 }

@@ -1,10 +1,98 @@
 #!/bin/sh
+# Both MCP and hooks resolve the same pinned binary. Keep stdout for JSON-RPC.
 set -eu
-if [ -x "$CLAUDE_PLUGIN_ROOT/scripts/orvex-native" ]; then
-  exec "$CLAUDE_PLUGIN_ROOT/scripts/orvex-native" "$@"
+umask 077
+root=${CLAUDE_PLUGIN_ROOT:?Missing Claude plugin root}
+# Never migrate an application's database merely because its editor opened.
+unset DATABASE_URL
+if [ -n "${ORVEX_PLUGIN_DATABASE_URL:-}" ]; then
+  export DATABASE_URL="$ORVEX_PLUGIN_DATABASE_URL"
 fi
-if ! command -v orvex >/dev/null; then
-  echo "Install Orvex Dev Kit on PATH or use a bundled plugin." >&2
-  exit 2
+unset ORVEX_PLUGIN_DATABASE_URL
+if [ -x "$root/scripts/orvex-native" ]; then
+  exec "$root/scripts/orvex-native" "$@"
 fi
-exec orvex "$@"
+
+fail() { echo "Orvex: $*" >&2; exit 2; }
+cpu=$(uname -m)
+suffix=
+case "$(uname -s)" in
+  Darwin) os=darwin ;;
+  Linux) os=linux ;;
+  MINGW*|MSYS*)
+    os=windows
+    suffix=.exe
+    cpu=${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$cpu}}
+    if command -v cygpath >/dev/null; then root=$(cygpath -u "$root"); fi
+    ;;
+  *) fail "Requires macOS, Linux or Git Bash on Windows." ;;
+esac
+case "$cpu" in
+  x86_64|amd64|AMD64) arch=amd64 ;;
+  arm64|aarch64|ARM64) arch=arm64 ;;
+  *) fail "Requires an amd64 or arm64 CPU." ;;
+esac
+version=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$root/.claude-plugin/plugin.json")
+[ -n "$version" ] || fail "Missing plugin version."
+asset=orvex-$os-$arch
+expected=$(awk -v file="$asset" '$2==file {print $1}' "$root/SHA256SUMS")
+[ "${#expected}" = 64 ] || fail "Missing checksum for $asset."
+dir="${CLAUDE_PLUGIN_DATA:-${HOME:?}/.orvex/plugin}/bin/$version"
+if [ "$os" = windows ] && command -v cygpath >/dev/null; then dir=$(cygpath -u "$dir"); fi
+bin="$dir/$asset$suffix"
+valid() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash=$(sha256sum < "$1") || return 1
+  else
+    hash=$(shasum -a 256 < "$1") || return 1
+  fi
+  [ "${hash%% *}" = "$expected" ]
+}
+
+install_native() (
+  mkdir -p "$dir" || exit 1
+  tmp=$(mktemp -d "$dir/.install.XXXXXX") || exit 1
+  lock="$dir/.lock"
+  cleanup() {
+    if [ -f "$lock" ] && [ "$(cat "$lock")" = "$$" ]; then rm -f "$lock"; fi
+    rm -f "$tmp/pid" "$tmp/download.gz" "$tmp/native$suffix"
+    rmdir "$tmp"
+  }
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  echo "$$" > "$tmp/pid"
+  n=0
+  until ln "$tmp/pid" "$lock" 2>/dev/null; do
+    if valid "$bin"; then exit 0; fi
+    owner=$(cat "$lock" 2>/dev/null || true)
+    case "$owner" in
+      ''|*[!0-9]*) ;;
+      *) if ! kill -0 "$owner" 2>/dev/null; then rm -f "$lock"; fi ;;
+    esac
+    n=$((n+1))
+    [ "$n" -lt 35 ] || exit 1
+    sleep 1
+  done
+  if valid "$bin"; then exit 0; fi
+  url="https://github.com/luutruongtadev/thegreenroom-orvex/releases/download/devkit-v$version/$asset.gz"
+  echo "Orvex: downloading $asset v$version" >&2
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 60 --retry 2 -o "$tmp/download.gz" "$url" || exit 1
+  gzip -dc "$tmp/download.gz" > "$tmp/native$suffix" || exit 1
+  valid "$tmp/native$suffix" || fail "SHA-256 mismatch for $asset. Refusing to execute."
+  chmod 700 "$tmp/native$suffix" && mv -f "$tmp/native$suffix" "$bin"
+)
+
+if ! valid "$bin"; then
+  # Only MCP downloads. A failed first install must not block unrelated tools.
+  if [ "${1:-}" = dev ] && [ "${2:-}" = hook ]; then
+    for binding in "${ORVEX_HOME:-$HOME/.orvex}"/sessions/????????????????????????????????????????????????????????????????; do
+      if [ -e "$binding" ]; then fail "Unavailable during a claimed step. Reconnect MCP."; fi
+    done
+    printf '{}\n'
+    exit 0
+  fi
+  install_native || fail "Install failed. Check network, curl, gzip and SHA-256 tools, then reconnect MCP."
+fi
+[ -x "$bin" ] || fail "Cache is not executable. Check filesystem permissions."
+exec "$bin" "$@"

@@ -2,11 +2,12 @@ name: Orvex Claude plugin
 on:
   workflow_dispatch:
   push:
-    branches: [claude/jolly-hawking-sxd8qx]
+    branches: [main, claude/jolly-hawking-sxd8qx]
     paths:
       - "plugin/**"
       - ".claude-plugin/**"
       - "scripts/package-claude-plugin.sh"
+      - "scripts/test-claude-install.sh"
       - ".github/workflows/claude-plugin.yml"
       - "cmd/orvex/**"
       - "internal/devkit/**"
@@ -15,6 +16,11 @@ on:
 permissions:
   contents: read
 jobs:
+  installer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: scripts/test-claude-install.sh
   bundle:
     runs-on: ubuntu-latest
     strategy:
