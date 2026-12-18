@@ -46,11 +46,21 @@ func (r *Runner) merge(cfg *Config, run, into string, names []string) (string, e
 // the branch of a worktree. It refuses when the main branch moved meanwhile,
 // so nothing is ever overwritten.
 func (r *Runner) promote(run, name string) error {
+	return r.promoteRef(run, name, "")
+}
+func (r *Runner) promoteRef(run, name, tested string) error {
 	promoting.Lock()
 	defer promoting.Unlock()
 	branch := "orvex/" + branchName(run, name)
 	if _, err := git(r.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
 		return fmt.Errorf("cannot promote %q: branch %s does not exist", name, branch)
+	}
+	if tested != "" {
+		sha, err := git(r.Root, "rev-parse", "--verify", "refs/heads/"+branch)
+		if err != nil || sha != tested {
+			return fmt.Errorf("integration changed since approval, rerun tests")
+		}
+		branch = tested
 	}
 	if out, err := git(r.Root, "merge", "--ff-only", branch); err != nil {
 		return fmt.Errorf("cannot fast-forward the main branch to %s (it moved or has local changes): %s", branch, out)

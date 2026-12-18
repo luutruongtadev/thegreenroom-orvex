@@ -120,6 +120,7 @@ type spanKey struct{}
 // reporter batches the activities of one job attempt. Reporting never fails
 // the job: errors are logged and the work goes on.
 type reporter struct {
+	flushMu  sync.Mutex // The gate and periodic reporter may flush concurrently.
 	mu       sync.Mutex
 	c        workerpb.WorkerClient
 	key      *workerpb.JobKey
@@ -181,13 +182,15 @@ func (r *reporter) queue(a *workerpb.Activity) {
 
 // flush sends what is queued, 100 activities per call.
 func (r *reporter) flush(ctx context.Context) {
+	r.flushMu.Lock()
+	defer r.flushMu.Unlock()
 	for {
 		r.mu.Lock()
 		if r.disabled || len(r.pending) == 0 {
 			r.mu.Unlock()
 			return
 		}
-		batch := r.pending[:min(len(r.pending), 100)]
+		batch := append([]*workerpb.Activity(nil), r.pending[:min(len(r.pending), 100)]...)
 		r.mu.Unlock()
 		_, err := r.c.ReportActivity(ctx, &workerpb.ReportActivityRequest{Job: r.key, Activities: batch})
 		r.mu.Lock()

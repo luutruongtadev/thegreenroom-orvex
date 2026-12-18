@@ -104,13 +104,26 @@ func (e *Engine) Claim(ctx context.Context, tenant, worker string) (Claim, error
 }
 
 func (e *Engine) claim(ctx context.Context, tenant, worker string, lease time.Duration) (Claim, error) {
+	return e.claimMatching(ctx, tenant, worker, lease, "", "")
+}
+
+// ClaimStep restricts a session claim to one wait. Parallel jobs for the same
+// worker in another run must never be taken by mistake.
+func (e *Engine) ClaimStep(ctx context.Context, tenant, id, step, worker string) (Claim, error) {
+	if id == "" || step == "" || worker == "" {
+		return Claim{}, ErrConflict
+	}
+	return e.claimMatching(ctx, tenant, worker, DefaultLease, id, step)
+}
+
+func (e *Engine) claimMatching(ctx context.Context, tenant, worker string, lease time.Duration, id, step string) (Claim, error) {
 	var j Claim
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if err := gate(ctx, tx, tenant, "claim"); err != nil {
 			return err
 		}
 		var err error
-		j.Instance, err = readTask(tx.QueryRow(ctx, `SELECT w.step,i.snapshot FROM orvex_waits w JOIN orvex_instances i USING(tenant,id) WHERE w.tenant=$1 AND w.worker=$2 AND w.status='job' AND w.lease IS NULL ORDER BY w.id,w.step LIMIT 1 FOR UPDATE OF w SKIP LOCKED`, tenant, worker))
+		j.Instance, err = readTask(tx.QueryRow(ctx, `SELECT w.step,i.snapshot FROM orvex_waits w JOIN orvex_instances i USING(tenant,id) WHERE w.tenant=$1 AND w.worker=$2 AND w.status='job' AND w.lease IS NULL AND ($3='' OR w.id=$3) AND ($4='' OR w.step=$4) ORDER BY w.id,w.step LIMIT 1 FOR UPDATE OF w SKIP LOCKED`, tenant, worker, id, step))
 		if err != nil {
 			return err
 		}

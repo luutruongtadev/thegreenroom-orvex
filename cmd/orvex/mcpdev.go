@@ -10,12 +10,15 @@ import (
 	"time"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/engine"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/devkit"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/devstore"
 )
 
 // This mode never starts the headless command worker. A project file cannot
 // launch an agent simply because the editor connected to MCP.
 type devMCP struct {
+	runner *devkit.Runner
+	jobs   map[string]*sessionJob
 	root   string
 	claude bool
 	e      *engine.Engine
@@ -30,33 +33,55 @@ func serveDevMCP(in io.Reader, out io.Writer, claude bool) error {
 	if err != nil {
 		return err
 	}
-	d := &devMCP{root: root, claude: claude}
+	d := &devMCP{root: root, claude: claude, runner: &devkit.Runner{Root: root}, jobs: map[string]*sessionJob{}}
 	base, err := agentBase()
 	if err != nil {
 		return err
 	}
 	// Keep the protocol handshake responsive during the first Postgres download.
+	lifetime, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
 	ready := make(chan struct{})
 	var startup error
 	var store *devstore.Store
 	go func() {
-		defer close(ready)
+		defer close(stopped)
 		store, startup = devstore.Start(io.Discard)
 		if startup != nil {
+			close(ready)
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d.e, startup = engine.Open(ctx, store.URL)
+		cancel()
+		close(ready)
+		if startup != nil {
+			return
+		}
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-lifetime.Done():
+				return
+			case <-ticker.C:
+				_ = d.e.Tick(lifetime)
+			}
+		}
 	}()
 	defer func() {
-		<-ready
+		stop()
+		<-stopped
 		if d.e != nil {
+			for _, j := range d.jobs {
+				j.stop()
+			}
 			d.e.Close()
 		}
 		store.Stop()
 	}()
-	tools := toolsList(base != "")
+	tools := append(toolsList(base != ""), flowTools()...)
 	return mcpLoop(in, out, tools, func(ctx context.Context, name string, args json.RawMessage) (any, error) {
 		for _, tool := range toolsList(base != "") {
 			if tool.Name == name {
@@ -71,6 +96,6 @@ func serveDevMCP(in io.Reader, out io.Writer, claude bool) error {
 		if startup != nil {
 			return nil, fmt.Errorf("local engine unavailable, check orvex dev doctor and reconnect MCP")
 		}
-		return nil, fmt.Errorf("unknown tool, refresh tools/list")
+		return d.flow(ctx, name, args, sessionIdentity{Owner: "stdio"})
 	}, 2*time.Minute)
 }
