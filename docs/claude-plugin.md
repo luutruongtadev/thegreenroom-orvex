@@ -73,3 +73,5 @@ Khai báo worker `claude-session` hoặc `agent-cmd`. Đặt mô tả vào name 
 Tham khảo [manifest](https://code.claude.com/docs/en/plugins-reference), [marketplace](https://code.claude.com/docs/en/plugin-marketplaces) và [hook](https://code.claude.com/docs/en/hooks). Chỉ manifest nằm trong thư mục metadata của plugin. Claude Code tự tìm cấu hình MCP, hook, skill và lệnh ở thư mục gốc plugin.
 
 Với gói Linux amd64 cài từ marketplace cục bộ, đã thử hai lượt trên PostgreSQL thật bằng Claude Code 2.1.352, API mô hình giả lập và phản hồi quyền tự động qua stdio. Hook chặn lệnh rm thử nghiệm và hỏi trước git push --dry-run. Cả lượt duyệt và từ chối đều kết thúc, không có push từ bài thử. Test Go riêng kiểm tra flow BPMN song song, worktree Git có sẵn, merge, đổi SHA sau duyệt và promote. Chưa kiểm chứng một phiên tương tác dùng model Anthropic thật để tự điều phối toàn bộ flow song song.
+
+Đã kiểm tra hai phiên Claude Code liên tiếp trên Linux với PG_BIN trỏ tới PostgreSQL 19 và không đặt DATABASE_URL. MCP tự khởi động cluster riêng, chạy flow rồi dừng cluster khi Claude đóng kết nối. Phiên sau dùng lại cùng thư mục dữ liệu và cổng.

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/engine"
@@ -39,7 +41,16 @@ func serveDevMCP(in io.Reader, out io.Writer, claude bool) error {
 		return err
 	}
 	// Keep the protocol handshake responsive during the first Postgres download.
-	lifetime, stop := context.WithCancel(context.Background())
+	lifetime, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	// Claude may terminate its stdio child without sending EOF. Wake the
+	// scanner on signal so the owned database and hooks are always closed.
+	if in == os.Stdin {
+		r, w := io.Pipe()
+		defer r.Close()
+		go func() { _, err := io.Copy(w, os.Stdin); _ = w.CloseWithError(err) }()
+		go func() { <-lifetime.Done(); _ = w.Close() }()
+		in = r
+	}
 	stopped := make(chan struct{})
 	ready := make(chan struct{})
 	var startup error
@@ -110,6 +121,10 @@ func serveDevMCP(in io.Reader, out io.Writer, claude bool) error {
 				return nil, err
 			}
 		}
-		return d.flow(ctx, name, args, who)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		unwatch := context.AfterFunc(lifetime, cancel)
+		defer unwatch()
+		return d.flow(cancelCtx, name, args, who)
 	}, 2*time.Minute)
 }

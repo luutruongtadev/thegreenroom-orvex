@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func sessionTest(t *testing.T) *devMCP {
@@ -127,6 +129,49 @@ func TestSessionParallel(t *testing.T) {
 	testGit(t, dir, "reset", "--soft", "HEAD^")
 	call("p", "promote", object{}, false)
 	if _, err := os.Stat(filepath.Join(d.root, "feature.txt")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Claude can send SIGTERM while keeping the pipe open. The server must return
+// normally so its deferred store.Stop runs before another session connects.
+func TestSessionShutdown(t *testing.T) {
+	if os.Getenv("ORVEX_MCP_CHILD") == "1" {
+		if err := serveDevMCP(os.Stdin, os.Stdout, true); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if os.Getenv("ORVEX_TEST_DB") == "" {
+		t.Skip("set ORVEX_TEST_DB")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSessionShutdown$")
+	child.Env = append(os.Environ(), "ORVEX_MCP_CHILD=1", "DATABASE_URL="+os.Getenv("ORVEX_TEST_DB"), "ORVEX_URL=")
+	input, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	output, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = fmt.Fprintln(input, `{"jsonrpc":"2.0","id":1,"method":"ping"}`); err != nil {
+		t.Fatal(err)
+	}
+	var reply object
+	if err = json.NewDecoder(output).Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if err = child.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err = child.Wait(); err != nil {
 		t.Fatal(err)
 	}
 }
