@@ -7,7 +7,7 @@ Route the developer to one Orvex command. If $ARGUMENTS is empty, ask one questi
 
 | Intent                                                                 | Command                                                                                    |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Fix a bug from a Jira key or description                               | `/orvex:fix ADIB-1234`                                                                     |
+| Fix a bug from a Jira key or description                               | `/orvex:fix PROJ-123`                                                                      |
 | Implement a change with tests, bounded retries and review before merge | `/orvex:init autonomous` then `/orvex:run flows/autonomous.bpmn task="..."`                |
 | Several independent changes at once, one merge gate                    | `/orvex:init parallel` then `/orvex:run flows/parallel.bpmn feature=... fix=... tests=...` |
 | Plan → code → review, no merge gate                                    | `/orvex:init solo`                                                                         |

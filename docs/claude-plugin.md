@@ -45,11 +45,11 @@ Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL đư
 ### Sửa lỗi với `/orvex:fix`
 
 ```text
-/orvex:fix ADIB-8021
+/orvex:fix PROJ-123
 ```
 
 1. Claude đọc ticket qua Atlassian MCP nếu đã kết nối, nếu không thì hỏi kết quả mong đợi và thực tế.
-2. Trước khi viết code, Claude tìm commit có mã ticket trên nhánh mặc định thật của repo (`git symbolic-ref refs/remotes/origin/HEAD`, ví dụ `sit`). Nếu đã có bản sửa, Claude kiểm tra lại và báo commit đó thay vì sửa lần hai.
+2. Trước khi viết code, Claude tìm commit có mã ticket trên nhánh mặc định thật của repo (`git symbolic-ref refs/remotes/origin/HEAD`, ví dụ `develop` hay `sit`, không mặc định là `main`). Nếu đã có bản sửa, Claude kiểm tra lại và báo commit đó thay vì sửa lần hai.
 3. Claude đọc code để chỉ ra nguyên nhân bằng `file:dòng`. Không dùng SQL để giả lập trạng thái. Nếu bản sửa cần hơn khoảng năm file, migration, endpoint mới hay repo khác, Claude dừng và báo đây không còn là một lỗi đơn lẻ.
 4. Claude đề xuất nhánh theo quy ước của repo, kiểm tra `until` của flow autonomous là lệnh test thật (ví dụ `./mvnw -q test`), rồi chạy flow. Test tái hiện lỗi được viết trước, commit `test(<KEY>)` trước `fix(<KEY>)`.
 5. Orvex chạy test trên commit ứng viên, bạn duyệt, promote chỉ fast-forward ở máy. Claude in lệnh push và tạo PR, không tự push. Chỉ đăng bình luận hay chuyển trạng thái Jira khi bạn yêu cầu.
@@ -77,7 +77,7 @@ Mẫu YAML là điểm khởi đầu. Hãy đọc và điều chỉnh quyền, m
 
 ## Sửa code theo phản hồi với autonomous
 
-Mở Claude Code ở gốc repo Git sạch, bật chế độ duyệt tương tác và chạy `/orvex:init autonomous`. Đọc và commit file `flows/autonomous.bpmn` trước khi chạy. Sửa `until` của Check từ `go test ./...` thành lệnh test thật của dự án nếu cần. Chỉ dùng lệnh tin cậy vì test chạy trên máy của bạn.
+Mở Claude Code ở gốc repo Git sạch, bật chế độ duyệt tương tác và chạy `/orvex:init autonomous`. Đọc và commit file `flows/autonomous.bpmn` trước khi chạy. `orvex_init` chọn `until` của bước Check theo file build ở gốc repo: `./mvnw -q test` (có `mvnw`), `mvn -q test` (có `pom.xml`), `./gradlew test`, `gradle test`, `npm test` (khi `package.json` có script test), `go test ./...` hoặc `pytest -q`. Không nhận ra stack thì giữ `go test ./...`. Kiểm tra lại và sửa thành lệnh test thật của dự án nếu cần, lệnh phải chạy được offline trên checkout sạch. Chỉ dùng lệnh tin cậy vì test chạy trên máy của bạn.
 
 ```text
 /orvex:run flows/autonomous.bpmn task="Sửa lỗi trả về 500 khi tìm kiếm với chuỗi rỗng và thêm regression test"

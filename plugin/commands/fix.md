@@ -7,13 +7,13 @@ Fix one defect through the Orvex autonomous flow in this session. Treat $ARGUMEN
 
 ## 1. Understand the defect
 
-- If $ARGUMENTS starts with a Jira key (e.g. `ADIB-8021`), look up a Jira tool via ToolSearch (Atlassian `getJiraIssue`) and read summary, description, status, priority and comments. If no Jira tool is connected, ask the developer to paste expected and actual behaviour. Read a cited parent ticket only when you need the authoritative requirement.
+- If $ARGUMENTS starts with a Jira key (e.g. `PROJ-123`), look up a Jira tool via ToolSearch (Atlassian `getJiraIssue`) and read summary, description, status, priority and comments. If no Jira tool is connected, ask the developer to paste expected and actual behaviour. Read a cited parent ticket only when you need the authoritative requirement.
 - If the ticket is already past a deployed or closed status, say so and ask before reopening work.
 - Summarize in five lines or fewer: expected, actual, preconditions, affected service, the key.
 
 ## 2. Check whether it is already fixed (before any code)
 
-Find the real default branch with `git symbolic-ref --short refs/remotes/origin/HEAD` (ADIB services often use `sit`, never assume `main`). Run `git fetch origin`, then `git log origin/<default> --oneline -i --grep=<KEY>`. For every match show `git show --stat`, check `git merge-base --is-ancestor <sha> origin/<default>` and read the diff. If a fix exists, do not write a second one: trace that the changed value is not overwritten later in the same request flow, run the scoped tests, report the existing commit and author, and stop.
+Find the real default branch with `git symbolic-ref --short refs/remotes/origin/HEAD` (it may be `develop`, `sit` or another branch; never assume `main`). Run `git fetch origin`, then `git log origin/<default> --oneline -i --grep=<KEY>`. For every match show `git show --stat`, check `git merge-base --is-ancestor <sha> origin/<default>` and read the diff. If a fix exists, do not write a second one: trace that the changed value is not overwritten later in the same request flow, run the scoped tests, report the existing commit and author, and stop.
 
 ## 3. Root cause before the run
 
