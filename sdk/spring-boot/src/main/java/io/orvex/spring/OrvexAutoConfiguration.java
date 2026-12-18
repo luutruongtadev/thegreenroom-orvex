@@ -18,8 +18,19 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnableConfigurationProperties(OrvexProperties.class)
 public class OrvexAutoConfiguration {
   @Bean
+  @ConditionalOnProperty(prefix = "orvex", name = "local-binary")
+  LocalEngine localEngine(
+      OrvexProperties p,
+      @org.springframework.beans.factory.annotation.Value("${orvex.local-binary}")
+          java.nio.file.Path file)
+      throws Exception {
+    return new LocalEngine(p, file);
+  }
+
+  @Bean
   @ConditionalOnMissingBean
-  OrvexClient orvexClient(OrvexProperties p, ObjectMapper mapper) {
+  OrvexClient orvexClient(
+      OrvexProperties p, ObjectMapper mapper, java.util.Optional<LocalEngine> local) {
     return new OrvexClient(p, mapper);
   }
 
@@ -41,7 +52,7 @@ public class OrvexAutoConfiguration {
     for (String path : properties.deploy()) {
       if (!path.startsWith("classpath:"))
         throw new IllegalArgumentException("Use classpath resources for deployment");
-      client.deploy(resources.getResource(path));
+      client.deploy(resources.getResource(path), properties.types());
     }
     return new OrvexWorkers(
         client,
@@ -50,6 +61,27 @@ public class OrvexAutoConfiguration {
         beans,
         properties,
         outbox);
+  }
+
+  @Configuration(proxyBeanMethods = false)
+  @ConditionalOnClass(org.springframework.boot.actuate.health.HealthIndicator.class)
+  static class Health {
+    @Bean
+    org.springframework.boot.actuate.health.HealthIndicator orvexOutboxHealthIndicator(
+        JdbcTemplate db, OrvexProperties p) {
+      return () -> {
+        var dead =
+            db.queryForObject(
+                "SELECT count(*) FROM orvex.starts WHERE tenant=? AND state='DEAD'",
+                Long.class,
+                p.tenant());
+        return (dead > 0
+                ? org.springframework.boot.actuate.health.Health.down()
+                : org.springframework.boot.actuate.health.Health.up())
+            .withDetail("dead", dead)
+            .build();
+      };
+    }
   }
 
   @Configuration(proxyBeanMethods = false)

@@ -22,7 +22,7 @@ Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.
 
 Mở [demo Operations](http://127.0.0.1:8788/?tenant=demo). Playground dùng dữ liệu mẫu, bỏ xác thực và lưu output để debug. [Hướng dẫn và giới hạn](docs/alpha.md).
 
-**Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
+**Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [Spring Boot Starter](docs/spring-boot.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
 
 [Verify Dashboard](docs/screenshots/verify.png) · [Migration Analyzer](docs/screenshots/migration.png) · [Deployment Management](docs/screenshots/release.png)
 

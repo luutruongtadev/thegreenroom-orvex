@@ -7,6 +7,11 @@ on:
     tags: ["spring-boot-starter-v*"]
     paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**"]
   workflow_dispatch:
+    inputs:
+      stage_central:
+        description: "Sign the tested files and upload for manual review on Central Portal"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -68,6 +73,10 @@ jobs:
           cd sdk/spring-boot/consumer
           model=src/test/resources/order.bpmn
           "$RUNNER_TEMP/orvex" verify "$model" "$model" suite.json
+          if [[ "${{ matrix.java }}" == 21 ]]; then
+            mvn -B -ntp -Dmaven.repo.local="$RUNNER_TEMP/m2" -Dorvex.local-binary="$RUNNER_TEMP/orvex" clean verify
+            exit 0
+          fi
           ORVEX_NO_DEMO=1 ORVEX_DEV=1 ORVEX_DEV_TENANT=spring ORVEX_ADDR=127.0.0.1:18788 "$RUNNER_TEMP/orvex" engine &
           pid=$!
           trap 'kill "$pid" || true' EXIT
@@ -89,4 +98,34 @@ jobs:
           version=${GITHUB_REF_NAME#spring-boot-starter-v}
           file="orvex-spring-boot-starter-$version.zip"
           sha256sum -c "$file.sha256"
-          gh release create "$GITHUB_REF_NAME" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "Orvex Spring Boot Starter $version" --notes "Maven repository with JAR, POM, sources and Javadoc. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/sdk/spring-boot/README.md for installation and required engine version."
+          gh release create "$GITHUB_REF_NAME" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "Orvex Spring Boot Starter $version" --notes "Maven repository with JAR, POM, sources and Javadoc. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/spring-boot.md for installation and required engine version."
+  central:
+    needs: consumer
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_central && github.ref == 'refs/heads/main'
+    environment: central
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spring-maven
+      - name: Stage for manual review
+        env:
+          SIGNING_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+          PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+          CENTRAL_USER: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_KEY:?}" "${PASSPHRASE:?}" "${CENTRAL_USER:?}" "${CENTRAL_PASSWORD:?}"
+          export GNUPGHOME="$(mktemp -d)"
+          sha256sum -c *.zip.sha256
+          unzip -q 'orvex-spring-boot-starter-*.zip'
+          printf '%s' "$SIGNING_KEY" | gpg --batch --import
+          for file in io/github/luutruongtadev/*/*/*.{jar,pom}; do
+            md5sum "$file" | cut -d' ' -f1 > "$file.md5"
+            printf '%s' "$PASSPHRASE" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign "$file"
+          done
+          zip -qr central.zip io
+          token=$(printf '%s:%s' "$CENTRAL_USER" "$CENTRAL_PASSWORD" | base64 -w0)
+          echo "::add-mask::$token"
+          curl --fail-with-body -H "Authorization: Bearer $token" -F bundle=@central.zip 'https://central.sonatype.com/api/v1/publisher/upload?publishingType=USER_MANAGED'

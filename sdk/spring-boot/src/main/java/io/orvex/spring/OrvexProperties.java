@@ -14,8 +14,10 @@ public record OrvexProperties(
     @DefaultValue("8") int maxAttempts,
     @DefaultValue("true") boolean publishing,
     @DefaultValue("true") boolean workers,
-    @DefaultValue List<String> deploy) {
+    @DefaultValue List<String> deploy,
+    java.util.Map<String, String> types) {
   public OrvexProperties {
+    types = types == null ? java.util.Map.of() : java.util.Map.copyOf(types);
     if (url == null
         || url.getHost() == null
         || !List.of("http", "https").contains(url.getScheme())
