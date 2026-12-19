@@ -13,6 +13,10 @@ Khi thiết kế hoặc review một tính năng của Dev Kit, hỏi:
 3. **Có đang làm lại thứ agent đã có không?** Worktree, subagent, permission mode, chạy song song, telemetry đã có trong Claude Code thì dùng lại hoặc nối vào, không xây bản thứ hai.
 4. **Chế độ headless** (Dev Kit tự gọi `claude -p` cho CI, chạy đêm, nhiều agent song song không người ngồi) là phụ, không phải cách dùng chính, và không được định hình sản phẩm.
 
+## Castwork theo cùng nguyên tắc
+
+**Castwork** (`orvex cast`, `internal/cast`, [docs/castwork.md](docs/castwork.md)) là sản phẩm riêng cho coding agent: một MCP server cho agent viết code gọi tool trong sandbox local, ghi log và tự đề xuất snippet. Nó dùng chung binary và repo với Orvex, và theo đúng bốn câu hỏi trên: agent tự viết code; Castwork giữ log, luật, người duyệt, replay và snippet. Castwork phải chạy được một mình, không cần PostgreSQL hay flow của Dev Kit.
+
 ## Cách làm việc trong repo
 
 - Phát triển trên nhánh được giao; chỉ push main khi được yêu cầu.
