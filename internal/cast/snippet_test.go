@@ -134,3 +134,24 @@ func TestSnippetNeedsPassingReplays(t *testing.T) {
 		t.Fatal("approved a failing snippet")
 	}
 }
+
+// One run, its parameters named by hand, becomes a candidate too.
+func TestProposeSnippet(t *testing.T) {
+	c, _ := fakeLogged(t, nil)
+	ctx := context.Background()
+	o := c.Codemode(ctx, fmtCode(readName, "b.json", 7))
+	s, err := c.Propose(ctx, o.ExecutionID, "pkg", "Read one package", map[string]string{"file": "b.json", "limit": "7"})
+	if err != nil || s.Status != "candidate" || len(s.Params) != 2 || s.Params[0].Name != "file" || s.Params[1].Type != "number" || !s.Tests[0].Passed {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if _, err := c.Propose(ctx, o.ExecutionID, "pkg", "", map[string]string{"file": "nope.json"}); err == nil || !strings.Contains(err.Error(), `no literal "nope.json"`) {
+		t.Fatal(err)
+	}
+	if err := c.Store.ApproveSnippet(s.ID, "pkg", ""); err != nil {
+		t.Fatal(err)
+	}
+	o = c.Codemode(ctx, `async () => cast.run("pkg", { file: "a.json", limit: 2 })`)
+	if o.Status != "completed" || string(o.Result) != `{"name":"a","deps":1,"n":3,"limit":2}` {
+		t.Fatalf("%+v", o)
+	}
+}

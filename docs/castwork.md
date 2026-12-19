@@ -435,7 +435,11 @@ Giới hạn:
 - Miner chỉ nhận ra code **gửi lại gần như nguyên văn** với giá trị khác: lệnh lặp trong một phiên, công thức viết sẵn trong `CLAUDE.md`, script của người dùng. Agent viết lại code theo cách khác ở mỗi phiên thì `shape` khác nhau, nên không gom được. Chưa đo trên phiên làm việc thật.
 - Chưa nâng snippet thành bước của flow Dev Kit.
 
-### Việc tiếp theo
+### Đề xuất snippet từ một lần chạy
 
-- Cho agent hoặc người dùng đề xuất snippet từ một lần chạy và tự đánh dấu tham số, rồi vẫn qua test replay và người duyệt. Cách này bù cho giới hạn trên.
-- P4: plugin `castwork`, benchmark 3 lần mỗi bài, báo cáo.
+Để bù cho giới hạn trên, agent hoặc người dùng có thể đề xuất snippet từ một lần chạy đã hoàn tất, tự chỉ ra literal nào là tham số:
+
+- Agent dùng tool `propose_snippet` với `{ executionId, name, description, params: { file: "b.json", limit: "7" } }`.
+- Người dùng chạy `orvex cast snippets propose EXECUTION_ID tên file=b.json limit=7`.
+
+Mọi literal có đúng giá trị đó, viết không kèm dấu nháy, đều thành tham số. Ứng viên vẫn phải qua test replay với lần chạy đó và chờ người duyệt bằng `orvex cast snippets approve`; agent không tự duyệt được.

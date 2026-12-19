@@ -556,3 +556,106 @@ AND shape NOT IN (SELECT shape FROM snippets) ORDER BY shape, started DESC`)
 	flush()
 	return out, rows.Err()
 }
+
+// Propose makes a candidate of one completed run, for code the miner
+// would not find because it is not sent again word for word. params maps
+// a parameter name to the value it replaces, as the code wrote it without
+// quotes ("a.json", 5): every literal with that value becomes the
+// parameter. The candidate is replayed against the run, and still needs a
+// person to approve it.
+func (c *Castwork) Propose(ctx context.Context, executionID, name, description string, params map[string]string) (Snippet, error) {
+	if c.Store == nil {
+		return Snippet{}, errors.New("no execution log to propose from")
+	}
+	if !snippetName.MatchString(name) {
+		return Snippet{}, fmt.Errorf("a snippet name is lower case letters, digits, - and _: %q", name)
+	}
+	e, err := c.Store.Execution(executionID)
+	if err != nil {
+		return Snippet{}, err
+	}
+	if e.Status != "completed" || len(e.Calls) == 0 {
+		return Snippet{}, fmt.Errorf("execution %s is %s with %d calls: propose a completed run that called tools", executionID, e.Status, len(e.Calls))
+	}
+	s, err := normalize(e.Code)
+	if err != nil {
+		return Snippet{}, err
+	}
+	names := make([]string, 0, len(params))
+	for n := range params {
+		if !identifier.MatchString(n) {
+			return Snippet{}, fmt.Errorf("parameter name %q is not an identifier", n)
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	at := 0
+	used := map[string]Param{}
+	var input []string
+	for _, l := range s.lits {
+		text := s.fn[l.start:l.end]
+		bare := text
+		if l.kind == 'S' {
+			bare = text[1 : len(text)-1]
+		}
+		for _, n := range names {
+			if params[n] != bare {
+				continue
+			}
+			if _, ok := used[n]; !ok {
+				used[n] = Param{Name: n, Type: map[byte]string{'S': "string", 'N': "number"}[l.kind], Examples: []string{text}}
+				input = append(input, n+":"+text)
+			}
+			b.WriteString(s.fn[at:l.start])
+			b.WriteString("__in." + n)
+			at = l.end
+			break
+		}
+	}
+	b.WriteString(s.fn[at:])
+	var list []Param
+	for _, n := range names {
+		p, ok := used[n]
+		if !ok {
+			return Snippet{}, fmt.Errorf("the code has no literal %q for parameter %s", params[n], n)
+		}
+		list = append(list, p)
+	}
+	fn := b.String()
+	if rest, ok := strings.CutPrefix(fn, "async()=>"); ok {
+		fn = "async(__in)=>" + rest
+	} else {
+		fn = "(__in)=>" + strings.TrimPrefix(fn, "()=>")
+	}
+	sum := sha256.Sum256([]byte("proposed\x00" + fn))
+	sn := Snippet{ID: hex.EncodeToString(sum[:])[:12], Status: "candidate", Description: description, Params: list, Code: pretty(fn),
+		Members: []string{e.ID}, Created: time.Now().UTC(), shape: "proposed:" + hex.EncodeToString(sum[:]), fn: fn}
+	seen := map[string]bool{}
+	for _, call := range e.Calls {
+		if t := call.Connector + "." + call.Method; call.Connector != "cast" && !seen[t] {
+			seen[t] = true
+			sn.Tools = append(sn.Tools, t)
+		}
+	}
+	sort.Strings(sn.Tools)
+	if sn.Description == "" {
+		sn.Description = "Calls " + strings.Join(sn.Tools, ", ")
+	}
+	t := Test{Execution: e.ID, Passed: true}
+	if err := c.replayTest(ctx, fn, "{"+strings.Join(input, ",")+"}", e); err != nil {
+		t.Passed, t.Error, sn.Status = false, err.Error(), "failed"
+	}
+	sn.Tests = []Test{t}
+	if old, err := c.Store.Snippet(sn.ID); err == nil {
+		return old, fmt.Errorf("the same snippet is already %s as %s", old.Status, old.ID)
+	}
+	if err := c.Store.addSnippet(sn); err != nil {
+		return Snippet{}, err
+	}
+	if sn.Status == "candidate" {
+		// The name is a suggestion; the person gives it when approving.
+		sn.Name = name
+	}
+	return sn, nil
+}

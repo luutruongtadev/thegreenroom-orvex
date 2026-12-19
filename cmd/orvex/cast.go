@@ -16,7 +16,7 @@ import (
 
 // castCLI is Castwork: code mode over MCP tools, see docs/castwork.md.
 func castCLI(args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: orvex cast init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result] | approve EXECUTION_ID [NOTE] | reject EXECUTION_ID REASON | snippets [mine | show ID | approve ID NAME [DESCRIPTION] | reject ID]  (connectors in ~/.castwork/config.json)")
+	usage := errors.New("usage: orvex cast init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result] | approve EXECUTION_ID [NOTE] | reject EXECUTION_ID REASON | snippets [mine | show ID | propose EXECUTION_ID NAME PARAM=VALUE... | approve ID NAME [DESCRIPTION] | reject ID]  (connectors in ~/.castwork/config.json)")
 	if len(args) == 0 {
 		return usage
 	}
@@ -45,16 +45,25 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 		}
 		return mcpLoop(in, out, castTools(c.Namespaces()), func(ctx context.Context, name string, raw json.RawMessage) (any, error) {
 			var a struct {
-				Code        string `json:"code"`
-				ExecutionID string `json:"executionId"`
-				Note        string `json:"note"`
-				Reason      string `json:"reason"`
+				Code        string            `json:"code"`
+				ExecutionID string            `json:"executionId"`
+				Note        string            `json:"note"`
+				Reason      string            `json:"reason"`
+				Name        string            `json:"name"`
+				Description string            `json:"description"`
+				Params      map[string]string `json:"params"`
 			}
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, err
 			}
 			var o cast.Outcome
 			switch name {
+			case "propose_snippet":
+				s, err := c.Propose(ctx, a.ExecutionID, a.Name, a.Description, a.Params)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"snippet": s, "next": fmt.Sprintf("Tell the person: they review it with orvex cast snippets show %s and approve it with orvex cast snippets approve %s %s", s.ID, s.ID, a.Name)}, nil
 			case "codemode":
 				if strings.TrimSpace(a.Code) == "" {
 					return nil, errors.New("codemode takes {code: \"async () => { ... }\"}")
@@ -169,6 +178,20 @@ func castSnippets(c *cast.Castwork, args []string, out io.Writer, usage error) e
 		return nil
 	case args[0] == "reject" && len(args) == 2:
 		return c.Store.RejectSnippet(args[1])
+	case args[0] == "propose" && len(args) >= 3:
+		params := map[string]string{}
+		for _, kv := range args[3:] {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				return usage
+			}
+			params[k] = v
+		}
+		s, err := c.Propose(context.Background(), args[1], args[2], "", params)
+		if err != nil {
+			return err
+		}
+		return enc.Encode(s)
 	}
 	return usage
 }
@@ -202,6 +225,14 @@ func castTools(namespaces []string) []agentTool {
 				"Never approve on your own judgment.",
 			Schema: object{"type": "object", "additionalProperties": false, "required": []string{"executionId"},
 				"properties": object{"executionId": id, "note": object{"type": "string", "description": "what the person said"}}},
+		},
+		{
+			Name: "propose_snippet",
+			Description: "Propose the code of a completed codemode run as a reusable snippet: params maps each parameter name to the value in the code it replaces. " +
+				"Castwork replays it against the run; a person approves it before cast.run can call it.",
+			Schema: object{"type": "object", "additionalProperties": false, "required": []string{"executionId", "name", "params"},
+				"properties": object{"executionId": object{"type": "string"}, "name": object{"type": "string", "description": "lower-case-name"},
+					"description": object{"type": "string"}, "params": object{"type": "object", "additionalProperties": object{"type": "string"}}}},
 		},
 		{
 			Name:        "reject",
