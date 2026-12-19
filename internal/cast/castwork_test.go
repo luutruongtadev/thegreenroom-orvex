@@ -58,6 +58,12 @@ func fakeServer() {
 				}}
 			}
 		case "tools/call":
+			// Each call is noted, so tests can tell a replayed call from a real one.
+			if log := os.Getenv("CASTWORK_FAKE_LOG"); log != "" {
+				f, _ := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+				fmt.Fprintln(f, req.Params.Name, req.Params.Arguments["path"])
+				f.Close()
+			}
 			text := func(s string, isErr bool) map[string]any {
 				return map[string]any{"content": []any{map[string]any{"type": "text", "text": s}}, "isError": isErr}
 			}
@@ -71,6 +77,9 @@ func fakeServer() {
 				}
 			case "list_dir":
 				result = text("a.json\nb.json\nnotes.txt", false)
+			case "write-file":
+				p, _ := req.Params.Arguments["path"].(string)
+				result = text("wrote "+p, false)
 			case "count":
 				result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "3 files"}}, "structuredContent": map[string]any{"n": len(files)}}
 			default:

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -54,6 +55,16 @@ CREATE TABLE IF NOT EXISTS calls (
 );
 `
 
+// columns P2 added to calls: how the call was decided, a person's note,
+// the calls a cast.step made, and whether the call ran.
+var callColumns = []string{
+	"decision TEXT NOT NULL DEFAULT ''",
+	"reason TEXT NOT NULL DEFAULT ''",
+	"note TEXT NOT NULL DEFAULT ''",
+	"span INTEGER NOT NULL DEFAULT 0",
+	"done INTEGER NOT NULL DEFAULT 1",
+}
+
 // OpenStore opens castwork.db in dir, made readable by the user only, and
 // drops executions older than Keep.
 func OpenStore(dir string) (*Store, error) {
@@ -70,6 +81,10 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := addColumns(db, "calls", callColumns); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -100,6 +115,33 @@ func (s *Store) prune(before time.Time) {
 	}
 }
 
+// addColumns adds the columns a table lacks.
+func addColumns(db *sql.DB, table string, columns []string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		have[n] = true
+	}
+	rows.Close()
+	for _, c := range columns {
+		name, _, _ := strings.Cut(c, " ")
+		if !have[name] {
+			if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + c); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 var executionID = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 func (s *Store) results(id string) string { return filepath.Join(s.dir, "results", id) }
@@ -114,16 +156,67 @@ func (s *Store) begin(id string, started time.Time, code string) error {
 	return err
 }
 
-// call records one tool call and the value it returned.
+// call records one tool call and, once it ran without error, the value it
+// returned. A call recorded again, as when an approved call runs, is
+// updated in place.
 func (s *Store) call(id string, c CallRecord, out string) error {
-	if c.Error == "" {
+	if c.Done && c.Error == "" {
 		if err := os.WriteFile(filepath.Join(s.results(id), strconv.Itoa(c.Seq)+".json"), []byte(out), 0o600); err != nil {
 			return err
 		}
 	}
-	_, err := s.db.Exec(`INSERT INTO calls (execution, seq, connector, method, args, bytes, ms, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, c.Seq, c.Connector, c.Method, string(c.Args), c.Bytes, c.Millis, c.Error)
+	_, err := s.db.Exec(`INSERT INTO calls (execution, seq, connector, method, args, bytes, ms, error, decision, reason, note, span, done)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (execution, seq) DO UPDATE SET bytes = excluded.bytes, ms = excluded.ms, error = excluded.error,
+  decision = excluded.decision, reason = excluded.reason, note = excluded.note, span = excluded.span, done = excluded.done`,
+		id, c.Seq, c.Connector, c.Method, string(c.Args), c.Bytes, c.Millis, c.Error, c.Decision, c.Reason, c.Note, c.Span, boolInt(c.Done))
 	return err
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// decide records a person's decision on the call a paused run waits on and
+// marks the run as running again, so only one resume takes it.
+func (s *Store) decide(id string, approve bool, note string) (Execution, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Execution{}, err
+	}
+	defer tx.Rollback()
+	var status string
+	err = tx.QueryRow(`SELECT status FROM executions WHERE id = ?`, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Execution{}, fmt.Errorf("no execution %q", id)
+	}
+	if err != nil {
+		return Execution{}, err
+	}
+	if status != "paused" {
+		return Execution{}, fmt.Errorf("execution %s is %s, not paused", id, status)
+	}
+	decision := "rejected"
+	if approve {
+		decision = "approved"
+	}
+	res, err := tx.Exec(`UPDATE calls SET decision = ?, note = ? WHERE execution = ? AND decision = 'pending'`, decision, note, id)
+	if err != nil {
+		return Execution{}, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return Execution{}, fmt.Errorf("execution %s has no call waiting for approval", id)
+	}
+	if _, err := tx.Exec(`UPDATE executions SET status = 'running' WHERE id = ?`, id); err != nil {
+		return Execution{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Execution{}, err
+	}
+	return s.Execution(id)
 }
 
 // finish records how a run ended and keeps its whole result.
@@ -220,7 +313,7 @@ func (s *Store) Execution(id string) (Execution, error) {
 	}
 	e.Code = code
 	_ = json.Unmarshal([]byte(logs), &e.Logs)
-	rows, err := s.db.Query(`SELECT seq, connector, method, args, bytes, ms, error FROM calls WHERE execution = ? ORDER BY seq`, id)
+	rows, err := s.db.Query(`SELECT seq, connector, method, args, bytes, ms, error, decision, reason, note, span, done FROM calls WHERE execution = ? ORDER BY seq`, id)
 	if err != nil {
 		return e, err
 	}
@@ -228,9 +321,11 @@ func (s *Store) Execution(id string) (Execution, error) {
 	for rows.Next() {
 		var c CallRecord
 		var args string
-		if err := rows.Scan(&c.Seq, &c.Connector, &c.Method, &args, &c.Bytes, &c.Millis, &c.Error); err != nil {
+		var done int
+		if err := rows.Scan(&c.Seq, &c.Connector, &c.Method, &args, &c.Bytes, &c.Millis, &c.Error, &c.Decision, &c.Reason, &c.Note, &c.Span, &done); err != nil {
 			return e, err
 		}
+		c.Done = done == 1
 		c.Args = json.RawMessage(args)
 		e.Calls = append(e.Calls, c)
 	}

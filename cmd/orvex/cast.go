@@ -16,7 +16,7 @@ import (
 
 // castCLI is Castwork: code mode over MCP tools, see docs/castwork.md.
 func castCLI(args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: orvex cast init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result]  (connectors in ~/.castwork/config.json)")
+	usage := errors.New("usage: orvex cast init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result] | approve EXECUTION_ID [NOTE] | reject EXECUTION_ID REASON  (connectors in ~/.castwork/config.json)")
 	if len(args) == 0 {
 		return usage
 	}
@@ -43,17 +43,33 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 		if len(args) != 1 {
 			return usage
 		}
-		return mcpLoop(in, out, []agentTool{codemodeTool(c.Namespaces())}, func(ctx context.Context, name string, raw json.RawMessage) (any, error) {
-			if name != "codemode" {
+		return mcpLoop(in, out, castTools(c.Namespaces()), func(ctx context.Context, name string, raw json.RawMessage) (any, error) {
+			var a struct {
+				Code        string `json:"code"`
+				ExecutionID string `json:"executionId"`
+				Note        string `json:"note"`
+				Reason      string `json:"reason"`
+			}
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return nil, err
+			}
+			var o cast.Outcome
+			switch name {
+			case "codemode":
+				if strings.TrimSpace(a.Code) == "" {
+					return nil, errors.New("codemode takes {code: \"async () => { ... }\"}")
+				}
+				o = c.Codemode(ctx, a.Code)
+			case "approve":
+				o = c.Resume(ctx, a.ExecutionID, true, a.Note)
+			case "reject":
+				if strings.TrimSpace(a.Reason) == "" {
+					return nil, errors.New("reject takes the person's reason")
+				}
+				o = c.Resume(ctx, a.ExecutionID, false, a.Reason)
+			default:
 				return nil, fmt.Errorf("unknown tool %s", name)
 			}
-			var a struct {
-				Code string `json:"code"`
-			}
-			if err := json.Unmarshal(raw, &a); err != nil || strings.TrimSpace(a.Code) == "" {
-				return nil, errors.New("codemode takes {code: \"async () => { ... }\"}")
-			}
-			o := c.Codemode(ctx, a.Code)
 			if o.Status == "error" {
 				// The agent sees the outcome as an error, logs and all.
 				raw, _ := json.Marshal(o)
@@ -61,6 +77,15 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 			}
 			return o, nil
 		}, c.Limits.Timeout+3*time.Minute)
+	case "approve", "reject":
+		if len(args) < 2 || len(args) > 3 || args[0] == "reject" && len(args) != 3 {
+			return usage
+		}
+		note := ""
+		if len(args) == 3 {
+			note = args[2]
+		}
+		return castPrint(out, c.Resume(context.Background(), args[1], args[0] == "approve", note))
 	case "run":
 		if len(args) != 2 {
 			return usage
@@ -74,18 +99,48 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		o := c.Codemode(context.Background(), string(code))
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(o); err != nil {
-			return err
-		}
-		if o.Status != "completed" {
-			return errors.New(o.Error)
-		}
-		return nil
+		return castPrint(out, c.Codemode(context.Background(), string(code)))
 	}
 	return usage
+}
+
+// castPrint prints an outcome; a run that did not complete is an error.
+func castPrint(out io.Writer, o cast.Outcome) error {
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(o); err != nil {
+		return err
+	}
+	switch o.Status {
+	case "completed":
+		return nil
+	case "paused":
+		return fmt.Errorf("paused: %s.%s waits for approval (orvex cast approve %s)", o.Pending.Connector, o.Pending.Method, o.ExecutionID)
+	}
+	return errors.New(o.Error)
+}
+
+// castTools are codemode, and approve and reject for a run paused on a
+// call that waits for a person.
+func castTools(namespaces []string) []agentTool {
+	id := object{"type": "string", "description": "executionId of the paused run"}
+	return []agentTool{
+		codemodeTool(namespaces),
+		{
+			Name: "approve",
+			Description: "Approve the tool call a paused codemode run waits on, once the person has agreed to it, and run the code again: earlier calls answer from the log, the approved call runs. " +
+				"Never approve on your own judgment.",
+			Schema: object{"type": "object", "additionalProperties": false, "required": []string{"executionId"},
+				"properties": object{"executionId": id, "note": object{"type": "string", "description": "what the person said"}}},
+		},
+		{
+			Name:        "reject",
+			Description: "Reject the tool call a paused codemode run waits on and run the code again; the call throws, with the reason, where the code made it.",
+			Schema: object{"type": "object", "additionalProperties": false, "required": []string{"executionId", "reason"},
+				"properties": object{"executionId": id, "reason": object{"type": "string"}}},
+		},
+	}
 }
 
 // codemodeTool is the one tool the agent sees. Its description names the
@@ -103,7 +158,8 @@ func codemodeTool(namespaces []string) agentTool {
 			"To learn the shape of a result, return a sample (the first item, Object.keys, a slice), never the whole data. " +
 			"Call a tool as `await ns.tool({ ...args })`; it returns the tool's result, parsed when it is JSON, and throws on error. " +
 			"Find tools with `await cast.search(\"words\")`, which returns paths and one-line descriptions, and read the types of the tools you use with `await cast.describe(\"ns.tool\")`. " +
-			"console.log lines come back in logs. The sandbox has no network and no files except through these tools.",
+			"console.log lines come back in logs. The sandbox has no network and no files except through these tools. " +
+			"A call that changes data may pause the run for a person's approval; follow the outcome's next.",
 		Schema: object{"type": "object", "additionalProperties": false, "required": []string{"code"},
 			"properties": object{"code": object{"type": "string", "description": "async () => { ... } in TypeScript"}}},
 	}

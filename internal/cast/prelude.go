@@ -41,6 +41,24 @@ globalThis.cast = Object.freeze({
   describe: async (path) => JSON.parse(__cast_meta("describe", String(path ?? ""))),
   peek: async (handle, opts) => JSON.parse(__cast_meta("peek", JSON.stringify({ ...(opts ?? {}), handle: String(handle ?? "") }))),
   load: async (handle) => JSON.parse(__cast_meta("load", String(handle ?? ""))),
+  step: async (name, fn) => {
+    if (typeof fn !== "function") throw new TypeError("cast.step takes a name and a function");
+    const s = JSON.parse(__cast_meta("step", String(name)));
+    if (s.replay) {
+      if (s.error !== undefined) throw new Error(s.error);
+      return s.value;
+    }
+    if (s.untracked) return fn();
+    let value;
+    try {
+      value = await fn();
+    } catch (e) {
+      __cast_meta("step:fail", String(e && e.message !== undefined ? e.message : e));
+      throw e;
+    }
+    __cast_meta("step:end", JSON.stringify(value === undefined ? null : value));
+    return value;
+  },
 });
 `)
 	for _, c := range connectors {

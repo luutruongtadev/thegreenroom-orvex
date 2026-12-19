@@ -237,8 +237,10 @@ def servers(dir):
 def mcp_config(config, dir, orvex, home):
     if config == "direct":
         return {"mcpServers": servers(dir)}, "mcp__fs__*,mcp__db__*"
+    # The direct configuration lets every tool run without asking; so does
+    # this one, or writes would wait for a person who is not there.
     with open(os.path.join(home, "config.json"), "w") as f:
-        json.dump({"mcpServers": servers(dir)}, f)
+        json.dump({"mcpServers": servers(dir), "rules": [{"tool": "*", "decision": "allow"}]}, f)
     env = {"CASTWORK_HOME": home}
     return {"mcpServers": {"cast": {"command": orvex, "args": ["cast", "mcp"], "env": env}}}, "mcp__cast__*"
 

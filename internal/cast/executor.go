@@ -134,6 +134,10 @@ func (q QuickJS) Run(ctx context.Context, code string, host Host, limits Limits)
 		}
 		out, err := host.Call(ctx, a[0].String(), a[1].String(), a[2].String())
 		if err != nil {
+			var a *abort
+			if errors.As(err, &a) {
+				cancel(a.err)
+			}
 			return nil, err
 		}
 		return this.Context().NewString(out), nil
@@ -145,6 +149,10 @@ func (q QuickJS) Run(ctx context.Context, code string, host Host, limits Limits)
 		}
 		out, err := host.Meta(ctx, a[0].String(), a[1].String())
 		if err != nil {
+			var a *abort
+			if errors.As(err, &a) {
+				cancel(a.err)
+			}
 			return nil, err
 		}
 		return this.Context().NewString(out), nil
@@ -182,7 +190,15 @@ var errMemory = errors.New("out of memory")
 
 // stopped names the limit that ended a run, if one did.
 func stopped(ctx context.Context, err error, limits Limits) error {
-	if errors.Is(context.Cause(ctx), errMemory) {
+	var a *abort
+	if errors.As(err, &a) {
+		return a.err
+	}
+	cause := context.Cause(ctx)
+	if cause != nil && !errors.Is(cause, errMemory) && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+		return cause
+	}
+	if errors.Is(cause, errMemory) {
 		return fmt.Errorf("out of memory (limit %d MB)", limits.Memory>>20)
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {

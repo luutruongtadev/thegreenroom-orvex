@@ -314,7 +314,76 @@ Năm bài (trước khi sửa `cast.search`):
 - Castwork mất khoảng 2 lượt đầu để tìm tool và xem mẫu dữ liệu. Sau khi sửa `cast.search`, chạy lại `sales` và `dupkeys` (mỗi bài một lần): `sales` 6 → 4 lượt và 30.955 → 20.348 input token; `dupkeys` 6 → 5 lượt và 37.367 → 31.399 input token.
 - `deps-again` chưa nhanh hơn `deps`: chưa có snippet, Claude làm lại từ đầu. P3 sẽ nhắm vào chỗ này.
 
-### Việc tiếp theo (P2)
+## P2 đã làm
 
-- Duyệt lệnh gọi theo action rules và `destructiveHint`; `paused` → duyệt → replay từ các giá trị đã lưu, không gọi lặp.
-- `cast.step()` cho giá trị không tất định.
+### Luật cho từng lệnh gọi
+
+`~/.castwork/config.json` thêm `rules`. Luật đầu tiên khớp sẽ quyết định, giống action rules của Orvex:
+
+```json
+{
+  "mcpServers": { "fs": { "command": "npx", "args": ["…"] } },
+  "rules": [
+    { "tool": "fs.read_*", "decision": "allow" },
+    {
+      "tool": "db.write_query",
+      "when": "args.query.startsWith('DELETE')",
+      "decision": "deny"
+    },
+    {
+      "tool": "fs.write_file",
+      "when": "args.path.startsWith('/tmp/')",
+      "decision": "allow"
+    },
+    { "tool": "github.*", "decision": "approve" }
+  ]
+}
+```
+
+- `tool` là `connector.tool`, hoặc một tiền tố kết thúc bằng `*`.
+- `when` là điều kiện CEL trên `args`: số nguyên là `int`, số khác là `double`. Điều kiện không tính được thì từ chối (fail closed).
+- `decision`:
+  - `allow`: chạy.
+  - `deny`: lệnh gọi ném lỗi trong code, kèm luật đã chặn.
+  - `approve`: dừng lần chạy, chờ người duyệt.
+- Không có luật nào khớp:
+  - Tool mà server đánh dấu `destructiveHint: true` phải chờ duyệt. Với `server-filesystem` đó là `write_file`, `edit_file`, `move_file`.
+  - Tool khác chạy luôn. MCP coi tool không khai báo gì là có thể thay đổi dữ liệu, nhưng phần lớn server không khai báo hint, nên Castwork chỉ hỏi khi server nói rõ.
+- Không có execution log thì lần chạy không dừng được, nên lệnh gọi cần duyệt bị từ chối.
+
+### Dừng, duyệt, chạy tiếp
+
+1. Code gọi một tool cần duyệt. Lần chạy dừng ngay; code không bắt được việc này. `codemode` trả về:
+   - `status: "paused"`;
+   - `pending`: lệnh gọi, tham số và lý do;
+   - `next`: hướng dẫn cho agent (nói với người dùng lệnh đó làm gì, rồi hỏi).
+2. Người dùng quyết định:
+   - Agent gọi tool `approve` hoặc `reject` với `executionId`.
+   - Hoặc người dùng tự chạy `orvex cast approve ID [ghi chú]` hoặc `orvex cast reject ID lý-do`.
+3. Castwork chạy lại code từ đầu:
+   - Các lệnh gọi trước đó trả kết quả đã lưu, không gọi tool lần nữa.
+   - Lệnh gọi được duyệt chạy thật đúng một lần.
+   - Lệnh gọi bị từ chối ném lỗi kèm lý do, đúng chỗ code gọi nó; code có thể bắt lỗi rồi đi tiếp.
+   - Mỗi lần duyệt chỉ áp dụng cho một lệnh gọi. Lệnh gọi cần duyệt tiếp theo lại dừng lần chạy.
+4. Nếu lần chạy lại gọi khác lần đầu (tool khác, tham số khác hay thứ tự khác), lần chạy dừng với lỗi `replay diverged`, thay vì làm theo một hướng khác với cái người dùng đã duyệt.
+
+`cast.step(name, fn)` ghi lại giá trị `fn` trả về. Khi chạy lại, step trả giá trị đã ghi mà không chạy `fn`, kể cả các lệnh gọi tool bên trong nó. Dùng step cho giá trị đổi giữa các lần chạy: `Date.now()`, `Math.random()`, ID mới. Step lỗi thì khi chạy lại ném lại đúng lỗi đó. Đừng chạy nhiều step song song: thứ tự ghi sẽ lẫn.
+
+Ai duyệt:
+
+- `orvex cast init` thêm `mcp__castwork__approve` vào `permissions.ask` trong settings của Claude Code. Claude Code luôn hỏi người dùng trước khi agent gọi `approve`, kể cả khi `mcp__castwork__*` đã được allow; thứ tự là deny, rồi ask, rồi allow. Luật `ask` vẫn hỏi cả ở chế độ `bypassPermissions`. Trong `claude -p` không có ai trả lời nên lệnh `approve` bị từ chối; khi đó duyệt bằng `orvex cast approve` (xem tài liệu permissions của Claude Code).
+- Mô tả tool `approve` dặn agent không tự duyệt. Lần thử với Claude Code (`claude -p`, chỉ allow `codemode`): Claude dừng lại, giải thích `fs.write_file` sẽ ghi gì và vì sao cần duyệt, rồi hỏi người dùng. Sau `orvex cast approve`, file được ghi một lần.
+- Codex không có luật `ask` cho từng tool MCP. Ở Codex nên duyệt bằng `orvex cast approve`.
+
+Lưu trữ: bảng `calls` có thêm `decision` (`pending`, `approved`, `rejected`, `denied`), `reason`, `note` (lời người duyệt), `span` (số lệnh gọi bên trong một step) và `done`. `orvex cast show ID` cho xem cả phần này.
+
+Benchmark cho Castwork một luật `"*": allow`, vì cấu hình gọi trực tiếp cũng cho mọi tool chạy mà không hỏi.
+
+### Chưa làm trong P2
+
+- Hỏi người dùng ngay trong lệnh gọi bằng MCP elicitation, thay cho tool `approve`. Cần vòng MCP xử lý được request hai chiều.
+- Ngân sách (số lệnh gọi, thời gian) theo cấu hình, và chạy trong một bước của flow Dev Kit để dùng luật action của bước đó.
+
+### Việc tiếp theo (P3)
+
+- Snippet miner: vân tay, gom cụm, tham số hóa, test replay từ execution log, `orvex cast snippets review`, `cast.run()`.

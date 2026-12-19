@@ -26,7 +26,7 @@ func TestCastMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 3 || !strings.Contains(lines[0], `"name":"codemode"`) || !strings.Contains(lines[0], "Namespaces: none configured") {
+	if len(lines) != 3 || !strings.Contains(lines[0], `"name":"codemode"`) || !strings.Contains(lines[0], "Namespaces: none configured") || !strings.Contains(lines[0], `"name":"approve"`) || !strings.Contains(lines[0], `"name":"reject"`) {
 		t.Fatal(lines)
 	}
 	var call struct {
@@ -65,6 +65,13 @@ func TestCastInit(t *testing.T) {
 	t.Setenv("CASTWORK_HOME", filepath.Join(dir, "castwork"))
 	t.Setenv("CASTWORK_CONFIG", "")
 	t.Setenv("CODEX_HOME", filepath.Join(dir, "codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, "claude"))
+	if err := os.MkdirAll(filepath.Join(dir, "claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "claude", "settings.json"), []byte(`{"model":"x","permissions":{"allow":["mcp__castwork__*"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", dir) // neither claude nor codex
 	wd, _ := os.Getwd()
 	if err := os.Chdir(dir); err != nil {
@@ -87,6 +94,15 @@ func TestCastInit(t *testing.T) {
 	// The second init changes nothing.
 	if !strings.Contains(out.String(), "keep connector my_db") || !strings.Contains(out.String(), "keep castwork in") || !strings.Contains(out.String(), "keep the Castwork section of AGENTS.md") || !strings.Contains(out.String(), "claude mcp add --scope user castwork -- ") {
 		t.Fatal(out.String())
+	}
+	if !strings.Contains(out.String(), "keep mcp__castwork__approve in permissions.ask") {
+		t.Fatal(out.String())
+	}
+	settings, err := os.ReadFile(filepath.Join(dir, "claude", "settings.json"))
+	if err != nil || !strings.Contains(string(settings), `"ask": [
+      "mcp__castwork__approve"
+    ]`) || !strings.Contains(string(settings), `"model": "x"`) || !strings.Contains(string(settings), `"mcp__castwork__*"`) {
+		t.Fatal(string(settings), err)
 	}
 	cfg, err := os.ReadFile(filepath.Join(dir, "castwork", "config.json"))
 	if err != nil || !strings.Contains(string(cfg), `"my_db"`) || strings.Contains(string(cfg), "web") {

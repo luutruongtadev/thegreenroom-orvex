@@ -77,6 +77,9 @@ func castInit(args []string, out io.Writer) error {
 			if err := castClaude(exe, *scope, *dry, out, say); err != nil {
 				return err
 			}
+			if err := castClaudeAsk(*scope, *dry, say); err != nil {
+				return err
+			}
 			if *guide {
 				if err := castGuideFile("CLAUDE.md", *dry, say); err != nil {
 					return err
@@ -222,6 +225,63 @@ func castClaude(exe, scope string, dry bool, out io.Writer, say func(string, ...
 		return fmt.Errorf("claude %s: %w", shellJoin(args), err)
 	}
 	say("add castwork to Claude Code (%s scope)", scope)
+	return nil
+}
+
+// castClaudeAsk makes Claude Code ask the person before the agent calls
+// approve, whatever other rules allow: approving is the person's call.
+func castClaudeAsk(scope string, dry bool, say func(string, ...any)) error {
+	var path string
+	switch scope {
+	case "user":
+		dir := os.Getenv("CLAUDE_CONFIG_DIR")
+		if dir == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			dir = filepath.Join(home, ".claude")
+		}
+		path = filepath.Join(dir, "settings.json")
+	case "project":
+		path = filepath.Join(".claude", "settings.json")
+	default:
+		path = filepath.Join(".claude", "settings.local.json")
+	}
+	const rule = "mcp__castwork__approve"
+	settings := map[string]any{}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if err := json.Unmarshal(data, &settings); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	perms, _ := settings["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+	}
+	ask, _ := perms["ask"].([]any)
+	for _, r := range ask {
+		if r == rule {
+			say("keep %s in permissions.ask of %s", rule, path)
+			return nil
+		}
+	}
+	perms["ask"], settings["permissions"] = append(ask, rule), perms
+	if dry {
+		say("add %s to permissions.ask of %s", rule, path)
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, _ = json.MarshalIndent(settings, "", "  ")
+	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	say("add %s to permissions.ask of %s, so Claude Code asks you before a paused call runs", rule, path)
 	return nil
 }
 
