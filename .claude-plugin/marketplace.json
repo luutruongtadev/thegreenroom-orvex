@@ -8,6 +8,10 @@
     {
       "name": "orvex",
       "source": "./plugin"
+    },
+    {
+      "name": "castwork",
+      "source": "./castwork-plugin"
     }
   ]
 }
