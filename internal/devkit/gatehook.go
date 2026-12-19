@@ -24,6 +24,18 @@ type GateRequest struct {
 	Tool      string         `json:"tool"`
 	Args      map[string]any `json:"args"`
 	ToolUseID string         `json:"toolUseId,omitempty"`
+	// Mode is Claude Code's permission_mode. Some modes show no dialog.
+	Mode string `json:"mode,omitempty"`
+}
+
+// Unattended reports whether Claude Code answers "ask" without a person in
+// this permission mode, so a hook asking for approval reaches nobody.
+func Unattended(mode string) bool {
+	switch mode {
+	case "auto", "dontAsk", "bypassPermissions":
+		return true
+	}
+	return false
 }
 
 // GateAnswer is the decision returned to the hook.

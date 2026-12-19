@@ -38,6 +38,10 @@ case "$(uname -s)" in
     suffix=.exe
     cpu=${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$cpu}}
     if command -v cygpath >/dev/null; then root=$(cygpath -u "$root"); fi
+    # MSYS turns modes into Windows ACLs. When it maps the file owner to
+    # another SID (an Administrators default owner, Microsoft or Entra
+    # accounts), a private mode locks this shell out of its own cache.
+    umask 022
     ;;
   *) fail "Requires macOS, Linux or Git Bash on Windows." ;;
 esac
@@ -66,9 +70,23 @@ valid() {
   [ "${hash%% *}" = "$expected" ]
 }
 
+# Give the cache the ACL Windows would: inherited from the profile folder.
+reset_acl() {
+  if [ "$os" = windows ] && command -v icacls >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset /T /Q >/dev/null 2>&1 || true
+  fi
+}
+
 install_native() (
   mkdir -p "$dir" || exit 1
-  tmp=$(mktemp -d "$dir/.install.XXXXXX") || exit 1
+  reset_acl "$dir"
+  if [ "$os" = windows ]; then
+    # mktemp -d always creates mode 700.
+    tmp="$dir/.install.$$"
+    rm -rf "$tmp" && mkdir "$tmp" || exit 1
+  else
+    tmp=$(mktemp -d "$dir/.install.XXXXXX") || exit 1
+  fi
   lock="$dir/.lock"
   cleanup() {
     if [ -f "$lock" ] && [ "$(cat "$lock")" = "$$" ]; then rm -f "$lock"; fi
@@ -91,12 +109,16 @@ install_native() (
     sleep 1
   done
   if valid "$bin"; then exit 0; fi
-  url="https://github.com/luutruongtadev/thegreenroom-orvex/releases/download/devkit-v$version/$asset.gz"
+  url="https://github.com/luutruongtadev/thegreenroom-orvex/releases/download/orvex-v$version/$asset.gz"
   echo "Orvex: downloading $asset v$version" >&2
   curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 60 --retry 2 -o "$tmp/download.gz" "$url" || exit 1
   gzip -dc "$tmp/download.gz" > "$tmp/native$suffix" || exit 1
   valid "$tmp/native$suffix" || fail "SHA-256 mismatch for $asset. Refusing to execute."
-  chmod 700 "$tmp/native$suffix" && mv -f "$tmp/native$suffix" "$bin"
+  mode=700
+  if [ "$os" = windows ]; then mode=755; fi
+  chmod "$mode" "$tmp/native$suffix" || exit 1
+  mv -f "$tmp/native$suffix" "$bin" || exit 1
+  reset_acl "$bin"
 )
 
 if ! valid "$bin"; then

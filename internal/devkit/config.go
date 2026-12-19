@@ -39,6 +39,13 @@ type Config struct {
 
 // Step is what runs for one flow step.
 type Step struct {
+	Contract   Contract       `yaml:"contract"`
+	Quorum     int            `yaml:"quorum"`
+	Judge      string         `yaml:"judge"`
+	Outcome    string         `yaml:"outcome"`
+	Agents     []SessionAgent `yaml:"agents"`
+	Execution  string         `yaml:"execution"`
+	Completion string         `yaml:"completion"`
 	// Worktree names the git worktree the step works in, so steps that run
 	// side by side do not share files. Empty means the run's own worktree.
 	// Each name is a branch orvex/<run>-<name> cut from the project's HEAD.
@@ -87,6 +94,9 @@ type Step struct {
 	// Without, it is true when Run exits 0, and a failing exit is then an
 	// answer for the flow to route on instead of an error of the job.
 	Ok string `yaml:"ok"`
+	// Attempt opts a session merge gate into routing clean test failures.
+	// It names the integer output for this visit, counted by the engine.
+	Attempt string `yaml:"attempt"`
 	// Capture names a string result that receives the end of the output.
 	Capture string `yaml:"capture"`
 }
@@ -142,7 +152,8 @@ func Load(dir string) (*Config, error) {
 	return c, nil
 }
 
-func readConfig(path string) (*Config, error) {
+func readConfig(path string) (*Config, error) { return readBindings(path, false) }
+func readBindings(path string, session bool) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -154,11 +165,33 @@ func readConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	for name, step := range c.Steps {
-		if err := validateStep(path, name, step); err != nil {
+		if err := validateBinding(path, name, step, session); err != nil {
 			return nil, err
 		}
 	}
 	return &c, nil
+}
+
+func validateBinding(path, name string, s Step, session bool) error {
+	if !session && (s.Contract.Enabled() || s.Outcome != "" || s.Judge != "" || s.Quorum != 0) {
+		return fmt.Errorf("%s requires plugin mode", name)
+	}
+	if err := s.Contract.Validate(); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if s.Agents != nil || s.Quorum != 0 || s.Judge != "" || s.Execution != "" || s.Completion != "" {
+		if !session || len(s.Agents) == 0 {
+			return fmt.Errorf("%s: %s requires nonempty agents in plugin mode", path, name)
+		}
+		return nil
+	}
+	if session && s.Contract.Enabled() && s.Run == "" && len(s.Merge) == 0 && s.Promote == "" {
+		s.Run = "false"
+	}
+	if session && len(s.Merge) == 0 && s.Attempt != "" && s.Ok != "" && (s.Until != "" || len(s.Contract.Checks) > 0) {
+		s.Attempt = ""
+	}
+	return validateStep(path, name, s)
 }
 
 func validateStep(where, name string, s Step) error {
@@ -191,6 +224,9 @@ func validateStep(where, name string, s Step) error {
 	if len(s.Merge) > 0 && s.Worktree == "" {
 		return fmt.Errorf("%s: step %s: merge needs a worktree of its own to merge into", where, name)
 	}
+	if s.Attempt != "" && (len(s.Merge) == 0 || s.Until == "" || s.Ok == "" || s.Attempt == s.Ok || s.Attempt == s.Capture) {
+		return fmt.Errorf("%s: step %s: attempt requires merge, until, ok and a distinct output", where, name)
+	}
 	if s.Rounds < 0 || s.Rounds > 20 || (s.Rounds > 1 && s.Until == "") {
 		return fmt.Errorf("%s: step %s: rounds needs until and must be 1 to 20", where, name)
 	}
@@ -199,7 +235,8 @@ func validateStep(where, name string, s Step) error {
 
 // bpmnSteps reads the commands drawn into a BPMN file: the property
 // orvex.dev on a service task holds its Step, as YAML or JSON.
-func bpmnSteps(path string) (map[string]Step, error) {
+func bpmnSteps(path string) (map[string]Step, error) { return embeddedSteps(path, false) }
+func embeddedSteps(path string, session bool) (map[string]Step, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -244,7 +281,7 @@ func bpmnSteps(path string) (map[string]Step, error) {
 				if err := dec.Decode(&step); err != nil {
 					return nil, fmt.Errorf("%s: step %s: orvex.dev: %w", path, task, err)
 				}
-				if err := validateStep(path, task, step); err != nil {
+				if err := validateBinding(path, task, step, session); err != nil {
 					return nil, err
 				}
 				if _, dup := steps[task]; dup {

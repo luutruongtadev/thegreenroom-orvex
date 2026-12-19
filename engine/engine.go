@@ -34,6 +34,7 @@ var backfill string
 var ErrConflict = errors.New("stale revision, duplicate business key or invalid transition")
 
 type Engine struct {
+	programs programCache
 	db       *pgxpool.Pool
 	policies map[string]Policy
 	// ready is closed after each committed transition to wake long polls.
@@ -259,6 +260,23 @@ func (e *Engine) History(ctx context.Context, tenant, id string) ([]Instance, er
 }
 
 func (e *Engine) Start(ctx context.Context, tenant string, r StartRequest) (Instance, error) {
+	return e.start(ctx, tenant, r, "", "")
+}
+
+// StartOnce returns the original instance ID on an identical retried command.
+func (e *Engine) StartOnce(ctx context.Context, tenant, requestKey string, r StartRequest) (string, error) {
+	if len(requestKey) == 0 || len(requestKey) > 256 || r.Version <= 0 {
+		return "", fmt.Errorf("request key and pinned version required")
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return "", err
+	}
+	i, err := e.start(ctx, tenant, r, requestKey, fmt.Sprintf("%x", sha256.Sum256(raw)))
+	return i.ID, err
+}
+
+func (e *Engine) start(ctx context.Context, tenant string, r StartRequest, requestKey, digest string) (Instance, error) {
 	if r.BusinessKey == "" {
 		return Instance{}, fmt.Errorf("businessKey required")
 	}
@@ -267,7 +285,7 @@ func (e *Engine) Start(ctx context.Context, tenant string, r StartRequest) (Inst
 		return Instance{}, err
 	}
 	i := Instance{Deployment: r.Deployment, ID: hex.EncodeToString(key), BusinessKey: r.BusinessKey, Variables: map[string]any{}}
-	return e.change(ctx, tenant, i, "start", Command{Output: r.Variables})
+	return e.transition(ctx, tenant, i, "start", Command{Output: r.Variables}, requestKey, digest)
 }
 func (e *Engine) Complete(ctx context.Context, tenant, id string, c Command) (Instance, error) {
 	return e.change(ctx, tenant, Instance{ID: id}, "complete", c)
@@ -294,9 +312,29 @@ func (e *Engine) Cancel(ctx context.Context, tenant, id string, revision int64) 
 }
 
 func (e *Engine) change(ctx context.Context, tenant string, i Instance, action string, c Command) (Instance, error) {
+	return e.transition(ctx, tenant, i, action, c, "", "")
+}
+
+func (e *Engine) transition(ctx context.Context, tenant string, i Instance, action string, c Command, requestKey, digest string) (Instance, error) {
 	ctx, span := otel.Tracer("orvex").Start(ctx, "engine."+action)
 	defer span.End()
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
+		if requestKey != "" {
+			inserted, err := tx.Exec(ctx, "INSERT INTO orvex_start_receipts(tenant,request_key,digest,instance_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", tenant, requestKey, digest, i.ID)
+			if err != nil {
+				return err
+			}
+			if inserted.RowsAffected() == 0 {
+				var original string
+				if err := tx.QueryRow(ctx, "SELECT digest,instance_id FROM orvex_start_receipts WHERE tenant=$1 AND request_key=$2", tenant, requestKey).Scan(&original, &i.ID); err != nil {
+					return err
+				}
+				if original != digest {
+					return ErrConflict
+				}
+				return gate(ctx, tx, tenant, "receipt")
+			}
+		}
 		if err := gate(ctx, tx, tenant, action); err != nil {
 			return err
 		}
@@ -446,17 +484,17 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			if action == "timeout" && (i.Deadline == nil || now.Before(*i.Deadline)) {
 				return ErrConflict
 			}
+			p, err := e.programs.get(d)
+			if err != nil {
+				return err
+			}
 			if policy, ok := e.policies[tenant]; ok && action == "start" {
-				p, err := d.program()
-				if err != nil {
-					return err
-				}
 				if err = policy.check(p); err != nil {
 					return err
 				}
 			}
 			moved = true
-			if err := i.advance(ctx, d, c.Output, now); err != nil {
+			if err := i.advanceProgram(ctx, p, c.Output, now); err != nil {
 				return err
 			}
 		}

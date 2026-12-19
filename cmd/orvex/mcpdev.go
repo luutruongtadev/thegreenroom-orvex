@@ -105,6 +105,16 @@ func serveDevMCP(in io.Reader, out io.Writer, claude bool) error {
 				return callTool(ctx, base, name, args)
 			}
 		}
+		if name == "orvex_flow_plan" || name == "orvex_dry_run" {
+			if claude {
+				_, clean, e := takeTicket(name, args, toolUseID(ctx))
+				if e != nil {
+					return nil, e
+				}
+				args = clean
+			}
+			return d.flow(ctx, name, args, sessionIdentity{})
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -116,7 +126,7 @@ func serveDevMCP(in io.Reader, out io.Writer, claude bool) error {
 		who := sessionIdentity{Owner: "stdio"}
 		if claude {
 			var err error
-			who, args, err = takeTicket(name, args)
+			who, args, err = takeTicket(name, args, toolUseID(ctx))
 			if err != nil {
 				return nil, err
 			}

@@ -2,6 +2,8 @@
 
 **v0.1.0 Public Alpha** · [Website & demo](https://orvex-alpha.t-l-u-5104.chatgpt.site) · [English quickstart](docs/public-alpha.md) · [Release notes](RELEASE_NOTES.md) · [Benchmark data](docs/results/alpha-load.json)
 
+[Spring Boot 0.2.0 & ERP quickstart](docs/integration-guide.md) · [React SDK](sdk/react/README.md) · [Performance & Reliability Lab](docs/engine-lab.md)
+
 **[Orvex Dev Kit cho Claude Code](docs/claude-plugin.md)** · Chạy flow BPMN, YAML hoặc JSON ngay trong phiên Claude Code. Claude làm việc trên từng nhánh, Orvex giữ trạng thái và kiểm tra điều kiện trước khi gộp. [Chế độ headless cho CI](docs/dev-kit.md).
 
 ```text
@@ -22,7 +24,7 @@ Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.
 
 Mở [demo Operations](http://127.0.0.1:8788/?tenant=demo). Playground dùng dữ liệu mẫu, bỏ xác thực và lưu output để debug. [Hướng dẫn và giới hạn](docs/alpha.md).
 
-**Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
+**Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [Spring Boot Starter](docs/spring-boot.md) · [Spring 0.2.0 và JUnit](docs/spring-roadmap.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
 
 [Verify Dashboard](docs/screenshots/verify.png) · [Migration Analyzer](docs/screenshots/migration.png) · [Deployment Management](docs/screenshots/release.png)
 

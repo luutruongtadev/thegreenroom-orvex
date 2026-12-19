@@ -1183,4 +1183,13 @@ function Inbox() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const ERP = lazy(() => import("./ERP"));
+createRoot(document.getElementById("root")!).render(
+  location.pathname === "/erp" ? (
+    <Suspense fallback={<p>Loading…</p>}>
+      <ERP />
+    </Suspense>
+  ) : (
+    <App />
+  ),
+);

@@ -1,0 +1,12 @@
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:orvex:spring">
+ <process id="Order" isExecutable="true">
+  <startEvent id="Start"/>
+  <serviceTask id="Charge">
+   <extensionElements><zeebe:taskDefinition type="charge" retries="3"/></extensionElements>
+  </serviceTask>
+  <endEvent id="End"/>
+  <sequenceFlow id="a" sourceRef="Start" targetRef="Charge"/>
+  <sequenceFlow id="b" sourceRef="Charge" targetRef="End"/>
+ </process>
+</definitions>

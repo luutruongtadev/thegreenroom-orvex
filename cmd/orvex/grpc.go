@@ -163,11 +163,7 @@ func job(tenant string, c engine.Claim) (*workerpb.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	key := tenant + "/" + c.ID + "/" + c.Step
-	if n := c.Visit(); n > 1 {
-		// A step the flow looped back to is a new effect.
-		key += "/" + strconv.Itoa(n)
-	}
+	key := jobKey(tenant, c)
 	return &workerpb.Job{
 		InstanceId: c.ID, Step: c.Step, Revision: c.Revision, Lease: c.Lease,
 		Expires: timestamppb.New(c.Expires), Worker: c.Worker,
@@ -376,4 +372,13 @@ func fromStruct(s *structpb.Struct) (map[string]any, error) {
 		return nil, fmt.Errorf("output: %w", err)
 	}
 	return out, nil
+}
+
+func jobKey(tenant string, c engine.Claim) string {
+	key := tenant + "/" + c.ID + "/" + c.Step
+	if n := c.Visit(); n > 1 {
+		// A step the flow looped back to is a new effect.
+		key += "/" + strconv.Itoa(n)
+	}
+	return key
 }

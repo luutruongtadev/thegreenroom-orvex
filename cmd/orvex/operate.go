@@ -13,14 +13,14 @@ import (
 var frontend embed.FS
 
 func assets(router *gin.Engine) {
-	for _, path := range []string{"/", "/inbox", "/embed", "/modeler", "/verify", "/deployments"} {
+	for _, path := range []string{"/", "/inbox", "/embed", "/modeler", "/verify", "/deployments", "/erp"} {
 		router.GET(path, func(c *gin.Context) {
 			index, err := frontend.ReadFile("web/index.html")
 			if err != nil {
 				c.String(503, "Run npm ci, npm run build and rebuild Orvex.")
 				return
 			}
-			if c.Request.URL.Path == "/modeler" {
+			if c.Request.URL.Path == "/modeler" || c.Query("embedded") == "1" || c.Request.URL.Path == "/erp" {
 				c.Header("Content-Security-Policy", "frame-ancestors 'self'")
 			}
 			c.Header("Cache-Control", "no-cache")

@@ -44,14 +44,30 @@ test "$("$launcher" dev hook --session)" = 'dev hook --session'
 test "$(wc -l < "$tmp/requests")" -eq 1
 export SYSTEM=Darwin CPU=arm64 EXPECTED_DB=dedicated ORVEX_PLUGIN_DATABASE_URL=dedicated
 test "$("$launcher" mcp)" = mcp
-grep -q '/orvex-darwin-arm64.gz$' "$tmp/requests"
+grep -Fq "/download/orvex-v$(cat plugin/BINARY_VERSION)/orvex-darwin-arm64.gz" "$tmp/requests"
 export CPU=x86_64
 "$launcher" mcp >/dev/null
 export SYSTEM=Linux CPU=aarch64
 "$launcher" mcp >/dev/null
 test "$(wc -l < "$tmp/requests")" -eq 4
 export SYSTEM=MINGW64_NT PROCESSOR_ARCHITECTURE=AMD64
+cat > "$tmp/tools/cygpath" <<'SH'
+#!/bin/sh
+echo "$2"
+SH
+cat > "$tmp/tools/icacls" <<'SH'
+#!/bin/sh
+echo "$MSYS2_ARG_CONV_EXCL $*" >> "$TEST_DIR/icacls"
+SH
+chmod +x "$tmp/tools/cygpath" "$tmp/tools/icacls"
 "$launcher" mcp >/dev/null
+# Windows: no private modes, and the cache gets its inherited ACL back.
+grep -q '^\* .*/bin/[0-9.]* /reset /T /Q$' "$TEST_DIR/icacls"
+grep -q '^\* .*/orvex-windows-amd64.exe /reset /T /Q$' "$TEST_DIR/icacls"
+for bin in "$CLAUDE_PLUGIN_DATA"/bin/*/orvex-windows-amd64.exe; do
+  test "$(stat -c %a "$bin" 2>/dev/null || stat -f %Lp "$bin")" = 755
+done
+rm -f "$tmp/tools/cygpath" "$tmp/tools/icacls"
 export PROCESSOR_ARCHITECTURE=ARM64
 "$launcher" mcp >/dev/null
 test "$(wc -l < "$tmp/requests")" -eq 6

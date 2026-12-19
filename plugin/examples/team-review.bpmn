@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions expressionLanguage="cel" xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+ xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+ xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+ xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:orvex:devkit">
+  <bpmn:process id="TeamReview" isExecutable="true">
+    <bpmn:extensionElements><zeebe:properties>
+          <zeebe:property name="orvex.variables" value='{"task": "string", "correct": "bool", "safe": "bool", "findings": "string", "risks": "string"}'/>
+    </zeebe:properties></bpmn:extensionElements>
+    <bpmn:startEvent id="Start"/>
+    <bpmn:serviceTask id="Inspect" name="Review independently">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="claude-session" retries="1"/>
+        <zeebe:ioMapping>
+          <zeebe:input source="task" target="task"/>
+          <zeebe:output source="correct" target="correct"/>
+          <zeebe:output source="safe" target="safe"/>
+          <zeebe:output source="findings" target="findings"/>
+          <zeebe:output source="risks" target="risks"/>
+        </zeebe:ioMapping>
+        <zeebe:properties>
+          <zeebe:property name="orvex.dev" value='{"execution": "parallel", "completion": "all", "agents": [{"role": "correctness", "prompt": "Review correctness against the requested scope. Report concrete evidence and gaps.", "results": ["correct", "findings"]}, {"role": "risk", "prompt": "Review security and regression risks independently. Include release risks and rollback readiness when applicable.", "results": ["safe", "risks"]}]}'/>
+          <zeebe:property name="orvex.results" value='{"correct": "bool", "safe": "bool", "findings": "string", "risks": "string"}'/>
+          <zeebe:property name="orvex.actions" value='[{"tool": "Read", "decision": "allow"}, {"tool": "Glob", "decision": "allow"}, {"tool": "Grep", "decision": "allow"}, {"tool": "*", "decision": "deny"}]'/>
+        </zeebe:properties>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Verdict" default="Blocked"/>
+    <bpmn:endEvent id="Ready" name="Ready"/>
+    <bpmn:endEvent id="NeedsWork" name="Needs changes"/>
+    <bpmn:sequenceFlow id="Begin" sourceRef="Start" targetRef="Inspect"/>
+    <bpmn:sequenceFlow id="Collect" sourceRef="Inspect" targetRef="Verdict"/>
+    <bpmn:sequenceFlow id="Pass" sourceRef="Verdict" targetRef="Ready"><bpmn:conditionExpression>correct &amp;&amp; safe</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Blocked" sourceRef="Verdict" targetRef="NeedsWork"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram">
+    <bpmndi:BPMNPlane id="Plane" bpmnElement="TeamReview">
+      <bpmndi:BPMNShape id="Start_di" bpmnElement="Start"><dc:Bounds x="32" y="102" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Inspect_di" bpmnElement="Inspect"><dc:Bounds x="130" y="80" width="120" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Verdict_di" bpmnElement="Verdict"><dc:Bounds x="325" y="95" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ready_di" bpmnElement="Ready"><dc:Bounds x="642" y="102" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="NeedsWork_di" bpmnElement="NeedsWork"><dc:Bounds x="332" y="242" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Begin_di" bpmnElement="Begin"><di:waypoint x="68" y="120"/><di:waypoint x="130" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Collect_di" bpmnElement="Collect"><di:waypoint x="250" y="120"/><di:waypoint x="325" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Pass_di" bpmnElement="Pass"><di:waypoint x="375" y="120"/><di:waypoint x="642" y="120"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Blocked_di" bpmnElement="Blocked"><di:waypoint x="350" y="145"/><di:waypoint x="350" y="242"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

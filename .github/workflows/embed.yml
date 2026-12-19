@@ -1,0 +1,28 @@
+name: React Embed
+on:
+  push:
+    branches: [main, codex/performance-lab]
+    paths: ["sdk/react/**", "frontend/**", ".github/workflows/embed.yml"]
+  pull_request:
+    paths: ["sdk/react/**", "frontend/**", ".github/workflows/embed.yml"]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run build && npm test
+      - run: npm pack ./sdk/react && node --test sdk/react/sdk.test.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: orvex-react
+          path: orvex-react-*.tgz
+          if-no-files-found: error

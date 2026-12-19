@@ -1,0 +1,22 @@
+{
+  "name": "@orvex/react",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc index.tsx --declaration --outDir dist --target es2022 --module esnext --moduleResolution bundler --jsx react-jsx --strict --skipLibCheck",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  }
+}

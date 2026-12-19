@@ -211,6 +211,10 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 	if err != nil {
 		return err
 	}
+	return i.advanceProgram(ctx, p, output, now)
+}
+func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output map[string]any, now time.Time) error {
+	var err error
 	if i.Branches == nil {
 		i.Branches = verify.Branches{}
 	}

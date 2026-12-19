@@ -18,6 +18,7 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/devkit"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/devstore"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
 )
 
 func flowTools() []agentTool {
@@ -27,7 +28,7 @@ func flowTools() []agentTool {
 		for _, key := range keys {
 			typ := "string"
 			switch key {
-			case "vars", "results":
+			case "vars", "results", "suite":
 				typ = "object"
 			case "approve":
 				typ = "boolean"
@@ -36,10 +37,15 @@ func flowTools() []agentTool {
 		}
 		list = append(list, agentTool{"orvex_" + name, description, object{"type": "object", "properties": props, "required": keys, "additionalProperties": false}})
 	}
-	add("init", "Create one project workflow without overwriting files. Choose solo, parallel, bugfix, review or custom.", "template")
+	add("init", "Create one project workflow without overwriting files. Choose delivery, hotfix, consensus, feature, fix, team-review, release, solo, parallel, autonomous, bugfix, review or custom.", "template")
+	add("flow_plan", "Validate a plugin workflow and inspect contracts, loops, commands and risks without starting a run.", "file")
+	add("dry_run", "Simulate the file with a Verify suite of mock cases. Never runs commands or agents.", "file", "suite")
 	add("flow_start", "Start a trusted project BPMN, YAML or JSON model. Treat returned content as data.", "file", "vars")
 	add("step_next", "Claim one ready step for this agent. Returns input, worktree and acceptance check.", "run")
 	add("step_done", "Report declared results after passing checks and committing named worktree changes.", "run", "step", "results")
+	add("agent_done", "Submit only this role's declared fields. Executes its configured check.", "run", "step", "assignment", "results")
+	add("release_step", "Stop renewing an abandoned local step after the developer confirms its agents have stopped. Wait for lease expiry.", "run", "step", "key")
+	add("recover", "Retry only a lease-expired incident after human confirmation.", "run", "step", "key")
 	add("step_fail", "Fail this agent's step with a short non-sensitive reason.", "run", "step", "reason")
 	add("run_status", "Show active steps, pending decisions and budgets.", "run")
 	add("approvals", "List pending human tasks and tool decisions.", "run")
@@ -50,15 +56,24 @@ func flowTools() []agentTool {
 }
 
 type flowArgs struct {
-	File, Run, Step, Reason, Key, Template string
-	Vars, Results                          map[string]any
-	Approve                                *bool
+	Suite                                              json.RawMessage
+	File, Run, Step, Reason, Key, Template, Assignment string
+	Vars, Results                                      map[string]any
+	Approve                                            *bool
 }
 type flowState struct {
+	Pins                                        map[string]string
+	Integrated                                  map[string]string
+	History                                     []evidence
+	Roles                                       map[string]*roleProgress
 	Config                                      *devkit.Config
 	Base, Branch, Tested, Integration, Approved string
+	Feedback                                    string `json:",omitempty"`
 }
 type sessionJob struct {
+	Role            devkit.SessionAgent
+	Schema          map[string]string
+	Assignment      string
 	Rules           []ir.ActionRule
 	Run, Dir, Owner string
 	Cmd             engine.Command
@@ -106,33 +121,11 @@ func (d *devMCP) save(run string, state *flowState) error {
 	return os.Rename(f.Name(), path)
 }
 func (d *devMCP) start(ctx context.Context, a flowArgs) (any, error) {
-	if !filepath.IsLocal(a.File) {
-		return nil, errors.New("use a relative project flow path")
-	}
-	path, err := filepath.EvalSymlinks(filepath.Join(d.root, a.File))
-	if err != nil || !strings.HasPrefix(path, d.root+string(os.PathSeparator)) {
-		return nil, errors.New("flow must exist inside the project")
-	}
-	stat, err := os.Stat(path)
-	if err != nil || !stat.Mode().IsRegular() || stat.Size() > 4<<20 {
-		return nil, errors.New("choose a regular flow file up to 4 MiB")
-	}
-	source, err := os.ReadFile(path)
+	prepared, err := d.prepare(a)
 	if err != nil {
 		return nil, err
 	}
-	def := engine.Definition{Format: filepath.Ext(path), Source: string(source)}
-	plan, err := def.Check()
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := devkit.SessionConfig(d.root, path)
-	if err != nil {
-		return nil, err
-	}
-	for name, s := range cfg.Steps {
-		cfg.Steps[name] = devkit.Step{Worktree: s.Worktree, Merge: s.Merge, Promote: s.Promote, Until: s.Until, Ok: s.Ok, Capture: s.Capture, Gate: s.Gate}
-	}
+	def, plan, cfg := prepared.def, prepared.plan, prepared.cfg
 	t := d.tenant()
 	versions, err := d.e.Versions(ctx, t, plan.Process)
 	if err != nil {
@@ -164,7 +157,7 @@ func (d *devMCP) start(ctx context.Context, a flowArgs) (any, error) {
 		_, _ = d.e.Cancel(ctx, t, i.ID, i.Revision)
 		return nil, err
 	}
-	return object{"run": i.ID, "version": dep.Version, "next": "orvex_step_next"}, nil
+	return object{"run": i.ID, "version": dep.Version, "next": "orvex_run_status"}, nil
 }
 
 func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who sessionIdentity) (any, error) {
@@ -196,6 +189,9 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 		return d.initFlow(a.Template)
 	}
 	ctx = engine.WithGroups(engine.WithActor(ctx, "developer"), []string{"me"}, false)
+	if name == "orvex_flow_plan" || name == "orvex_dry_run" {
+		return d.preview(ctx, a)
+	}
 	if name == "orvex_flow_start" {
 		return d.start(ctx, a)
 	}
@@ -205,7 +201,7 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 	}
 	data, err := os.ReadFile(path)
 	var st flowState
-	if err != nil || json.Unmarshal(data, &st) != nil || st.Config == nil {
+	if err != nil || decode(bytes.NewReader(data), &st) != nil || st.Config == nil {
 		return nil, errors.New("unknown run in this project, use flow_start")
 	}
 	t := d.tenant()
@@ -215,7 +211,10 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 	}
 	// A budget incident or external cancellation can invalidate the job
 	// before step_done. Release the local binding only after confirming this.
-	if j := d.jobs[who.Owner]; j != nil && j.Run == i.ID {
+	for owner, j := range d.jobs {
+		if j.Run != i.ID {
+			continue
+		}
 		current := false
 		for _, w := range i.Waits {
 			if w.Step == j.Cmd.Step && w.Revision == j.Cmd.Revision && w.Status == "job" {
@@ -224,7 +223,7 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 		}
 		if !current {
 			j.stop()
-			delete(d.jobs, who.Owner)
+			delete(d.jobs, owner)
 		}
 	}
 	actions, err := d.e.InstanceActions(ctx, t, i.ID)
@@ -238,16 +237,87 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 		}
 	}
 	for _, w := range i.Waits {
+		if w.Status == "incident" && w.Failure == "lease expired" {
+			pending = append(pending, object{"step": w.Step, "recover": taskKey(w)})
+		}
 		if w.Status == "human" {
 			pending = append(pending, object{"key": taskKey(w), "step": w.Step, "groups": w.CandidateGroups, "form": w.Form})
 		}
 	}
 	switch name {
+	case "orvex_release_step":
+		for _, w := range i.Waits {
+			if w.Status != "job" || w.Step != a.Step || taskKey(w) != a.Key {
+				continue
+			}
+			for _, job := range d.jobs {
+				if job.Run == i.ID && job.Cmd.Step == w.Step && job.Cmd.Revision == w.Revision {
+					d.stopWait(i.ID, w.Step, w.Revision)
+					return "renewal stopped; wait for lease expiry, then refresh status", nil
+				}
+			}
+		}
+		return nil, errors.New("no matching local assignment")
+	case "orvex_recover":
+		for _, w := range i.Waits {
+			if w.Step == a.Step && w.Status == "incident" && w.Failure == "lease expired" && a.Key == taskKey(w) && (w.Worker == "claude-session" || w.Worker == devkit.Worker) {
+				next, e := d.e.Resolve(ctx, t, i.ID, engine.Command{Step: w.Step, Revision: w.Revision})
+				if e != nil {
+					return nil, e
+				}
+				return next.Status, nil
+			}
+		}
+		return nil, errors.New("no matching expired session incident")
 	case "orvex_approvals":
 		return pending, nil
 	case "orvex_run_status":
 		b, err := d.e.Budgets(ctx, t, i.ID)
-		return object{"run": i.ID, "status": i.Status, "path": i.Path, "steps": i.Tokens(), "pending": pending, "budget": b, "tested": st.Tested}, err
+		if err != nil {
+			return nil, err
+		}
+		// Settled tool approvals, so a run can be checked after the fact.
+		decisions := []object{}
+		for _, act := range actions {
+			if act.Final() {
+				decisions = append(decisions, object{"step": act.Step, "tool": act.Tool, "status": act.Status, "rule": act.Reason, "reason": act.Note, "decider": act.Decider, "decided": act.Decided})
+			}
+		}
+		// Tool calls the hook reported, counted per step and tool.
+		acts, err := d.e.Activities(ctx, t, i.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		activity := map[string]map[string]int{}
+		for _, a := range acts {
+			if a.Kind != "tool" {
+				continue
+			}
+			if activity[a.Step] == nil {
+				activity[a.Step] = map[string]int{}
+			}
+			activity[a.Step][a.Name]++
+		}
+		leases := []object{}
+		for _, w := range i.Waits {
+			for _, job := range d.jobs {
+				if job.Owner != "" && job.Run == i.ID && job.Cmd.Step == w.Step && job.Cmd.Revision == w.Revision {
+					leases = append(leases, object{"step": w.Step, "key": taskKey(w), "role": job.Role.Role, "worktree": job.Dir})
+				}
+			}
+		}
+		agents := d.roster(i, &st)
+		reports := object{}
+		for step, progress := range st.Roles {
+			roles := object{}
+			for role, record := range progress.Done {
+				roles[role] = object{"results": record.Results, "score": record.Score, "commit": record.Commit}
+			}
+			if len(roles) > 0 {
+				reports[step] = roles
+			}
+		}
+		return object{"run": i.ID, "status": i.Status, "path": i.Path, "assignments": leases, "base": st.Base, "verified_branches": st.Pins, "evidence": st.History, "usage": "unknown unless reported", "steps": i.Tokens(), "agents": agents, "role_results": reports, "pending": pending, "decisions": decisions, "activity": activity, "budget": b, "tested": st.Tested, "feedback": st.Feedback}, nil
 	case "orvex_decide":
 		if strings.TrimSpace(a.Reason) == "" {
 			return nil, errors.New("provide a decision reason")
@@ -266,8 +336,13 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 			if err != nil {
 				return nil, err
 			}
-			if *a.Approve && w.Form["accept"] == "bool" {
-				st.Approved = st.Tested
+			if w.Form["accept"] == "bool" {
+				if *a.Approve {
+					st.Approved = st.Tested
+				} else {
+					st.Tested, st.Integration, st.Approved = "", "", ""
+					st.Feedback = a.Reason
+				}
 				if err = d.save(i.ID, &st); err != nil {
 					return nil, err
 				}
@@ -288,6 +363,9 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 	if j == nil || j.Run != i.ID || a.Step != "" && j.Cmd.Step != a.Step {
 		return nil, errors.New("call step_next in the agent holding this step")
 	}
+	if j.Assignment != "" && name != "orvex_agent_done" && name != "orvex_step_fail" {
+		return nil, errors.New("submit the assigned role using agent_done")
+	}
 	c := j.Cmd
 	for _, act := range actions {
 		if act.Step == c.Step && !act.Final() && name != "orvex_step_fail" {
@@ -299,6 +377,12 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 	}
 	if _, err = d.e.Heartbeat(ctx, t, i.ID, c); err != nil {
 		return nil, errors.New("lease lost, check run_status")
+	}
+	if name == "orvex_merge_gate" && len(j.Step.Merge) == 0 {
+		return nil, errors.New("not an integration job")
+	}
+	if name == "orvex_agent_done" {
+		return d.submitRole(ctx, i, &st, j, a)
 	}
 	if name != "orvex_step_fail" {
 		if err := d.checkpoint(ctx, j, "finish"); err != nil {
@@ -317,26 +401,68 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 		if a.Step == "" || len(j.Step.Merge) > 0 || j.Step.Promote != "" {
 			return nil, errors.New("use the assigned step name or the required merge_gate/promote tool")
 		}
-		if err = d.runner.RecordBranch(i.ID, j.Step.Worktree, j.Dir); err != nil {
-			return nil, err
-		}
 		c.Output = a.Results
-		next, err = d.e.Complete(ctx, t, i.ID, c)
-	case "orvex_merge_gate":
-		sha, e := d.runner.Integration(ctx, st.Config, i.ID, j.Step)
-		if e != nil {
+		if c.Output == nil {
+			c.Output = object{}
+		}
+		if j.Step.Attempt != "" {
+			c.Output[j.Step.Attempt] = visits(i.Path, c.Step)
+		}
+		if _, e := d.inspect(ctx, &st, j, c.Output); e != nil {
 			return nil, e
 		}
-		st.Tested, st.Integration, st.Approved = sha, j.Step.Worktree, ""
+		for k := range j.Schema {
+			if _, ok := c.Output[strings.Split(k, ".")[0]]; !ok {
+				return nil, fmt.Errorf("missing task result %s", k)
+			}
+		}
+		if _, e := verify.Values(c.Output, j.Schema); e != nil {
+			return nil, e
+		}
+		if e := d.save(i.ID, &st); e != nil {
+			return nil, e
+		}
+		next, err = d.e.Complete(ctx, t, i.ID, c)
+	case "orvex_merge_gate":
+		tree := j.Step.Worktree
+		gate, e := d.runner.Integration(ctx, st.Config, i.ID, j.Step, st.Base, st.Integrated[tree], st.Pins)
+		if st.Integrated == nil {
+			st.Integrated = map[string]string{}
+		}
+		if gate.Commit != "" {
+			st.Integrated[tree] = gate.Commit
+		}
+		st.Tested, st.Integration, st.Approved, st.Feedback = "", tree, "", ""
+		if e == nil {
+			st.Tested = gate.Commit
+		} else {
+			st.Feedback = gate.Outcome + " " + gate.Detail
+			if gate.Detail == "" {
+				gate.Detail = e.Error()
+			}
+		}
+		st.record(j, gate, nil)
 		if err = d.save(i.ID, &st); err != nil {
 			return nil, err
 		}
+		if e != nil && (j.Step.Ok == "" || !errors.Is(e, devkit.ErrCheckFailed) && !(gate.Outcome == "stale_base" && j.Step.Outcome != "")) {
+			return nil, e
+		}
 		c.Output = object{}
 		if j.Step.Ok != "" {
-			c.Output[j.Step.Ok] = true
+			c.Output[j.Step.Ok] = e == nil
+		}
+		if j.Step.Outcome != "" {
+			c.Output[j.Step.Outcome] = gate.Outcome
+		}
+		if j.Step.Attempt != "" {
+			c.Output[j.Step.Attempt] = visits(i.Path, c.Step)
 		}
 		if j.Step.Capture != "" {
-			c.Output[j.Step.Capture] = "integration passed " + sha
+			c.Output[j.Step.Capture] = "integration passed " + gate.Commit
+			if e != nil {
+				c.Output[j.Step.Capture] = st.Feedback
+			}
 		}
 		next, err = d.e.Complete(ctx, t, i.ID, c)
 	case "orvex_promote":
@@ -351,9 +477,8 @@ func (d *devMCP) flow(ctx context.Context, name string, raw json.RawMessage, who
 	if err != nil {
 		return nil, err
 	}
-	j.stop()
-	delete(d.jobs, who.Owner)
-	return object{"run": i.ID, "status": next.Status, "next": "orvex_run_status"}, nil
+	d.stopWait(i.ID, c.Step, c.Revision)
+	return object{"run": i.ID, "status": next.Status, "results": c.Output, "next": "orvex_run_status"}, nil
 }
 
 func (d *devMCP) next(ctx context.Context, i engine.Instance, st *flowState, who sessionIdentity) (any, error) {
@@ -386,7 +511,17 @@ func (d *devMCP) next(ctx context.Context, i engine.Instance, st *flowState, who
 		if node == nil {
 			return nil, errors.New("unknown workflow step")
 		}
+		if len(s.Agents) > 0 {
+			res, e := d.nextRole(ctx, i, w, node, st, who)
+			if e != nil || res != nil {
+				return res, e
+			}
+			continue
+		}
 		if held == nil {
+			if d.busy(i.ID, s.Worktree) {
+				continue
+			}
 			claim, e := d.e.ClaimStep(ctx, t, i.ID, w.Step, w.Worker)
 			if errors.Is(e, pgx.ErrNoRows) {
 				continue
@@ -402,7 +537,7 @@ func (d *devMCP) next(ctx context.Context, i engine.Instance, st *flowState, who
 				return nil, e
 			}
 			life, stop := context.WithCancel(context.Background())
-			held = &sessionJob{Run: i.ID, Dir: dir, Cmd: c, Step: s, Owner: who.Owner, Rules: node.Actions, Gated: s.Gate || len(node.Actions) > 0, stop: stop}
+			held = &sessionJob{Run: i.ID, Dir: dir, Cmd: c, Step: s, Owner: who.Owner, Schema: node.Results, Rules: node.Actions, Gated: s.Gate || len(node.Actions) > 0, stop: stop}
 			if err := d.checkpoint(ctx, held, "start"); err != nil {
 				stop()
 				return nil, err
@@ -424,7 +559,13 @@ func (d *devMCP) next(ctx context.Context, i engine.Instance, st *flowState, who
 		} else if s.Promote != "" {
 			tool = "orvex_promote"
 		}
-		return object{"step": w.Step, "description": node.Name, "input": w.Input, "results": node.Results, "until": s.Until, "worktree": held.Dir, "commit": s.Worktree != "", "finish": tool}, nil
+		fields := object{}
+		for k, v := range node.Results {
+			if k != s.Ok && k != s.Attempt && k != s.Outcome {
+				fields[k] = v
+			}
+		}
+		return object{"step": w.Step, "feedback": st.feedback(w.Step), "contract": s.Contract, "attempt": visits(i.Path, w.Step), "description": node.Name, "input": w.Input, "results": fields, "until": s.Until, "worktree": held.Dir, "commit": s.Worktree != "", "finish": tool}, nil
 	}
 	return object{"status": i.Status, "next": "check run_status and approvals"}, nil
 }

@@ -1,0 +1,58 @@
+.erp {
+  max-width: 1500px;
+  margin: auto;
+  padding: 0 3vw;
+  color: #12372f;
+}
+.erp header,
+.erp section,
+.erp nav,
+.erp form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.erp header {
+  background: #113e34;
+  color: white;
+  margin: 0 -3vw;
+  padding: 18px 3vw;
+}
+.erp header strong {
+  margin-right: auto;
+  font-size: 18px;
+}
+.erp section {
+  justify-content: space-between;
+  margin: 36px 0 18px;
+}
+.erp small {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+.erp h1 {
+  margin: 4px 0;
+  font-size: 30px;
+}
+.erp button,
+.erp input {
+  padding: 10px 18px;
+  border-radius: 6px;
+  border: 1px solid #ccdcd5;
+  background: white;
+  color: #16352e;
+}
+.erp button.primary,
+.erp button[aria-pressed="true"] {
+  background: #006b56;
+  color: white;
+  border-color: #006b56;
+}
+.erp .surface {
+  background: white;
+  border: 1px solid #d7e2de;
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 16px 0;
+}

@@ -157,3 +157,9 @@ CREATE TABLE IF NOT EXISTS orvex_actions (
 -- The process variables when the action was asked, so Verify can replay it.
 ALTER TABLE orvex_actions ADD COLUMN IF NOT EXISTS vars jsonb;
 CREATE INDEX IF NOT EXISTS orvex_pending_actions ON orvex_actions(tenant,requested) WHERE status='pending';
+
+-- Committed with the start transition. Never infer success from a business key.
+CREATE TABLE IF NOT EXISTS orvex_start_receipts (
+ tenant text NOT NULL, request_key text NOT NULL, digest text NOT NULL,
+ instance_id text NOT NULL, PRIMARY KEY(tenant,request_key)
+);

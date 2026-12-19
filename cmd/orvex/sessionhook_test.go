@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/luutruongtadev/thegreenroom-orvex/engine"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func fakeSessionHook(t *testing.T, h hookInput) object {
@@ -25,12 +28,50 @@ func TestSessionTicket(t *testing.T) {
 	h := hookInput{Session: "a", Agent: "sub", Dir: t.TempDir(), Event: "PreToolUse", Tool: "mcp__plugin_orvex_orvex__orvex_step_next", Args: object{"run": "x"}}
 	out := fakeSessionHook(t, h)
 	data, _ := json.Marshal(out["updatedInput"])
-	who, _, e := takeTicket("orvex_step_next", data)
+	who, _, e := takeTicket("orvex_step_next", data, "")
 	if e != nil || who.Owner != digest([]string{"a", "sub"}) {
 		t.Fatal(who, e)
 	}
-	if _, _, err := takeTicket("orvex_step_next", data); err == nil {
+	if _, _, err := takeTicket("orvex_step_next", data, ""); err == nil {
 		t.Fatal("replay")
+	}
+}
+
+// With ORVEX_HOOK_META the input is left alone and _meta finds the receipt.
+func TestSessionMetaTicket(t *testing.T) {
+	t.Setenv("ORVEX_HOME", t.TempDir())
+	t.Setenv("ORVEX_HOOK_META", "1")
+	h := hookInput{Session: "a", Agent: "sub", Dir: t.TempDir(), Event: "PreToolUse", Tool: "mcp__plugin_orvex_orvex__orvex_step_next", ID: "toolu_1", Args: object{"run": "x"}}
+	if out := fakeSessionHook(t, h); out != nil {
+		t.Fatal("input edited", out)
+	}
+	h.Tool = "mcp__plugin_orvex_orvex__orvex_decide"
+	h.ID = "toolu_2"
+	if out := fakeSessionHook(t, h); out["permissionDecision"] != "ask" || out["updatedInput"] != nil {
+		t.Fatal(out)
+	}
+	raw := json.RawMessage(`{"run":"x"}`)
+	if _, _, err := takeTicket("orvex_step_next", raw, "toolu_other"); err == nil {
+		t.Fatal("found another call's receipt")
+	}
+	// The model cannot name a _meta receipt through _orvex.
+	forged := json.RawMessage(`{"run":"x","_orvex":"` + useTicket("toolu_1") + `"}`)
+	if _, _, err := takeTicket("orvex_step_next", forged, ""); err == nil {
+		t.Fatal("forged receipt")
+	}
+	who, args, err := takeTicket("orvex_step_next", raw, "toolu_1")
+	if err != nil || who.Owner != digest([]string{"a", "sub"}) || string(args) != `{"run":"x"}` {
+		t.Fatal(who, string(args), err)
+	}
+	if _, _, err := takeTicket("orvex_step_next", raw, "toolu_1"); err == nil {
+		t.Fatal("replay")
+	}
+	if _, _, err := takeTicket("orvex_step_next", json.RawMessage(`{"run":"y"}`), "toolu_2"); err == nil {
+		t.Fatal("arguments changed after the hook")
+	}
+	h.ID = ""
+	if fakeSessionHook(t, h)["permissionDecision"] != "deny" {
+		t.Fatal("no tool_use_id")
 	}
 }
 func TestSessionGate(t *testing.T) {
@@ -76,12 +117,37 @@ func TestSessionGate(t *testing.T) {
 		h.Event = event
 		fakeSessionHook(t, h)
 	}
+	// In auto mode Claude Code answers "ask" on its own: refuse and record it.
+	for _, mode := range []string{"auto", "dontAsk", "bypassPermissions"} {
+		h.ID, h.Event, h.Mode = "unattended-"+mode, "PreToolUse", mode
+		if out := fakeSessionHook(t, h); out["permissionDecision"] != "deny" {
+			t.Fatal(mode, out)
+		}
+		h.Event = "PostToolUse"
+		fakeSessionHook(t, h)
+	}
+	h.Mode = "default"
+	status, err := d.flow(ctx, "orvex_run_status", raw, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, _ := json.Marshal(status)
+	var view struct {
+		Decisions []struct{ Tool, Status, Reason string }
+		Activity  map[string]map[string]int
+	}
+	if json.Unmarshal(report, &view) != nil || len(view.Decisions) != 7 || view.Activity["Code"]["Bash"] != 7 {
+		t.Fatal(string(report))
+	}
+	if last := view.Decisions[len(view.Decisions)-1]; last.Status != engine.ActionRejected || !strings.Contains(last.Reason, "bypassPermissions mode") {
+		t.Fatal(last)
+	}
 	actions, err := d.e.InstanceActions(ctx, d.tenant(), run)
 	counts := map[string]int{}
 	for _, a := range actions {
 		counts[a.Status]++
 	}
-	if err != nil || counts[engine.ActionDenied] != 1 || counts[engine.ActionApproved] != 2 || counts[engine.ActionRejected] != 1 {
+	if err != nil || counts[engine.ActionDenied] != 1 || counts[engine.ActionApproved] != 2 || counts[engine.ActionRejected] != 4 {
 		t.Fatal(counts, err)
 	}
 	h.Event = "PreToolUse"
@@ -159,5 +225,17 @@ spec:
 		}
 		call("decide", object{"key": key, "approve": n > 0, "reason": "review"}, false)
 		old = key
+	}
+}
+
+func TestMCPToolUseMeta(t *testing.T) {
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{},"_meta":{"claudecode/toolUseId":"toolu_9"}}}` + "\n")
+	var seen string
+	err := mcpLoop(in, io.Discard, nil, func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		seen = toolUseID(ctx)
+		return nil, nil
+	}, time.Minute)
+	if err != nil || seen != "toolu_9" {
+		t.Fatal(seen, err)
 	}
 }

@@ -32,6 +32,11 @@ func tracing() (func(), error) {
 	return func() { provider.Shutdown(context.Background()) }, nil
 }
 
+type activatedJob struct {
+	engine.Claim
+	IdempotencyKey string
+}
+
 func operations(g *gin.RouterGroup, e *engine.Engine) {
 	g.POST("/jobs/claim", role("worker"), post(func(ctx context.Context, t, _ string, r struct{ Worker string }) (engine.Claim, error) {
 		return e.Claim(ctx, t, r.Worker)
@@ -41,14 +46,19 @@ func operations(g *gin.RouterGroup, e *engine.Engine) {
 	g.POST("/jobs/activate", role("worker"), post(func(ctx context.Context, t, _ string, r struct {
 		Worker                             string
 		MaxJobs, WaitSeconds, LeaseSeconds int
-	}) ([]engine.Claim, error) {
+	}) ([]activatedJob, error) {
 		if r.MaxJobs == 0 {
 			r.MaxJobs = 1
 		}
 		if r.WaitSeconds < 0 || r.WaitSeconds > 15 {
 			return nil, fmt.Errorf("waitSeconds must be between 0 and 15")
 		}
-		return e.Activate(ctx, t, r.Worker, r.MaxJobs, time.Duration(r.WaitSeconds)*time.Second, time.Duration(r.LeaseSeconds)*time.Second)
+		claims, err := e.Activate(ctx, t, r.Worker, r.MaxJobs, time.Duration(r.WaitSeconds)*time.Second, time.Duration(r.LeaseSeconds)*time.Second)
+		jobs := make([]activatedJob, 0, len(claims))
+		for _, c := range claims {
+			jobs = append(jobs, activatedJob{c, jobKey(t, c)})
+		}
+		return jobs, err
 	}))
 	g.POST("/instances/:id/heartbeat", role("worker"), post(e.Heartbeat))
 	g.POST("/instances/:id/fail", role("worker"), post(func(ctx context.Context, t, id string, c engine.Command) (engine.Instance, error) {

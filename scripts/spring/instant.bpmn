@@ -1,0 +1,7 @@
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" targetNamespace="urn:orvex:probe">
+  <process id="Instant" isExecutable="true" camunda:historyTimeToLive="1">
+    <startEvent id="Start"/>
+    <sequenceFlow id="flow" sourceRef="Start" targetRef="End"/>
+    <endEvent id="End"/>
+  </process>
+</definitions>

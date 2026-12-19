@@ -1,0 +1,12 @@
+goos: linux
+goarch: amd64
+pkg: github.com/luutruongtadev/thegreenroom-orvex/engine
+cpu: INTEL(R) XEON(R) PLATINUM 8573C
+BenchmarkDeploymentProgram-5   	    2473	    501401 ns/op	   87093 B/op	    1090 allocs/op
+BenchmarkDeploymentProgram-5   	    3442	    401631 ns/op	   87088 B/op	    1089 allocs/op
+BenchmarkDeploymentProgram-5   	    2457	    592647 ns/op	   87075 B/op	    1089 allocs/op
+BenchmarkCachedProgram-5       	  313342	      4203 ns/op	     592 B/op	       5 allocs/op
+BenchmarkCachedProgram-5       	  304777	      3286 ns/op	     592 B/op	       5 allocs/op
+BenchmarkCachedProgram-5       	  349322	      4380 ns/op	     592 B/op	       5 allocs/op
+PASS
+ok  	github.com/luutruongtadev/thegreenroom-orvex/engine	8.347s

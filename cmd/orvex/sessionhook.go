@@ -29,6 +29,7 @@ type hookInput struct {
 	ID      string      `json:"tool_use_id"`
 	Args    object      `json:"tool_input"`
 	Dir     string      `json:"cwd"`
+	Mode    string      `json:"permission_mode,omitempty"`
 }
 
 type hookTicket struct {
@@ -64,9 +65,19 @@ func saveHookFile(path string, v any) error {
 	return err
 }
 
+// useTicket names the receipt of a call that Claude Code identifies by its
+// tool_use_id in the MCP request's _meta, which the model cannot set.
+func useTicket(toolUse string) string { return "use-" + digest(toolUse) }
+
+// metaTickets reports whether the hook leaves tool input alone and relies on
+// _meta. Editing the input makes Claude Code's auto mode refuse the call once.
+func metaTickets() bool { return os.Getenv("ORVEX_HOOK_META") == "1" }
+
 // A one-use receipt links the real hook session to tools/call. MCP does not
 // normally carry Claude's session_id. Never trust an agent-provided session ID.
-func takeTicket(name string, raw json.RawMessage) (sessionIdentity, json.RawMessage, error) {
+// The receipt is found by the call's tool_use_id or by the _orvex field the
+// hook added to the input.
+func takeTicket(name string, raw json.RawMessage, toolUse string) (sessionIdentity, json.RawMessage, error) {
 	var fields object
 	var ticket hookTicket
 	bad := errors.New("missing or stale Claude hook, enable the Orvex plugin and retry")
@@ -75,12 +86,24 @@ func takeTicket(name string, raw json.RawMessage) (sessionIdentity, json.RawMess
 	}
 	id, _ := fields["_orvex"].(string)
 	delete(fields, "_orvex")
-	if _, err := uuid.Parse(id); err != nil {
-		return ticket.Who, nil, bad
+	var path string
+	var e error
+	if toolUse != "" {
+		path, e = hookPath(useTicket(toolUse))
+		if e != nil {
+			return ticket.Who, nil, e
+		}
+		if _, err := os.Stat(path); err != nil {
+			path = ""
+		}
 	}
-	path, e := hookPath("call-" + id)
-	if e != nil {
-		return ticket.Who, nil, e
+	if path == "" {
+		if _, err := uuid.Parse(id); err != nil {
+			return ticket.Who, nil, bad
+		}
+		if path, e = hookPath("call-" + id); e != nil {
+			return ticket.Who, nil, e
+		}
 	}
 	data, e := os.ReadFile(path)
 	if e != nil || os.Remove(path) != nil || json.Unmarshal(data, &ticket) != nil || time.Since(ticket.Created) > 5*time.Minute || ticket.Hash != digest([]any{name, fields}) {
@@ -139,18 +162,29 @@ func sessionHook(input []byte) object {
 				return deny
 			}
 			delete(h.Args, "_orvex")
-			id := uuid.NewString()
-			path, e := hookPath("call-" + id)
 			ticket := hookTicket{sessionIdentity{Owner: owner, Dir: h.Dir}, digest([]any{name, h.Args}), time.Now()}
+			var update object
+			file := ""
+			if metaTickets() {
+				if h.ID == "" {
+					return deny
+				}
+				file = useTicket(h.ID)
+			} else {
+				id := uuid.NewString()
+				file = "call-" + id
+				h.Args["_orvex"] = id
+				update = h.Args
+			}
+			path, e := hookPath(file)
 			if e != nil || saveHookFile(path, ticket) != nil {
 				return deny
 			}
-			h.Args["_orvex"] = id
 			switch name {
-			case "orvex_init", "orvex_decide", "orvex_promote", "orvex_merge_gate", "orvex_flow_start":
-				return hookResponse("ask", "Confirm this Orvex operation on a trusted workflow.", h.Args)
+			case "orvex_step_done", "orvex_agent_done", "orvex_release_step", "orvex_recover", "orvex_init", "orvex_decide", "orvex_promote", "orvex_merge_gate", "orvex_flow_start":
+				return hookResponse("ask", "Confirm this Orvex operation on a trusted workflow.", update)
 			}
-			return hookResponse("", "", h.Args)
+			return hookResponse("", "", update)
 		}
 	}
 	path, e := hookPath(owner)
@@ -171,7 +205,7 @@ func sessionHook(input []byte) object {
 	if e != nil || json.Unmarshal(data, &endpoint) != nil || !strings.HasPrefix(endpoint.URL, "http://127.0.0.1:") || endpoint.Token == "" || h.ID == "" {
 		return deny
 	}
-	body, _ := json.Marshal(devkit.GateRequest{Tool: h.Tool, ToolUseID: h.ID, Args: h.Args, Event: h.Event})
+	body, _ := json.Marshal(devkit.GateRequest{Tool: h.Tool, ToolUseID: h.ID, Args: h.Args, Event: h.Event, Mode: h.Mode})
 	req, err := http.NewRequest("POST", endpoint.URL, bytes.NewReader(body))
 	if err != nil {
 		return deny
@@ -234,6 +268,9 @@ func (d *devMCP) bind(j *sessionJob) error {
 		if _, err := d.e.ReportActivity(ctx, t, j.Run, j.Cmd, []engine.Activity{activity}); err != nil {
 			return fail
 		}
+		if !j.contract().ToolAllowed(j.Dir, r.Tool, r.Args) {
+			return devkit.GateAnswer{Reason: "outside BPMN file scope or read-only role"}
+		}
 		if !j.Gated {
 			return devkit.GateAnswer{Allow: true}
 		}
@@ -265,6 +302,17 @@ func (d *devMCP) bind(j *sessionJob) error {
 		}
 		if !a.Final() {
 			if len(a.CandidateGroups) == 1 && a.CandidateGroups[0] == "me" && len(a.CandidateUsers) == 0 {
+				if devkit.Unattended(r.Mode) {
+					// Claude Code would settle "ask" itself and the run after
+					// it would read as approval. Record the refusal instead.
+					no := false
+					reason := "Claude Code is in " + r.Mode + " mode, so no one can approve " + r.Tool + ". Switch to the default permission mode and retry."
+					ctx = engine.WithGroups(engine.WithActor(ctx, "developer"), []string{"me"}, false)
+					if _, err := d.e.DecideAction(ctx, t, j.Run, j.Cmd.Step, a.Key, engine.ActionDecision{Approve: &no, Reason: reason}); err != nil {
+						return fail
+					}
+					return devkit.GateAnswer{Reason: "Orvex: " + reason}
+				}
 				mu.Lock()
 				asked[key] = engine.Action{Tool: r.Tool, Key: a.Key}
 				mu.Unlock()
