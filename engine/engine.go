@@ -70,6 +70,8 @@ type Instance struct {
 	Race              string     `json:",omitempty"`
 	// Parked is the key of the agent action a released job waits on.
 	Parked string `json:",omitempty"`
+	// Halted is the status of a wait the engine halted, see Tick.
+	Halted string `json:",omitempty"`
 	// Fired counts the firings of each non-interrupting scope event, and
 	// Spawned numbers the side paths of repeated firings.
 	Deferred []string       `json:",omitempty"`
@@ -446,11 +448,19 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 			if err := i.reassign(ctx, action, c.Assignee); err != nil {
 				return err
 			}
+		case "halt":
+			if i.Status == "incident" || i.Status == "human" || i.Status == "message" {
+				return ErrConflict
+			}
+			i.Halted, i.Status, i.Failure = i.Status, "incident", c.Reason
 		case "resolve":
 			if i.Status != "incident" {
 				return ErrConflict
 			}
 			i.Status = "job"
+			if i.Halted != "" {
+				i.Status, i.Halted = i.Halted, ""
+			}
 			i.Failures = 0
 			i.Failure = ""
 		case "cancel":

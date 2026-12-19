@@ -37,6 +37,9 @@ type Wait struct {
 	// Parked is the key of the agent action whose approval a released job
 	// waits for. The job is claimable again once it is decided.
 	Parked string `json:",omitempty"`
+	// Halted is the status a wait had before the engine halted it as an
+	// incident. Resolving puts it back.
+	Halted string `json:",omitempty"`
 }
 
 func (i *Instance) selectWait(w Wait) {
@@ -44,13 +47,13 @@ func (i *Instance) selectWait(w Wait) {
 	i.Failures, i.MaxAttempts, i.Due = w.Failures, w.MaxAttempts, w.Due
 	i.Assignee, i.Form, i.Input = w.Assignee, w.Form, w.Input
 	i.CandidateGroups, i.CandidateUsers, i.Claimed = w.CandidateGroups, w.CandidateUsers, w.Claimed
-	i.Correlation, i.Deadline, i.Race, i.Parked = w.Correlation, w.Deadline, w.Race, w.Parked
+	i.Correlation, i.Deadline, i.Race, i.Parked, i.Halted = w.Correlation, w.Deadline, w.Race, w.Parked, w.Halted
 }
 func (i Instance) wait() Wait {
 	return Wait{Step: i.Step, Status: i.Status, Worker: i.Worker, Failure: i.Failure, Assignee: i.Assignee,
 		Failures: i.Failures, MaxAttempts: i.MaxAttempts, Due: i.Due, Revision: i.Revision + 1, Input: i.Input, Form: i.Form,
 		CandidateGroups: i.CandidateGroups, CandidateUsers: i.CandidateUsers, Claimed: i.Claimed, Correlation: i.Correlation, Deadline: i.Deadline, Race: i.Race,
-		Scope: i.focused.Scope, Parked: i.Parked}
+		Scope: i.focused.Scope, Parked: i.Parked, Halted: i.Halted}
 }
 func (i *Instance) focus(step string, revision int64) error {
 	for k, w := range i.Waits {
@@ -117,8 +120,8 @@ func (i Instance) syncWaits(ctx context.Context, tx pgx.Tx, t string) error {
 		if w.Revision != i.Revision {
 			continue
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,assignee,candidate_groups,candidate_users,correlation,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
-			t, i.ID, w.Step, w.Revision, w.Status, w.Worker, w.Due, w.Assignee, names(w.CandidateGroups), names(w.CandidateUsers), w.Correlation, w.Deadline); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,assignee,candidate_groups,candidate_users,correlation,deadline,halted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+			t, i.ID, w.Step, w.Revision, w.Status, w.Worker, w.Due, w.Assignee, names(w.CandidateGroups), names(w.CandidateUsers), w.Correlation, w.Deadline, w.Halted != ""); err != nil {
 			return err
 		}
 	}

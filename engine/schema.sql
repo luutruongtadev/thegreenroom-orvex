@@ -158,6 +158,10 @@ CREATE TABLE IF NOT EXISTS orvex_actions (
 ALTER TABLE orvex_actions ADD COLUMN IF NOT EXISTS vars jsonb;
 CREATE INDEX IF NOT EXISTS orvex_pending_actions ON orvex_actions(tenant,requested) WHERE status='pending';
 
+-- A timer the engine could not move halts as an incident instead of
+-- failing every tick. Tick skips halted waits until an operator resolves.
+ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS halted boolean NOT NULL DEFAULT false;
+
 -- Committed with the start transition. Never infer success from a business key.
 CREATE TABLE IF NOT EXISTS orvex_start_receipts (
  tenant text NOT NULL, request_key text NOT NULL, digest text NOT NULL,
