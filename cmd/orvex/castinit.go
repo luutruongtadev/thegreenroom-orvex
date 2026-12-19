@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -248,7 +249,7 @@ func castClaudeAsk(scope string, dry bool, say func(string, ...any)) error {
 	default:
 		path = filepath.Join(".claude", "settings.local.json")
 	}
-	const rule = "mcp__castwork__approve"
+	rules := []string{"mcp__castwork__approve", "mcp__castwork__approve_snippet"}
 	settings := map[string]any{}
 	data, err := os.ReadFile(path)
 	if err == nil {
@@ -263,13 +264,19 @@ func castClaudeAsk(scope string, dry bool, say func(string, ...any)) error {
 		perms = map[string]any{}
 	}
 	ask, _ := perms["ask"].([]any)
-	for _, r := range ask {
-		if r == rule {
-			say("keep %s in permissions.ask of %s", rule, path)
-			return nil
+	var missing []string
+	for _, rule := range rules {
+		if !slices.Contains(ask, any(rule)) {
+			missing = append(missing, rule)
+			ask = append(ask, rule)
 		}
 	}
-	perms["ask"], settings["permissions"] = append(ask, rule), perms
+	rule := strings.Join(rules, " and ")
+	if len(missing) == 0 {
+		say("keep %s in permissions.ask of %s", rule, path)
+		return nil
+	}
+	perms["ask"], settings["permissions"] = ask, perms
 	if dry {
 		say("add %s to permissions.ask of %s", rule, path)
 		return nil

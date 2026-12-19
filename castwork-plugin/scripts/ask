@@ -1,0 +1,5 @@
+#!/bin/sh
+# Approving a paused call or a snippet is the person's decision: Claude Code
+# asks them even where other rules allow every Castwork tool.
+cat > /dev/null
+printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Castwork: approving lets a paused tool call or a snippet run. Approve only what you asked for."}}'

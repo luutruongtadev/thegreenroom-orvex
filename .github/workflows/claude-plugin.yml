@@ -5,6 +5,7 @@ on:
     branches: [main, claude/jolly-hawking-sxd8qx, codex/windows-launcher]
     paths:
       - "plugin/**"
+      - "castwork-plugin/**"
       - ".claude-plugin/**"
       - "scripts/package-claude-plugin.sh"
       - "scripts/package/**"

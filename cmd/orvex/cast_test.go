@@ -102,12 +102,13 @@ func TestCastInit(t *testing.T) {
 	if !strings.Contains(out.String(), "keep connector my_db") || !strings.Contains(out.String(), "keep castwork in") || !strings.Contains(out.String(), "keep the Castwork section of AGENTS.md") || !strings.Contains(out.String(), "claude mcp add --scope user castwork -- ") {
 		t.Fatal(out.String())
 	}
-	if !strings.Contains(out.String(), "keep mcp__castwork__approve in permissions.ask") {
+	if !strings.Contains(out.String(), "keep mcp__castwork__approve and mcp__castwork__approve_snippet in permissions.ask") {
 		t.Fatal(out.String())
 	}
 	settings, err := os.ReadFile(filepath.Join(dir, "claude", "settings.json"))
 	if err != nil || !strings.Contains(string(settings), `"ask": [
-      "mcp__castwork__approve"
+      "mcp__castwork__approve",
+      "mcp__castwork__approve_snippet"
     ]`) || !strings.Contains(string(settings), `"model": "x"`) || !strings.Contains(string(settings), `"mcp__castwork__*"`) {
 		t.Fatal(string(settings), err)
 	}

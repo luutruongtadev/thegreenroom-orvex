@@ -1,0 +1,22 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^mcp__.*castwork.*__approve(_snippet)?$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "timeout": 10,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/ask"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,6 +1,17 @@
 {
   "name": "orvex-dev-kit",
-  "owner": { "name": "Orvex" },
+  "owner": {
+    "name": "Orvex"
+  },
   "description": "Orvex Dev Kit for Claude Code",
-  "plugins": [{ "name": "orvex", "source": "./plugin" }]
+  "plugins": [
+    {
+      "name": "orvex",
+      "source": "./plugin"
+    },
+    {
+      "name": "castwork",
+      "source": "./castwork-plugin"
+    }
+  ]
 }

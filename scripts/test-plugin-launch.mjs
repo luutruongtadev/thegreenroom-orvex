@@ -64,6 +64,48 @@ try {
   assert.match(cold.stdout, /Solo: valid/);
   assert.doesNotMatch(run(validate).stderr, /downloading/);
   assert.deepEqual(JSON.parse(run(hook, event).stdout), {});
+  // Castwork ships the same launcher and pinned binary, and asks the person
+  // before an approval without needing the binary.
+  for (const file of ["scripts/orvex", "BINARY_VERSION", "SHA256SUMS"]) {
+    assert.equal(
+      readFileSync(join("castwork-plugin", file), "utf8"),
+      readFileSync(join("plugin", file), "utf8"),
+      `castwork-plugin/${file} differs from plugin/${file}`,
+    );
+  }
+  assert.equal(
+    JSON.parse(
+      readFileSync("castwork-plugin/.claude-plugin/plugin.json", "utf8"),
+    ).version,
+    JSON.parse(readFileSync("plugin/.claude-plugin/plugin.json", "utf8"))
+      .version,
+  );
+  const castRoot = join(temp, "castwork copy");
+  cpSync("castwork-plugin", castRoot, { recursive: true });
+  const ask = JSON.parse(
+    readFileSync(join(castRoot, "hooks/hooks.json"), "utf8"),
+  ).hooks.PreToolUse[0];
+  assert.match(
+    "mcp__plugin_castwork_castwork__approve",
+    new RegExp(ask.matcher),
+  );
+  assert.match("mcp__castwork__approve_snippet", new RegExp(ask.matcher));
+  assert.doesNotMatch(
+    "mcp__plugin_castwork_castwork__codemode",
+    new RegExp(ask.matcher),
+  );
+  const decision = spawnSync(
+    ask.hooks[0].command,
+    ask.hooks[0].args.map((a) =>
+      a.replace("${CLAUDE_PLUGIN_ROOT}", () => castRoot),
+    ),
+    { cwd, env, input: "{}", encoding: "utf8", timeout: 30000 },
+  );
+  assert.equal(decision.status, 0, String(decision.error || decision.stderr));
+  assert.equal(
+    JSON.parse(decision.stdout).hookSpecificOutput.permissionDecision,
+    "ask",
+  );
   console.log(
     "Release, cwd, cached launch and hook verified",
     process.platform,

@@ -47,7 +47,8 @@ func LoadConfig() (Config, error) {
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Config{}, fmt.Errorf("no connectors: write %s with mcpServers, as in Claude Code", path)
+		// No connectors yet: codemode says where to add them.
+		return Config{}, nil
 	}
 	if err != nil {
 		return Config{}, err

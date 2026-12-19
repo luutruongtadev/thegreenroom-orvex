@@ -33,6 +33,9 @@ jobs:
             test "$GITHUB_REF_NAME" = "orvex-v$(cat plugin/BINARY_VERSION)"
             test "$GITHUB_REF_NAME" = "orvex-v$(jq -r .version plugin/.claude-plugin/plugin.json)"
             grep -Fx -f "dist/$bin.sha256" plugin/SHA256SUMS
+            # Castwork pins the same binary with the same launcher.
+            test "$GITHUB_REF_NAME" = "orvex-v$(jq -r .version castwork-plugin/.claude-plugin/plugin.json)"
+            for f in BINARY_VERSION SHA256SUMS scripts/orvex; do cmp "plugin/$f" "castwork-plugin/$f"; done
           fi
           gzip -n -c "$bin" > "dist/$bin.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

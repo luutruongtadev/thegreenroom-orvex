@@ -28,6 +28,21 @@ Plugin 1.1.0 tự tải [Dev Kit 1.1.0](https://github.com/luutruongtadev/thegre
 
 Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), đối chiếu SHA-256 của binary giải nén với plugin/SHA256SUMS rồi mới đưa vào `${CLAUDE_PLUGIN_DATA}/bin/<version>`. MCP và hook dùng cùng cache. Chỉ MCP tải file. Nếu có lỗi checksum, kiểm tra mạng, phiên bản marketplace và kết nối lại MCP. Không bỏ qua kiểm tra. Gói cài trực tiếp không cần Go, GitHub CLI hay Docker.
 
+## Castwork, plugin thứ hai
+
+Cùng marketplace có plugin `castwork` ([docs/castwork.md](castwork.md)). Plugin này không cần Orvex Dev Kit:
+
+```text
+/plugin install castwork@orvex-dev-kit
+```
+
+- Plugin chạy `orvex cast mcp` qua cùng launcher, cùng phiên bản binary và cùng `SHA256SUMS` với plugin `orvex`. CI và workflow phát hành kiểm tra hai bản luôn giống nhau.
+- `/castwork:setup` giúp chọn MCP server cho codemode, ghi vào `~/.castwork/config.json`.
+- `/castwork:snippets` dùng để xem và duyệt snippet.
+- Skill `castwork` dặn Claude khi nào dùng `codemode`, cách lấy phần kết quả lớn và cách xử lý lần chạy bị dừng.
+- Hook `PreToolUse` của plugin buộc Claude Code hỏi người dùng trước `approve` và `approve_snippet`, kể cả khi các tool Castwork đã được allow.
+- Gói zip của bản phát hành chưa có Castwork; Castwork tải binary khi MCP mở lần đầu.
+
 Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL được tạo riêng dưới ~/.orvex/pg. Nếu máy không có PostgreSQL, lần đầu sẽ tải thêm bản nhúng từ Maven Central. Maven Central không có bản nhúng cho Windows trên ARM, nên trên máy này cần cài PostgreSQL (hoặc đặt PG_BIN tới thư mục bin của nó) hay dùng ORVEX_PLUGIN_DATABASE_URL. Chạy bằng tài khoản thường. Nếu muốn tự quản lý database, đặt ORVEX_PLUGIN_DATABASE_URL cho database riêng của Orvex trước khi mở Claude Code. Không trỏ tới production. Engine chạy migration và xử lý timer. Một cluster nhúng chỉ dành cho một tiến trình MCP tại một thời điểm. Khi nâng cấp từ cấu hình dùng DATABASE_URL, chuyển kết nối riêng của Dev Kit sang ORVEX_PLUGIN_DATABASE_URL để giữ lịch sử cũ.
 
 ## Các lệnh

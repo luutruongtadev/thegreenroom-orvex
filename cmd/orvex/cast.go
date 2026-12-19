@@ -52,18 +52,23 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 				Name        string            `json:"name"`
 				Description string            `json:"description"`
 				Params      map[string]string `json:"params"`
+				ID          string            `json:"id"`
 			}
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, err
 			}
 			var o cast.Outcome
 			switch name {
-			case "propose_snippet":
-				s, err := c.Propose(ctx, a.ExecutionID, a.Name, a.Description, a.Params)
-				if err != nil {
+			case "snippets":
+				return castSnippetTool(ctx, c, raw)
+			case "approve_snippet":
+				if c.Store == nil {
+					return nil, errors.New("no execution log: snippets come from it")
+				}
+				if err := c.Store.ApproveSnippet(a.ID, a.Name, a.Description); err != nil {
 					return nil, err
 				}
-				return map[string]any{"snippet": s, "next": fmt.Sprintf("Tell the person: they review it with orvex cast snippets show %s and approve it with orvex cast snippets approve %s %s", s.ID, s.ID, a.Name)}, nil
+				return map[string]string{"approved": a.Name, "next": fmt.Sprintf("Code finds it with cast.search and calls cast.run(%q, input).", a.Name)}, nil
 			case "codemode":
 				if strings.TrimSpace(a.Code) == "" {
 					return nil, errors.New("codemode takes {code: \"async () => { ... }\"}")
@@ -196,6 +201,52 @@ func castSnippets(c *cast.Castwork, args []string, out io.Writer, usage error) e
 	return usage
 }
 
+// castSnippetTool answers the snippets tool.
+func castSnippetTool(ctx context.Context, c *cast.Castwork, raw json.RawMessage) (any, error) {
+	if c.Store == nil {
+		return nil, errors.New("no execution log: snippets come from it")
+	}
+	var a struct {
+		Action, ID, ExecutionID, Name, Description string
+		Params                                     map[string]string
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	brief := func(all []cast.Snippet) []map[string]any {
+		out := []map[string]any{}
+		for _, s := range all {
+			passed := 0
+			for _, t := range s.Tests {
+				if t.Passed {
+					passed++
+				}
+			}
+			out = append(out, map[string]any{"id": s.ID, "name": s.Name, "status": s.Status, "description": s.Description, "params": s.Params, "replays": fmt.Sprintf("%d/%d pass", passed, len(s.Tests))})
+		}
+		return out
+	}
+	switch a.Action {
+	case "list":
+		all, err := c.Store.Snippets()
+		return brief(all), err
+	case "mine":
+		found, err := c.Mine(ctx)
+		return brief(found), err
+	case "show":
+		return c.Store.Snippet(a.ID)
+	case "propose":
+		s, err := c.Propose(ctx, a.ExecutionID, a.Name, a.Description, a.Params)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"snippet": s, "next": "Show the person its code and tests. If they agree, call approve_snippet with its id and a name."}, nil
+	case "reject":
+		return map[string]string{"rejected": a.ID}, c.Store.RejectSnippet(a.ID)
+	}
+	return nil, fmt.Errorf("unknown action %q", a.Action)
+}
+
 // castPrint prints an outcome; a run that did not complete is an error.
 func castPrint(out io.Writer, o cast.Outcome) error {
 	enc := json.NewEncoder(out)
@@ -216,29 +267,33 @@ func castPrint(out io.Writer, o cast.Outcome) error {
 // castTools are codemode, and approve and reject for a run paused on a
 // call that waits for a person.
 func castTools(namespaces []string) []agentTool {
-	id := object{"type": "string", "description": "executionId of the paused run"}
+	str := object{"type": "string"}
+	obj := func(required []string, props object) object {
+		return object{"type": "object", "required": required, "properties": props}
+	}
 	return []agentTool{
 		codemodeTool(namespaces),
 		{
-			Name: "approve",
-			Description: "Approve the tool call a paused codemode run waits on, once the person has agreed to it, and run the code again: earlier calls answer from the log, the approved call runs. " +
-				"Never approve on your own judgment.",
-			Schema: object{"type": "object", "additionalProperties": false, "required": []string{"executionId"},
-				"properties": object{"executionId": id, "note": object{"type": "string", "description": "what the person said"}}},
-		},
-		{
-			Name: "propose_snippet",
-			Description: "Propose the code of a completed codemode run as a reusable snippet: params maps each parameter name to the value in the code it replaces. " +
-				"Castwork replays it against the run; a person approves it before cast.run can call it.",
-			Schema: object{"type": "object", "additionalProperties": false, "required": []string{"executionId", "name", "params"},
-				"properties": object{"executionId": object{"type": "string"}, "name": object{"type": "string", "description": "lower-case-name"},
-					"description": object{"type": "string"}, "params": object{"type": "object", "additionalProperties": object{"type": "string"}}}},
+			Name:        "approve",
+			Description: "Resume a paused codemode run, running the call it waits on. Only after the person agrees.",
+			Schema:      obj([]string{"executionId"}, object{"executionId": str, "note": str}),
 		},
 		{
 			Name:        "reject",
-			Description: "Reject the tool call a paused codemode run waits on and run the code again; the call throws, with the reason, where the code made it.",
-			Schema: object{"type": "object", "additionalProperties": false, "required": []string{"executionId", "reason"},
-				"properties": object{"executionId": id, "reason": object{"type": "string"}}},
+			Description: "Resume a paused codemode run; the call it waits on throws with reason.",
+			Schema:      obj([]string{"executionId", "reason"}, object{"executionId": str, "reason": str}),
+		},
+		{
+			Name: "snippets",
+			Description: "Tested code mined from repeated codemode runs. action: list, mine, show (id), reject (id), " +
+				"propose (executionId, name, params: {param: the value in the code it replaces}).",
+			Schema: obj([]string{"action"}, object{"action": object{"enum": []string{"list", "mine", "show", "propose", "reject"}}, "id": str,
+				"executionId": str, "name": str, "description": str, "params": object{"type": "object"}}),
+		},
+		{
+			Name:        "approve_snippet",
+			Description: "Approve a snippet candidate as name. Only after the person read it and agrees.",
+			Schema:      obj([]string{"id", "name"}, object{"id": str, "name": str, "description": str}),
 		},
 	}
 }
@@ -246,7 +301,7 @@ func castTools(namespaces []string) []agentTool {
 // codemodeTool is the one tool the agent sees. Its description names the
 // namespaces only; types come from cast.describe when the code needs them.
 func codemodeTool(namespaces []string) agentTool {
-	ns := "none configured"
+	ns := "none configured yet: add MCP servers under mcpServers in ~/.castwork/config.json (as in Claude Code's .mcp.json), then reconnect this server"
 	if len(namespaces) > 0 {
 		ns = strings.Join(namespaces, ", ")
 	}
@@ -257,8 +312,7 @@ func codemodeTool(namespaces []string) agentTool {
 			"Pass code as an async function expression: `async () => { ... }`. Do the work inside the code (filter, join, count, write) and return only the answer: a small JSON value. " +
 			"To learn the shape of a result, return a sample (the first item, Object.keys, a slice), never the whole data. " +
 			"Call a tool as `await ns.tool({ ...args })`; it returns the tool's result, parsed when it is JSON, and throws on error. " +
-			"Find tools with `await cast.search(\"words\")`, which returns paths and one-line descriptions, and read the types of the tools you use with `await cast.describe(\"ns.tool\")`. " +
-			"Search also finds tested snippets (snippet.name): prefer them, and call one with `await cast.run(\"name\", input)`. " +
+			"Find tools and tested snippets with `await cast.search(\"words\")`, read types with `await cast.describe(\"ns.tool\")`, call a snippet with `await cast.run(\"name\", input)`. " +
 			"console.log lines come back in logs. The sandbox has no network and no files except through these tools. " +
 			"A call that changes data may pause the run for a person's approval; follow the outcome's next.",
 		Schema: object{"type": "object", "additionalProperties": false, "required": []string{"code"},
