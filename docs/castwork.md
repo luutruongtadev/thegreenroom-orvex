@@ -499,3 +499,42 @@ Giới hạn:
 - Người dùng chạy `orvex cast snippets propose EXECUTION_ID tên file=b.json limit=7`.
 
 Mọi literal có đúng giá trị đó, viết không kèm dấu nháy, đều thành tham số. Ứng viên vẫn phải qua test replay với lần chạy đó và chờ người duyệt bằng `orvex cast snippets approve`; agent không tự duyệt được.
+
+## P4: benchmark 3 lần và phát hành
+
+### Số đo P4
+
+Cùng 5 bài với P1, mỗi bài chạy 3 lần cho mỗi cấu hình, dữ liệu theo seed 1, 2, 3; Claude Code CLI 2.1.352, model mặc định. Binary có P2 và P3; Castwork có luật `"*": allow` như cấu hình gọi trực tiếp. Cả 30 lần chạy đều đúng. Tổng chi phí khoảng $6,6.
+
+Trung bình mỗi lần chạy:
+
+| Bài          | Cấu hình | Lượt | Input token | Output token | Chi phí | Thời gian | Lệnh gọi tool trong sandbox |
+| ------------ | -------- | ---- | ----------- | ------------ | ------- | --------- | --------------------------- |
+| `deps`       | direct   | 7,0  | 87.467      | 7.941        | $0,397  | 54,8 s    |                             |
+| `deps`       | castwork | 5,0  | 30.947      | 1.687        | $0,077  | 17,2 s    | 244                         |
+| `dupkeys`    | direct   | 7,0  | 72.190      | 5.596        | $0,271  | 40,7 s    |                             |
+| `dupkeys`    | castwork | 5,3  | 35.350      | 1.311        | $0,074  | 15,0 s    | 111                         |
+| `sales`      | direct   | 10,0 | 52.651      | 1.440        | $0,073  | 14,6 s    |                             |
+| `sales`      | castwork | 5,0  | 30.524      | 1.383        | $0,068  | 14,5 s    | 13                          |
+| `bulkedit`   | direct   | 46,3 | 79.730      | 11.416       | $0,546  | 76,1 s    |                             |
+| `bulkedit`   | castwork | 5,3  | 43.191      | 1.968        | $0,113  | 18,8 s    | 218                         |
+| `deps-again` | direct   | 7,3  | 108.467     | 10.041       | $0,498  | 69,6 s    |                             |
+| `deps-again` | castwork | 5,0  | 31.328      | 1.756        | $0,080  | 17,2 s    | 304                         |
+| **Tổng**     | direct   | 77,7 | 400.505     | 36.434       | $1,784  | 256 s     |                             |
+| **Tổng**     | castwork | 25,7 | 171.341     | 8.104        | $0,413  | 83 s      | 890                         |
+
+- Tổng cả 5 bài: input token giảm 57%, chi phí 77%, thời gian 68%, số lượt 67%. Bỏ `bulkedit` ra thì số lượt giảm 35% (31,3 → 20,3).
+- So với P1, `sales` và `dupkeys` bớt lượt nhờ `cast.search` xếp hạng: Castwork giờ cần 5 lượt ở mọi bài. Chênh lệch giữa ba lần chạy nhỏ: input token của Castwork lệch nhau tối đa 29% (`bulkedit`), các bài khác dưới 22%.
+- `sales` vẫn gần hòa về chi phí ($0,073 so với $0,068) vì SQL đã gom dữ liệu trong server.
+- Chưa đo cấu hình "Castwork có snippet": mỗi lần chạy benchmark dùng một `CASTWORK_HOME` mới, và Claude viết code khác nhau giữa các phiên nên miner không gom được (xem giới hạn của P3).
+
+Context ban đầu với 5 tool (`codemode`, `approve`, `reject`, `snippets`, `approve_snippet`): Castwork thêm 1.294 token, gắn thẳng fs + db thêm 3.610 token. Benchmark trên chạy với mô tả tool trước khi rút gọn (thêm 1.548 token).
+
+### Phát hành
+
+Plugin `castwork` cần bản phát hành có `orvex cast`. Bản 1.2.0 được chuẩn bị theo cách của 1.1.0:
+
+1. `plugin/` và `castwork-plugin/` cùng có `version` và `BINARY_VERSION` 1.2.0.
+2. `SHA256SUMS` là checksum của 6 binary build bằng Go 1.24.6 với `-trimpath -buildvcs=false -ldflags="-s -w -X main.buildVersion=1.2.0"`. Build tái lập được: build lại 1.1.0 theo cách này ra đúng checksum đã phát hành.
+3. `marketplace.json` có lại mục `castwork`.
+4. Người có quyền tạo tag `orvex-v1.2.0` trên commit đó. Workflow `devkit-release.yml` build, đối chiếu checksum với cả hai plugin và đăng release. Sau khi release có đủ file mới đưa commit vào main, vì marketplace trên main đọc `BINARY_VERSION` ngay.
