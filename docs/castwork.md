@@ -85,7 +85,7 @@ Mô tả tool chỉ liệt kê **tên namespace** (`fs`, `github`, `db`…) kèm
 - `cast.search(q)`, `cast.describe(path)`: tìm tool và xem khai báo kiểu khi cần.
 - `cast.step(name, fn)`: ghi lại giá trị không tất định (P2).
 - `cast.run(snippet, input)`: gọi snippet đã duyệt (P3).
-- `cast.peek(handle, opts)`: đọc một phần kết quả lớn đã cất (P1).
+- `cast.peek(handle, opts)`, `cast.load(handle)`: đọc một phần hoặc cả kết quả lớn đã cất (P1).
 - `console.log`: ghi vào `logs` trả về.
 
 Tool phụ `approve(executionId)` / `reject(executionId)` khi client không hỏi được người dùng giữa chừng (P2).
@@ -123,6 +123,7 @@ Cấu hình connector ở `~/.castwork/config.json` (đổi bằng `CASTWORK_CON
 - Result store: kết quả lớn hơn N KB được cất ra file, agent nhận preview và handle.
 - Giới hạn số lệnh gọi; `orvex cast init` thêm Castwork vào cấu hình MCP của Claude Code/Codex và ghi hướng dẫn vào `AGENTS.md`/`CLAUDE.md`.
 - **Đạt khi:** 5 bài benchmark chạy được; context ban đầu ≤ 1,5K token.
+- Plugin `castwork` dời sang P4: plugin tải binary theo bản release, mà bản release hiện có chưa có `orvex cast`.
 
 ### P2: Bền vững và an toàn (vài ngày, dùng lại action gate)
 
@@ -184,11 +185,16 @@ Rủi ro lớn nhất là sandbox: QuickJS-wasm đổi tốc độ lấy việc 
 
 ## Dùng thử
 
-Khai báo connector trong `~/.castwork/config.json` như ở trên, rồi thêm Castwork vào Claude Code:
+Thêm Castwork vào Claude Code và ghi vài dòng hướng dẫn vào `CLAUDE.md` của dự án:
 
 ```bash
-claude mcp add castwork -- orvex cast mcp
+orvex cast init
 ```
+
+- `--client codex` thêm bảng `[mcp_servers.castwork]` vào `~/.codex/config.toml` (hoặc `$CODEX_HOME`) và ghi hướng dẫn vào `AGENTS.md`; `--client all` làm cả hai.
+- Với Claude Code, init gọi `claude mcp add --scope user castwork -- …/orvex cast mcp` (đổi bằng `--scope project|local`). Không có lệnh `claude` thì init in lệnh để tự chạy.
+- `--import .mcp.json` chép các server stdio trong file đó vào `~/.castwork/config.json`, mỗi server một namespace (tên có dấu `-` đổi thành `_`). Server HTTP bị bỏ qua: Castwork chưa gọi được.
+- Phần hướng dẫn nằm giữa `<!-- castwork:begin -->` và `<!-- castwork:end -->`; chạy init lần nữa thì thay phần đó, không thêm bản thứ hai. `--guide=false` bỏ bước này, `--dry-run` chỉ in việc sẽ làm.
 
 Chạy thử một đoạn code mà không cần agent:
 
@@ -196,7 +202,26 @@ Chạy thử một đoạn code mà không cần agent:
 echo 'async () => (await cast.search("read")).map((t: any) => t.path)' | orvex cast run -
 ```
 
-Mỗi lần chạy được ghi một dòng vào `~/.castwork/executions.jsonl` (chỉ người dùng đọc được): code, trạng thái, từng lệnh gọi tool với tham số, số byte và thời gian. Kết quả tool không được ghi vào đây.
+Xem lại các lần chạy:
+
+```bash
+orvex cast log
+```
+
+```bash
+orvex cast show EXECUTION_ID
+```
+
+`orvex cast show EXECUTION_ID --result` in kết quả đầy đủ của lần chạy đó.
+
+### Execution log và result store
+
+- Log nằm trong `~/.castwork/castwork.db` (SQLite, chỉ người dùng đọc được). Mỗi lần chạy có code, trạng thái, lỗi, `console.log` và thống kê. Mỗi lệnh gọi tool có số thứ tự, tham số, số byte, thời gian và lỗi.
+- Giá trị mỗi lệnh gọi tool trả về được lưu ở `~/.castwork/results/<executionId>/<seq>.json`, để P2 replay mà không gọi lại. Kết quả của cả lần chạy được lưu ở `result.json` cùng thư mục.
+- Dữ liệu cũ hơn 30 ngày bị xóa khi Castwork mở log.
+- Kết quả dài hơn 16 KB không đưa vào context. Agent nhận một bản xem trước, `shape` (ví dụ `array(120) of {deps: array(3) of string, name: string}`) và `handle` (chính là `executionId`). Lần chạy sau đọc lại bằng:
+  - `cast.peek(handle, { path, offset, limit })`: lấy một phần. Mảng trả về phần tử, object trả về các key theo thứ tự chữ cái, chuỗi trả về ký tự. Kèm theo là độ dài toàn bộ để lật trang. `path` có dạng `items.3.name` hoặc `items[3].name`.
+  - `cast.load(handle)`: lấy cả giá trị vào sandbox, để lọc tiếp bằng code.
 
 ## P0 đã làm
 
@@ -208,7 +233,7 @@ Mỗi lần chạy được ghi một dòng vào `~/.castwork/executions.jsonl` 
   - Thư mục gốc trong sandbox là một thư mục tạm rỗng, xóa sau mỗi lần chạy. Có test thử đọc `/etc/passwd` và liệt kê thư mục gốc.
   - Giới hạn thời gian dùng hủy context.
   - Giới hạn heap của chính QuickJS không có tác dụng trong WebAssembly (đã thử: tiến trình ăn bộ nhớ tới khi bị kernel giết), nên Castwork theo dõi kích thước bộ nhớ wasm và dừng lần chạy khi vượt giới hạn (mặc định 64 MB).
-- Giới hạn khác: 200 lệnh gọi tool mỗi lần chạy; kết quả trả về agent tối đa 16 KB, dài hơn thì trả bản xem trước (P1 sẽ cất kết quả đầy đủ sau một handle).
+- Giới hạn khác: 200 lệnh gọi tool mỗi lần chạy; kết quả trả về agent tối đa 16 KB, dài hơn thì trả bản xem trước (từ P1 kèm handle).
 - Binary `orvex` tăng khoảng 10 MB (37 → 47 MB, bản đã strip) vì có thêm esbuild và QuickJS. Build được cho cả 6 nền tảng.
 
 ### Số đo P0
@@ -227,9 +252,69 @@ Mỗi lần chạy được ghi một dòng vào `~/.castwork/executions.jsonl` 
 - Số lượt gọi model chưa giảm nhiều (6 → 5): Claude vẫn dùng một lượt để tìm tool, một lượt xem mẫu dữ liệu, rồi mới viết code làm việc. Đây là chỗ snippet ở P3 có thể giúp.
 - Mới đo một lần mỗi cấu hình trên một bài; bộ benchmark 5 bài, mỗi bài 3 lần, để dành cho P1 và P4.
 
-### Việc tiếp theo (P1)
+## P1 đã làm
 
-- Result store và `cast.peek(handle)` thay cho bản xem trước 16 KB.
-- Execution log trong SQLite thay cho file JSONL.
-- `orvex cast init` cho Claude Code và Codex; plugin `castwork` trong marketplace.
-- Năm bài benchmark, mỗi bài chạy 3 lần.
+- Execution log trong SQLite (`modernc.org/sqlite`, Go thuần, binary tăng khoảng 4,5 MB). Giá trị mỗi lệnh gọi tool lưu thành file để P2 replay. Xem log bằng `orvex cast log` và `orvex cast show`.
+- Result store: kết quả quá 16 KB trả về bản xem trước, `shape` và `handle`; code đọc lại bằng `cast.peek` và `cast.load`.
+- `orvex cast init` cho Claude Code và Codex, nhập connector từ `.mcp.json`, ghi hướng dẫn vào `CLAUDE.md`/`AGENTS.md`.
+- `cast.search` xếp hạng theo số từ khớp thay cho đòi khớp mọi từ. Log của benchmark cho thấy Claude hay tìm bằng một câu nhiều từ (`"sql query schema tables write file"`), không ra gì, rồi mất thêm một lượt tìm lại.
+- Bộ benchmark `scripts/castwork/bench.py` với 5 bài. Bài DB dùng `scripts/castwork/sqlite_mcp.py`, một server SQLite nhỏ chỉ dùng thư viện chuẩn Python, cùng tên tool với `mcp-server-sqlite`. Bản tham chiếu đó không còn chạy với bản mới của thư viện `mcp`.
+- Plugin `castwork` dời sang P4, vì plugin tải binary theo bản release mà bản release hiện có chưa có `orvex cast`.
+
+### Benchmark
+
+Chạy `python3 scripts/castwork/bench.py --runs 3` (cần `claude`, `npx`, Go). Mỗi lần chạy có dữ liệu mới, tạo từ seed cố định, và gọi `claude -p` chỉ với tool MCP. Kết quả được kiểm tra bằng code: câu trả lời và các file để lại phải đúng. Hai cấu hình:
+
+- `direct`: hai server fs và db gắn thẳng vào Claude Code.
+- `castwork`: hai server đó đi qua `codemode`.
+
+| Bài          | Việc                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------- |
+| `deps`       | 120 file JSON service: tìm dependency trỏ tới service không có file, ghi báo cáo                        |
+| `dupkeys`    | 80 file `.env`: tìm file đặt một key hai lần, ghi danh sách                                             |
+| `sales`      | SQLite 200 khách, 4.000 đơn: doanh thu quý 3 theo vùng và khách mua nhiều nhất, ghi báo cáo qua fs      |
+| `bulkedit`   | 60 file JSON: đổi `timeout` (giây) thành `timeoutMs`, giữ nguyên trường khác                            |
+| `deps-again` | Bài `deps` trên 150 file khác: lặp lại một việc đã làm, chỗ snippet ở P3 sẽ giúp (hiện chưa có snippet) |
+
+`--context` chỉ đo phần mỗi cấu hình thêm vào request đầu tiên.
+
+### Số đo P1
+
+Claude Code CLI 2.1.352, model mặc định. Để giới hạn chi phí, mỗi bài chạy một lần mỗi cấu hình; con số chỉ để định hướng, báo cáo P4 sẽ chạy 3 lần. Cả 10 lần chạy đều đúng. Tổng chi phí đo P1 khoảng $2,5.
+
+Context ban đầu (`--context`, câu hỏi "trả lời OK"):
+
+| Cấu hình               | Input token | Thêm so với không có MCP |
+| ---------------------- | ----------- | ------------------------ |
+| Không có MCP           | 2.716       |                          |
+| fs + db gắn thẳng      | 6.326       | 3.610 (18 tool)          |
+| fs + db qua `codemode` | 3.427       | 711                      |
+
+Phần Castwork thêm vào không đổi theo số server, chỉ thêm tên namespace. Đạt mục tiêu ≤ 1,5K token.
+
+Năm bài (trước khi sửa `cast.search`):
+
+| Bài          | Cấu hình | Lượt | Input token | Output token | Chi phí | Thời gian | Lệnh gọi tool trong sandbox |
+| ------------ | -------- | ---- | ----------- | ------------ | ------- | --------- | --------------------------- |
+| `deps`       | direct   | 6    | 80.152      | 7.803        | $0,391  | 55,1 s    |                             |
+| `deps`       | castwork | 5    | 23.746      | 1.550        | $0,067  | 15,7 s    | 243                         |
+| `dupkeys`    | direct   | 7    | 71.681      | 5.651        | $0,270  | 41,1 s    |                             |
+| `dupkeys`    | castwork | 6    | 37.367      | 1.673        | $0,094  | 18,3 s    | 165                         |
+| `sales`      | direct   | 10   | 47.103      | 1.308        | $0,069  | 13,1 s    |                             |
+| `sales`      | castwork | 6    | 30.955      | 1.330        | $0,068  | 14,6 s    | 12                          |
+| `bulkedit`   | direct   | 51   | 82.831      | 12.185       | $0,585  | 81,3 s    |                             |
+| `bulkedit`   | castwork | 6    | 58.412      | 1.598        | $0,162  | 17,2 s    | 218                         |
+| `deps-again` | direct   | 7    | 103.746     | 10.116       | $0,498  | 68,6 s    |                             |
+| `deps-again` | castwork | 6    | 31.495      | 2.094        | $0,089  | 20,7 s    | 304                         |
+| **Tổng**     | direct   | 81   | 385.513     | 37.063       | $1,813  | 259 s     |                             |
+| **Tổng**     | castwork | 29   | 181.975     | 8.245        | $0,481  | 87 s      | 942                         |
+
+- Tổng cả 5 bài: input token giảm 53%, chi phí 74%, thời gian 67%, số lượt 64%. Đạt mục tiêu giảm ≥ 50% input token và số lượt. Riêng số lượt thì chủ yếu nhờ `bulkedit` (51 → 6); bỏ bài đó ra thì chỉ giảm 23% (30 → 23).
+- `sales` gần như hòa về chi phí: dữ liệu đã được SQL gom gọn trong server, nên trả thẳng về context cũng không lớn.
+- Castwork mất khoảng 2 lượt đầu để tìm tool và xem mẫu dữ liệu. Sau khi sửa `cast.search`, chạy lại `sales` và `dupkeys` (mỗi bài một lần): `sales` 6 → 4 lượt và 30.955 → 20.348 input token; `dupkeys` 6 → 5 lượt và 37.367 → 31.399 input token.
+- `deps-again` chưa nhanh hơn `deps`: chưa có snippet, Claude làm lại từ đầu. P3 sẽ nhắm vào chỗ này.
+
+### Việc tiếp theo (P2)
+
+- Duyệt lệnh gọi theo action rules và `destructiveHint`; `paused` → duyệt → replay từ các giá trị đã lưu, không gọi lặp.
+- `cast.step()` cho giá trị không tất định.

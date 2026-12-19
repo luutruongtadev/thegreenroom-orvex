@@ -41,8 +41,68 @@ func TestCastMCP(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[2]), &call); err != nil || !call.Result.IsError || !strings.Contains(call.Result.Content[0].Text, "bad") {
 		t.Fatal(lines[2])
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "executions.jsonl"))
-	if err != nil || strings.Count(string(data), "\n") != 2 {
-		t.Fatal(string(data), err)
+	out.Reset()
+	if err := castCLI([]string{"log"}, nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	runs := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(runs) != 2 || !strings.Contains(runs[0], "error") || !strings.Contains(runs[0], "bad") || !strings.Contains(runs[1], "completed") {
+		t.Fatal(out.String())
+	}
+	id := strings.Fields(runs[1])[0]
+	out.Reset()
+	if err := castCLI([]string{"show", id}, nil, &out); err != nil || !strings.Contains(out.String(), `"code": "async () => { console.log('hi')`) {
+		t.Fatal(out.String(), err)
+	}
+	out.Reset()
+	if err := castCLI([]string{"show", id, "--result"}, nil, &out); err != nil || strings.TrimSpace(out.String()) != "[2,4]" {
+		t.Fatal(out.String(), err)
+	}
+}
+
+func TestCastInit(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CASTWORK_HOME", filepath.Join(dir, "castwork"))
+	t.Setenv("CASTWORK_CONFIG", "")
+	t.Setenv("CODEX_HOME", filepath.Join(dir, "codex"))
+	t.Setenv("PATH", dir) // neither claude nor codex
+	wd, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+	if err := os.WriteFile(".mcp.json", []byte(`{"mcpServers":{"my-db":{"command":"db-mcp","args":["x"]},"web":{"type":"http","url":"https://example.com/mcp"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("AGENTS.md", []byte("# Project\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	for i := 0; i < 2; i++ {
+		out.Reset()
+		if err := castCLI([]string{"init", "--client", "all", "--import", ".mcp.json"}, nil, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The second init changes nothing.
+	if !strings.Contains(out.String(), "keep connector my_db") || !strings.Contains(out.String(), "keep castwork in") || !strings.Contains(out.String(), "keep the Castwork section of AGENTS.md") || !strings.Contains(out.String(), "claude mcp add --scope user castwork -- ") {
+		t.Fatal(out.String())
+	}
+	cfg, err := os.ReadFile(filepath.Join(dir, "castwork", "config.json"))
+	if err != nil || !strings.Contains(string(cfg), `"my_db"`) || strings.Contains(string(cfg), "web") {
+		t.Fatal(string(cfg), err)
+	}
+	toml, err := os.ReadFile(filepath.Join(dir, "codex", "config.toml"))
+	if err != nil || strings.Count(string(toml), "[mcp_servers.castwork]") != 1 || !strings.Contains(string(toml), `args = ["cast", "mcp"]`) {
+		t.Fatal(string(toml), err)
+	}
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		data, err := os.ReadFile(name)
+		if err != nil || strings.Count(string(data), "<!-- castwork:begin -->") != 1 || !strings.Contains(string(data), "cast.peek") {
+			t.Fatal(name, string(data), err)
+		}
+	}
+	if data, _ := os.ReadFile("AGENTS.md"); !strings.HasPrefix(string(data), "# Project\n\n<!-- castwork:begin -->") {
+		t.Fatal(string(data))
 	}
 }

@@ -71,8 +71,8 @@ type Castwork struct {
 	MaxCalls int
 	// MaxResult is the most bytes of a result handed back to the agent.
 	MaxResult int
-	// Log, when set, receives one JSON line per run.
-	Log func(Record)
+	// Store, when set, logs each run and keeps results behind handles.
+	Store *Store
 
 	mu      sync.Mutex
 	clients map[string]*Client
@@ -161,23 +161,19 @@ type Stats struct {
 	Millis      int64 `json:"ms"`
 }
 
-// Outcome is what codemode returns to the agent.
+// Outcome is what codemode returns to the agent. A result too large to
+// hand back comes as a preview, its shape and a handle: the executionId,
+// which later code reads with cast.peek or cast.load.
 type Outcome struct {
 	Status      string          `json:"status"`
 	ExecutionID string          `json:"executionId"`
 	Result      json.RawMessage `json:"result,omitempty"`
 	Truncated   bool            `json:"truncated,omitempty"`
+	Handle      string          `json:"handle,omitempty"`
+	Shape       string          `json:"shape,omitempty"`
 	Error       string          `json:"error,omitempty"`
 	Logs        []string        `json:"logs,omitempty"`
 	Stats       Stats           `json:"stats"`
-}
-
-// Record is the log line of one run.
-type Record struct {
-	Outcome
-	Time  time.Time    `json:"time"`
-	Code  string       `json:"code"`
-	Calls []CallRecord `json:"calls"`
 }
 
 // Codemode runs code, an async function expression in TypeScript.
@@ -185,8 +181,13 @@ func (c *Castwork) Codemode(ctx context.Context, code string) Outcome {
 	began := time.Now()
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
-	r := &run{c: c}
 	o := Outcome{ExecutionID: hex.EncodeToString(id)}
+	r := &run{c: c, id: o.ExecutionID}
+	if c.Store != nil {
+		if err := c.Store.begin(o.ExecutionID, began, code); err != nil {
+			r.storeErr = err
+		}
+	}
 	out, err := c.Executor.Run(ctx, code, r, c.Limits)
 	o.Logs = r.logs
 	o.Stats = Stats{Calls: len(r.calls), ToolBytes: r.bytes, Millis: time.Since(began).Milliseconds()}
@@ -195,26 +196,48 @@ func (c *Castwork) Codemode(ctx context.Context, code string) Outcome {
 	} else {
 		o.Status = "completed"
 		o.Stats.ResultBytes = len(out)
-		if len(out) > c.MaxResult {
-			// Return a preview; P1 keeps the whole result behind a handle.
-			preview, _ := json.Marshal(fmt.Sprintf("%s… (%d bytes in all: return a smaller value)", out[:c.MaxResult/4], len(out)))
-			out, o.Truncated = string(preview), true
-		}
 		o.Result = json.RawMessage(out)
+		if len(out) > c.MaxResult {
+			o.Truncated, o.Shape = true, Shape([]byte(out))
+			hint := "return a smaller value"
+			if c.Store != nil && r.storeErr == nil {
+				o.Handle = o.ExecutionID
+				hint = fmt.Sprintf("read it with cast.peek(%q, { path, offset, limit }) or cast.load(%q) in your next code", o.Handle, o.Handle)
+			}
+			preview, _ := json.Marshal(fmt.Sprintf("%s… (%d bytes in all: %s)", cut(out, c.MaxResult/4), len(out), hint))
+			o.Result = preview
+		}
 	}
-	if c.Log != nil {
-		c.Log(Record{Outcome: o, Time: began.UTC(), Code: code, Calls: r.calls})
+	if c.Store != nil && r.storeErr == nil {
+		if err := c.Store.finish(o, out); err != nil {
+			o.Logs = append(o.Logs, "castwork: execution log: "+err.Error())
+		}
+	} else if r.storeErr != nil {
+		o.Logs = append(o.Logs, "castwork: execution log: "+r.storeErr.Error())
 	}
 	return o
 }
 
+// cut shortens s to at most n bytes without splitting a UTF-8 sequence.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && s[n]&0xC0 == 0x80 {
+		n--
+	}
+	return s[:n]
+}
+
 // run is the host side of one execution.
 type run struct {
-	c     *Castwork
-	calls []CallRecord
-	logs  []string
-	bytes int
-	size  int
+	c        *Castwork
+	id       string
+	storeErr error
+	calls    []CallRecord
+	logs     []string
+	bytes    int
+	size     int
 }
 
 func (r *run) Log(line string) {
@@ -238,6 +261,9 @@ func (r *run) Call(ctx context.Context, connector, method, args string) (string,
 	rec.Millis, rec.Bytes = time.Since(began).Milliseconds(), len(out)
 	if err != nil {
 		rec.Error = err.Error()
+	}
+	if r.c.Store != nil && r.storeErr == nil {
+		r.storeErr = r.c.Store.call(r.id, rec, out)
 	}
 	r.calls = append(r.calls, rec)
 	r.bytes += len(out)
@@ -310,8 +336,28 @@ func (r *run) Meta(ctx context.Context, op, arg string) (string, error) {
 		return r.c.search(ctx, arg)
 	case "describe":
 		return r.c.describe(ctx, arg)
+	case "load":
+		data, err := r.c.result(arg)
+		return string(data), err
+	case "peek":
+		var o PeekOptions
+		if err := json.Unmarshal([]byte(arg), &o); err != nil {
+			return "", errors.New("cast.peek takes a handle and { path, offset, limit }")
+		}
+		data, err := r.c.result(o.Handle)
+		if err != nil {
+			return "", err
+		}
+		return Peek(data, o)
 	}
 	return "", fmt.Errorf("unknown cast.%s", op)
+}
+
+func (c *Castwork) result(handle string) ([]byte, error) {
+	if c.Store == nil {
+		return nil, errors.New("no result store: results are not kept")
+	}
+	return c.Store.Result(handle)
 }
 
 // Match is one search hit.
@@ -320,9 +366,17 @@ type Match struct {
 	Description string `json:"description,omitempty"`
 }
 
+// search ranks tools by how many words of q their path and description
+// hold, so a query of many words still finds the tools that match some.
+// A word that names a connector matches all of its tools; an empty query
+// lists every tool.
 func (c *Castwork) search(ctx context.Context, q string) (string, error) {
 	words := strings.Fields(strings.ToLower(q))
-	var hits []Match
+	type hit struct {
+		Match
+		score int
+	}
+	var hits []hit
 	for _, ns := range c.Namespaces() {
 		_, tools, err := c.connect(ctx, ns)
 		if err != nil {
@@ -330,20 +384,24 @@ func (c *Castwork) search(ctx context.Context, q string) (string, error) {
 		}
 		for _, t := range tools {
 			text := strings.ToLower(ns + "." + t.Name + " " + t.Description)
-			ok := true
+			score := 0
 			for _, w := range words {
-				ok = ok && strings.Contains(text, w)
+				if strings.Contains(text, w) {
+					score++
+				}
 			}
-			if ok {
-				hits = append(hits, Match{Path: ns + "." + t.Name, Description: firstLine(t.Description, 120)})
+			if score > 0 || len(words) == 0 {
+				hits = append(hits, hit{Match{Path: ns + "." + t.Name, Description: firstLine(t.Description, 120)}, score})
 			}
 		}
 	}
-	if len(hits) > 30 {
-		hits = hits[:30]
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	out := make([]Match, 0, min(len(hits), 30))
+	for i := 0; i < len(hits) && i < 30; i++ {
+		out = append(out, hits[i].Match)
 	}
-	out, err := json.Marshal(hits)
-	return string(out), err
+	raw, err := json.Marshal(out)
+	return string(raw), err
 }
 
 func (c *Castwork) describe(ctx context.Context, path string) (string, error) {

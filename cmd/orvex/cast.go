@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/cast"
@@ -17,9 +16,15 @@ import (
 
 // castCLI is Castwork: code mode over MCP tools, see docs/castwork.md.
 func castCLI(args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: orvex cast mcp | orvex cast run FILE|-  (connectors in ~/.castwork/config.json)")
+	usage := errors.New("usage: orvex cast init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result]  (connectors in ~/.castwork/config.json)")
 	if len(args) == 0 {
 		return usage
+	}
+	switch args[0] {
+	case "init":
+		return castInit(args[1:], out)
+	case "log", "show":
+		return castShow(args, out, usage)
 	}
 	cfg, err := cast.LoadConfig()
 	if err != nil {
@@ -27,8 +32,11 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 	}
 	c := cast.New(cfg)
 	defer c.Close()
-	if logf, err := castLog(); err == nil {
-		c.Log = logf
+	if s, err := castStore(); err == nil {
+		c.Store = s
+		defer s.Close()
+	} else {
+		fmt.Fprintln(os.Stderr, "castwork: execution log off:", err)
 	}
 	switch args[0] {
 	case "mcp":
@@ -101,26 +109,63 @@ func codemodeTool(namespaces []string) agentTool {
 	}
 }
 
-// castLog appends one JSON line per run to executions.jsonl in Castwork's
-// home, readable by the user only.
-func castLog() (func(cast.Record), error) {
+// castStore opens the execution log in Castwork's home.
+func castStore() (*cast.Store, error) {
 	home, err := cast.Home()
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return nil, err
+	return cast.OpenStore(home)
+}
+
+// castShow prints the latest runs, or one run with its calls.
+func castShow(args []string, out io.Writer, usage error) error {
+	s, err := castStore()
+	if err != nil {
+		return err
 	}
-	path := filepath.Join(home, "executions.jsonl")
-	var mu sync.Mutex
-	return func(r cast.Record) {
-		mu.Lock()
-		defer mu.Unlock()
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			return
+	defer s.Close()
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if args[0] == "log" {
+		n := 20
+		if len(args) > 2 {
+			return usage
 		}
-		defer f.Close()
-		_ = json.NewEncoder(f).Encode(r)
-	}, nil
+		if len(args) == 2 {
+			if n, err = strconv.Atoi(args[1]); err != nil || n < 1 {
+				return usage
+			}
+		}
+		runs, err := s.Executions(n)
+		if err != nil {
+			return err
+		}
+		for _, e := range runs {
+			line := fmt.Sprintf("%s  %s  %-9s %3d calls  %7d tool bytes  %6d result bytes  %5dms",
+				e.ID, e.Started.Local().Format("2006-01-02 15:04:05"), e.Status, e.Stats.Calls, e.Stats.ToolBytes, e.Stats.ResultBytes, e.Stats.Millis)
+			if e.Error != "" {
+				line += "  " + strings.SplitN(e.Error, "\n", 2)[0]
+			}
+			fmt.Fprintln(out, line)
+		}
+		return nil
+	}
+	if len(args) < 2 || len(args) > 3 || (len(args) == 3 && args[2] != "--result") {
+		return usage
+	}
+	if len(args) == 3 {
+		data, err := s.Result(args[1])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, string(data))
+		return err
+	}
+	e, err := s.Execution(args[1])
+	if err != nil {
+		return err
+	}
+	return enc.Encode(e)
 }

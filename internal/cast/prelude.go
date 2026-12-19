@@ -39,6 +39,8 @@ globalThis.console = Object.freeze({
 globalThis.cast = Object.freeze({
   search: async (q) => JSON.parse(__cast_meta("search", String(q ?? ""))),
   describe: async (path) => JSON.parse(__cast_meta("describe", String(path ?? ""))),
+  peek: async (handle, opts) => JSON.parse(__cast_meta("peek", JSON.stringify({ ...(opts ?? {}), handle: String(handle ?? "") }))),
+  load: async (handle) => JSON.parse(__cast_meta("load", String(handle ?? ""))),
 });
 `)
 	for _, c := range connectors {

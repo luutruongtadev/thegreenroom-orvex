@@ -96,8 +96,7 @@ func fake(t *testing.T) *Castwork {
 // return only the summary.
 func TestCodemodeRunsManyStepsInOneCall(t *testing.T) {
 	c := fake(t)
-	var logged []Record
-	c.Log = func(r Record) { logged = append(logged, r) }
+	c.Store = store(t)
 	o := c.Codemode(context.Background(), `async () => {
   const names = (await fs.list_dir({}) as string).split("\n").filter(n => n.endsWith(".json"));
   const pkgs = [];
@@ -112,8 +111,87 @@ func TestCodemodeRunsManyStepsInOneCall(t *testing.T) {
 	if string(o.Result) != `{"packages":["a","b"],"missing":[],"count":3,"text":"plain text"}` || o.Stats.Calls != 5 || len(o.Logs) != 1 {
 		t.Fatal(string(o.Result), o.Stats, o.Logs)
 	}
-	if len(logged) != 1 || len(logged[0].Calls) != 5 || logged[0].Calls[1].Method != "read_file" || string(logged[0].Calls[1].Args) != `{"path":"a.json"}` {
-		t.Fatal(logged)
+	e, err := c.Store.Execution(o.ExecutionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Status != "completed" || !strings.Contains(e.Code, "list_dir") || len(e.Calls) != 5 || e.Calls[1].Method != "read_file" || string(e.Calls[1].Args) != `{"path":"a.json"}` || len(e.Logs) != 1 {
+		t.Fatal(e)
+	}
+	// Each call's value is kept for replay.
+	if got, err := c.Store.CallResult(o.ExecutionID, 2); err != nil || string(got) != `{"name":"a","deps":["b"]}` {
+		t.Fatal(string(got), err)
+	}
+	if runs, err := c.Store.Executions(5); err != nil || len(runs) != 1 || runs[0].Stats.Calls != 5 {
+		t.Fatal(runs, err)
+	}
+}
+
+func store(t *testing.T) *Store {
+	t.Helper()
+	s, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+// A result too large to return is kept: the agent gets a preview, its
+// shape and a handle, and reads it back in later code.
+func TestLargeResultsComeBackThroughAHandle(t *testing.T) {
+	c := fake(t)
+	c.Store = store(t)
+	c.MaxResult = 256
+	o := c.Codemode(context.Background(), `async () => Array.from({ length: 50 }, (_, i) => ({ id: i, name: "item " + i, tags: ["a", "b"] }))`)
+	if o.Status != "completed" || !o.Truncated || o.Handle != o.ExecutionID || len(o.Result) > 256 {
+		t.Fatal(o)
+	}
+	if o.Shape != "array(50) of {id: number, name: string, tags: array(2) of string}" || !strings.Contains(string(o.Result), "cast.peek") {
+		t.Fatal(o.Shape, string(o.Result))
+	}
+	p := c.Codemode(context.Background(), `async () => {
+  const page = await cast.peek("`+o.Handle+`", { offset: 48 });
+  const one = await cast.peek("`+o.Handle+`", { path: "[7].name" });
+  const all = await cast.load("`+o.Handle+`");
+  return { length: page.length, ids: page.items.map((x: any) => x.id), name: one.value, sum: all.reduce((s: number, x: any) => s + x.id, 0) };
+}`)
+	if p.Status != "completed" || string(p.Result) != `{"length":50,"ids":[48,49],"name":"item 7","sum":1225}` {
+		t.Fatal(p)
+	}
+	q := c.Codemode(context.Background(), `async () => cast.peek("0000000000000000")`)
+	if q.Status != "error" || !strings.Contains(q.Error, "did not complete") {
+		t.Fatal(q)
+	}
+	// Without a store there is no handle, only the preview.
+	c.Store = nil
+	o = c.Codemode(context.Background(), `async () => "x".repeat(1000)`)
+	if !o.Truncated || o.Handle != "" || !strings.Contains(string(o.Result), "return a smaller value") {
+		t.Fatal(o)
+	}
+}
+
+func TestPeek(t *testing.T) {
+	doc := []byte(`{"b":{"list":[1,2,3,4],"text":"héllo world"},"a":true}`)
+	for _, tc := range []struct {
+		o    PeekOptions
+		want string
+	}{
+		{PeekOptions{}, `{"entries":{"a":true,"b":{"list":[1,2,3,4],"text":"héllo world"}},"keys":["a","b"],"length":2,"offset":0,"path":"","type":"object"}`},
+		{PeekOptions{Path: "b.list", Offset: 1, Limit: 2}, `{"items":[2,3],"length":4,"offset":1,"path":"b.list","type":"array"}`},
+		{PeekOptions{Path: "b.text", Offset: 1, Limit: 4}, `{"length":11,"offset":1,"path":"b.text","type":"string","value":"éllo"}`},
+		{PeekOptions{Path: "b.list[3]"}, `{"path":"b.list[3]","type":"number","value":4}`},
+		{PeekOptions{Path: "b.list", Offset: 9}, `{"items":[],"length":4,"offset":4,"path":"b.list","type":"array"}`},
+	} {
+		got, err := Peek(doc, tc.o)
+		if err != nil || got != tc.want {
+			t.Errorf("%+v: %s %v", tc.o, got, err)
+		}
+	}
+	for _, path := range []string{"c", "b.list.9", "a.x"} {
+		if _, err := Peek(doc, PeekOptions{Path: path}); err == nil {
+			t.Error("no error for", path)
+		}
 	}
 }
 
@@ -127,17 +205,23 @@ func TestCodemodeErrorsAndDiscovery(t *testing.T) {
 	if o.Status != "error" || !strings.Contains(o.Error, `cast.search("read")`) {
 		t.Fatal(o)
 	}
-	o = c.Codemode(context.Background(), `async () => ({ hits: await cast.search("write"), decl: await cast.describe("fs.read_file"), all: await cast.describe("fs") })`)
+	o = c.Codemode(context.Background(), `async () => ({ hits: await cast.search("write"), ranked: await cast.search("Write file zzz"), every: await cast.search(""), decl: await cast.describe("fs.read_file"), all: await cast.describe("fs") })`)
 	var got struct {
-		Hits []Match
-		Decl string
-		All  string
+		Hits   []Match
+		Ranked []Match
+		Every  []Match
+		Decl   string
+		All    string
 	}
 	if o.Status != "completed" || json.Unmarshal(o.Result, &got) != nil {
 		t.Fatal(o)
 	}
 	if len(got.Hits) != 1 || got.Hits[0].Path != "fs.write-file" {
 		t.Fatal(got.Hits)
+	}
+	// Tools that match some of the words still come back, best first.
+	if len(got.Ranked) != 4 || got.Ranked[0].Path != "fs.write-file" || len(got.Every) != 4 {
+		t.Fatal(got.Ranked, got.Every)
 	}
 	if got.Decl != "/** Read a file. */\nfs.read_file(args: { path: string /* File name */ }): Promise<unknown>" {
 		t.Fatal(got.Decl)
@@ -147,7 +231,7 @@ func TestCodemodeErrorsAndDiscovery(t *testing.T) {
 	}
 	c.MaxResult = 64
 	o = c.Codemode(context.Background(), `async () => "x".repeat(1000)`)
-	if o.Status != "completed" || !o.Truncated || o.Stats.ResultBytes != 1002 {
+	if o.Status != "completed" || !o.Truncated || o.Stats.ResultBytes != 1002 || o.Shape != "string(1000)" {
 		t.Fatal(o)
 	}
 }
