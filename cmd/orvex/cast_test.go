@@ -58,6 +58,13 @@ func TestCastMCP(t *testing.T) {
 	if err := castCLI([]string{"show", id, "--result"}, nil, &out); err != nil || strings.TrimSpace(out.String()) != "[2,4]" {
 		t.Fatal(out.String(), err)
 	}
+	out.Reset()
+	if err := castCLI([]string{"snippets", "mine"}, nil, &out); err != nil || !strings.Contains(out.String(), "no code has run 3 times") {
+		t.Fatal(out.String(), err)
+	}
+	if err := castCLI([]string{"snippets", "approve", "nope", "x"}, nil, &out); err == nil || !strings.Contains(err.Error(), `no snippet "nope"`) {
+		t.Fatal(err)
+	}
 }
 
 func TestCastInit(t *testing.T) {

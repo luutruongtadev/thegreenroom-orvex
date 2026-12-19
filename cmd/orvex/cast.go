@@ -16,7 +16,7 @@ import (
 
 // castCLI is Castwork: code mode over MCP tools, see docs/castwork.md.
 func castCLI(args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: orvex cast init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result] | approve EXECUTION_ID [NOTE] | reject EXECUTION_ID REASON  (connectors in ~/.castwork/config.json)")
+	usage := errors.New("usage: orvex cast init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result] | approve EXECUTION_ID [NOTE] | reject EXECUTION_ID REASON | snippets [mine | show ID | approve ID NAME [DESCRIPTION] | reject ID]  (connectors in ~/.castwork/config.json)")
 	if len(args) == 0 {
 		return usage
 	}
@@ -77,6 +77,8 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 			}
 			return o, nil
 		}, c.Limits.Timeout+3*time.Minute)
+	case "snippets":
+		return castSnippets(c, args[1:], out, usage)
 	case "approve", "reject":
 		if len(args) < 2 || len(args) > 3 || args[0] == "reject" && len(args) != 3 {
 			return usage
@@ -100,6 +102,73 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		return castPrint(out, c.Codemode(context.Background(), string(code)))
+	}
+	return usage
+}
+
+// castSnippets lists, mines and decides snippets.
+func castSnippets(c *cast.Castwork, args []string, out io.Writer, usage error) error {
+	if c.Store == nil {
+		return errors.New("no execution log: snippets come from it")
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	list := func(all []cast.Snippet) {
+		for _, s := range all {
+			name := s.Name
+			if name == "" {
+				name = "-"
+			}
+			passed := 0
+			for _, t := range s.Tests {
+				if t.Passed {
+					passed++
+				}
+			}
+			var params []string
+			for _, p := range s.Params {
+				params = append(params, p.Name+": "+p.Type)
+			}
+			fmt.Fprintf(out, "%s  %-9s %-20s %d/%d replays pass  (%s)  %s\n", s.ID, s.Status, name, passed, len(s.Tests), strings.Join(params, ", "), s.Description)
+		}
+	}
+	switch {
+	case len(args) == 0:
+		all, err := c.Store.Snippets()
+		if err != nil {
+			return err
+		}
+		list(all)
+		return nil
+	case args[0] == "mine" && len(args) == 1:
+		found, err := c.Mine(context.Background())
+		if err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			fmt.Fprintf(out, "no code has run %d times with other values since the last mining\n", cast.MinRuns)
+		}
+		list(found)
+		return nil
+	case args[0] == "show" && len(args) == 2:
+		s, err := c.Store.Snippet(args[1])
+		if err != nil {
+			return err
+		}
+		return enc.Encode(s)
+	case args[0] == "approve" && (len(args) == 3 || len(args) == 4):
+		description := ""
+		if len(args) == 4 {
+			description = args[3]
+		}
+		if err := c.Store.ApproveSnippet(args[1], args[2], description); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "approved: code finds it with cast.search and calls cast.run(%q, input)\n", args[2])
+		return nil
+	case args[0] == "reject" && len(args) == 2:
+		return c.Store.RejectSnippet(args[1])
 	}
 	return usage
 }
@@ -158,6 +227,7 @@ func codemodeTool(namespaces []string) agentTool {
 			"To learn the shape of a result, return a sample (the first item, Object.keys, a slice), never the whole data. " +
 			"Call a tool as `await ns.tool({ ...args })`; it returns the tool's result, parsed when it is JSON, and throws on error. " +
 			"Find tools with `await cast.search(\"words\")`, which returns paths and one-line descriptions, and read the types of the tools you use with `await cast.describe(\"ns.tool\")`. " +
+			"Search also finds tested snippets (snippet.name): prefer them, and call one with `await cast.run(\"name\", input)`. " +
 			"console.log lines come back in logs. The sandbox has no network and no files except through these tools. " +
 			"A call that changes data may pause the run for a person's approval; follow the outcome's next.",
 		Schema: object{"type": "object", "additionalProperties": false, "required": []string{"code"},

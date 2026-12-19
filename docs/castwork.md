@@ -384,6 +384,58 @@ Benchmark cho Castwork một luật `"*": allow`, vì cấu hình gọi trực t
 - Hỏi người dùng ngay trong lệnh gọi bằng MCP elicitation, thay cho tool `approve`. Cần vòng MCP xử lý được request hai chiều.
 - Ngân sách (số lệnh gọi, thời gian) theo cấu hình, và chạy trong một bước của flow Dev Kit để dùng luật action của bước đó.
 
-### Việc tiếp theo (P3)
+## P3 đã làm
 
-- Snippet miner: vân tay, gom cụm, tham số hóa, test replay từ execution log, `orvex cast snippets review`, `cast.run()`.
+Snippet miner chạy ngay trong Castwork, không cần dịch vụ riêng.
+
+1. **Vân tay:** khi một lần chạy hoàn tất và có gọi tool, code của nó được đưa về dạng chuẩn:
+   - esbuild bỏ kiểu và khoảng trắng;
+   - chuỗi và số được thay bằng chỗ trống;
+   - băm kết quả thành `shape`.
+     Hai lần chạy chỉ khác giá trị thì có cùng `shape`. Regex và template có `${…}` được giữ nguyên.
+2. **Gom cụm:** khi có từ 3 lần chạy hoàn tất cùng `shape` (`MinRuns`), Castwork tạo một ứng viên. Nó dùng tối đa 10 lần chạy mới nhất.
+3. **Tham số hóa:**
+   - Literal khác nhau giữa các lần chạy thành tham số `string` hoặc `number`; literal giống nhau giữ nguyên.
+   - Tên tham số lấy theo key đứng trước literal: `{ path: "a.json" }` cho ra `path`. Không có key thì đặt `value`, `value2`, …
+4. **Test replay:**
+   - Mỗi lần chạy gốc được chạy lại bằng snippet, với giá trị của chính lần đó. Tool trả kết quả từ log, giống cách replay ở P2, và không gọi server nào.
+   - Đạt khi số lệnh gọi giống nhau và kết quả trùng với `result.json` của lần chạy đó.
+   - Có lần chạy không đạt thì ứng viên mang trạng thái `failed` và không duyệt được. Ví dụ: kết quả có `Math.random()` không đặt trong `cast.step`.
+5. **Duyệt:** khi có ứng viên mới, `logs` của lần chạy báo `snippet candidate … awaits review`. Các lệnh:
+
+   ```bash
+   orvex cast snippets
+   ```
+
+   ```bash
+   orvex cast snippets show ID
+   ```
+
+   ```bash
+   orvex cast snippets approve ID package-info "Đọc một file package và đếm file"
+   ```
+
+   ```bash
+   orvex cast snippets reject ID
+   ```
+
+   - `snippets` không có tham số liệt kê tất cả; `snippets mine` gom lại toàn bộ log.
+   - Ứng viên bị từ chối giữ lại `shape`, nên cùng đoạn code sẽ không được đề xuất lại.
+
+6. **Dùng:**
+   - Snippet đã duyệt có trong `cast.search` dưới dạng `snippet.<tên>` và đứng trước tool khi cùng điểm.
+   - `cast.describe("snippet.<tên>")` cho khai báo `cast.run("tên", input: { path: string })`.
+   - Code gọi `await cast.run("tên", { … })`. Castwork kiểm tra input đúng tham số và kiểu. Lệnh gọi tool bên trong snippet vẫn đi qua luật, log và replay như mọi lệnh gọi khác.
+   - `snippet` là tên dành riêng, không đặt làm tên connector được.
+
+Snippet được lưu trong bảng `snippets` của `castwork.db`: code đã tham số hóa (bản gọn để chạy, bản dễ đọc để xem), tham số kèm ví dụ, các tool nó gọi, các lần chạy gốc và kết quả test.
+
+Giới hạn:
+
+- Miner chỉ nhận ra code **gửi lại gần như nguyên văn** với giá trị khác: lệnh lặp trong một phiên, công thức viết sẵn trong `CLAUDE.md`, script của người dùng. Agent viết lại code theo cách khác ở mỗi phiên thì `shape` khác nhau, nên không gom được. Chưa đo trên phiên làm việc thật.
+- Chưa nâng snippet thành bước của flow Dev Kit.
+
+### Việc tiếp theo
+
+- Cho agent hoặc người dùng đề xuất snippet từ một lần chạy và tự đánh dấu tham số, rồi vẫn qua test replay và người duyệt. Cách này bù cho giới hạn trên.
+- P4: plugin `castwork`, benchmark 3 lần mỗi bài, báo cáo.

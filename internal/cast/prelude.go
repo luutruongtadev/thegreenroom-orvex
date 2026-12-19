@@ -11,7 +11,7 @@ import (
 var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
 // reserved names a connector cannot take.
-var reserved = map[string]bool{"cast": true, "console": true, "globalThis": true, "JSON": true, "Object": true, "Promise": true}
+var reserved = map[string]bool{"cast": true, "snippet": true, "console": true, "globalThis": true, "JSON": true, "Object": true, "Promise": true}
 
 // Prelude defines the globals of the sandbox: one object per connector,
 // whose methods call its tools, plus cast and console. Tool results come
@@ -41,6 +41,12 @@ globalThis.cast = Object.freeze({
   describe: async (path) => JSON.parse(__cast_meta("describe", String(path ?? ""))),
   peek: async (handle, opts) => JSON.parse(__cast_meta("peek", JSON.stringify({ ...(opts ?? {}), handle: String(handle ?? "") }))),
   load: async (handle) => JSON.parse(__cast_meta("load", String(handle ?? ""))),
+  run: async (name, input) => {
+    if (input !== undefined && (input === null || typeof input !== "object" || Array.isArray(input)))
+      throw new TypeError("cast.run takes a snippet name and an input object");
+    const src = __cast_meta("run", JSON.stringify({ name: String(name), input: input ?? {} }));
+    return (0, eval)("(" + src + ")")(input ?? {});
+  },
   step: async (name, fn) => {
     if (typeof fn !== "function") throw new TypeError("cast.step takes a name and a function");
     const s = JSON.parse(__cast_meta("step", String(name)));

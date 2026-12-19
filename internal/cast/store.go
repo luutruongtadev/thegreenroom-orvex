@@ -53,6 +53,21 @@ CREATE TABLE IF NOT EXISTS calls (
   error TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (execution, seq)
 );
+CREATE TABLE IF NOT EXISTS snippets (
+  id TEXT PRIMARY KEY,
+  shape TEXT NOT NULL UNIQUE,
+  name TEXT UNIQUE,
+  status TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  params TEXT NOT NULL,
+  tools TEXT NOT NULL,
+  code TEXT NOT NULL,
+  fn TEXT NOT NULL,
+  members TEXT NOT NULL,
+  tests TEXT NOT NULL,
+  created TEXT NOT NULL,
+  decided TEXT NOT NULL DEFAULT ''
+);
 `
 
 // columns P2 added to calls: how the call was decided, a person's note,
@@ -81,6 +96,10 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := addColumns(db, "executions", []string{"shape TEXT NOT NULL DEFAULT ''"}); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -220,7 +239,7 @@ func (s *Store) decide(id string, approve bool, note string) (Execution, error) 
 }
 
 // finish records how a run ended and keeps its whole result.
-func (s *Store) finish(o Outcome, result string) error {
+func (s *Store) finish(o Outcome, result, shape string) error {
 	if o.Status == "completed" {
 		if err := os.WriteFile(filepath.Join(s.results(o.ExecutionID), "result.json"), []byte(result), 0o600); err != nil {
 			return err
@@ -231,8 +250,8 @@ func (s *Store) finish(o Outcome, result string) error {
 	if o.Truncated {
 		truncated = 1
 	}
-	_, err := s.db.Exec(`UPDATE executions SET status = ?, error = ?, logs = ?, calls = ?, tool_bytes = ?, result_bytes = ?, truncated = ?, ms = ? WHERE id = ?`,
-		o.Status, o.Error, string(logs), o.Stats.Calls, o.Stats.ToolBytes, o.Stats.ResultBytes, truncated, o.Stats.Millis, o.ExecutionID)
+	_, err := s.db.Exec(`UPDATE executions SET status = ?, error = ?, logs = ?, calls = ?, tool_bytes = ?, result_bytes = ?, truncated = ?, ms = ?, shape = ? WHERE id = ?`,
+		o.Status, o.Error, string(logs), o.Stats.Calls, o.Stats.ToolBytes, o.Stats.ResultBytes, truncated, o.Stats.Millis, shape, o.ExecutionID)
 	return err
 }
 

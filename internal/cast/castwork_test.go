@@ -246,7 +246,7 @@ func TestCodemodeErrorsAndDiscovery(t *testing.T) {
 }
 
 func TestConnectorNames(t *testing.T) {
-	for _, bad := range []string{"cast", "console", "my-server", "1fs", "__cast_x"} {
+	for _, bad := range []string{"cast", "snippet", "console", "my-server", "1fs", "__cast_x"} {
 		if ValidConnector(bad) == nil {
 			t.Error("accepted", bad)
 		}

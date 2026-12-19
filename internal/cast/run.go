@@ -144,8 +144,20 @@ func (c *Castwork) execute(ctx context.Context, id, code string, replay []CallRe
 		}
 	}
 	if c.Store != nil && r.storeErr == nil {
-		if err := c.Store.finish(o, out); err != nil {
+		shape := ""
+		if o.Status == "completed" && len(r.calls) > 0 {
+			if s, err := normalize(code); err == nil {
+				shape = s.shape
+			}
+		}
+		if err := c.Store.finish(o, out, shape); err != nil {
 			o.Logs = append(o.Logs, "castwork: execution log: "+err.Error())
+		} else if shape != "" {
+			// Code that ran MinRuns times with other values is proposed
+			// as a snippet; the person reviews it.
+			if s, err := c.mineShape(ctx, shape); err == nil && s != nil && s.Status == "candidate" {
+				o.Logs = append(o.Logs, fmt.Sprintf("castwork: this code has run %d times with other values; snippet candidate %s awaits review (orvex cast snippets show %s)", len(s.Members), s.ID, s.ID))
+			}
 		}
 	} else if r.storeErr != nil {
 		o.Logs = append(o.Logs, "castwork: execution log: "+r.storeErr.Error())
@@ -173,11 +185,14 @@ type run struct {
 	// by sequence number.
 	replay   []CallRecord
 	replayed int
-	pending  *Pending
-	calls    []CallRecord
-	steps    []int // indexes in calls of the open cast.step calls
-	logs     []string
-	size     int
+	// test answers every call from replay and writes nothing: a snippet
+	// replayed against a run it came from.
+	test    bool
+	pending *Pending
+	calls   []CallRecord
+	steps   []int // indexes in calls of the open cast.step calls
+	logs    []string
+	size    int
 }
 
 func (r *run) Log(line string) {
@@ -198,7 +213,7 @@ func (r *run) record(rec CallRecord, out string) {
 	} else {
 		r.calls = append(r.calls, rec)
 	}
-	if r.c.Store != nil && r.storeErr == nil {
+	if r.c.Store != nil && r.storeErr == nil && !r.test {
 		r.storeErr = r.c.Store.call(r.id, rec, out)
 	}
 }
@@ -207,6 +222,9 @@ func (r *run) Call(ctx context.Context, connector, method, args string) (string,
 	seq := len(r.calls) + 1
 	if seq <= len(r.replay) {
 		return r.again(ctx, r.replay[seq-1], connector, method, args)
+	}
+	if r.test {
+		return "", &abort{fmt.Errorf("made a call the run did not: %s.%s(%s)", connector, method, args)}
 	}
 	if len(r.calls) >= r.c.MaxCalls {
 		return "", fmt.Errorf("more than %d tool calls in one run", r.c.MaxCalls)
@@ -325,7 +343,12 @@ func findTool(tools []Tool, name string) (Tool, bool) {
 // Meta answers cast.search, cast.describe, cast.peek, cast.load and the
 // steps of cast.step.
 func (r *run) Meta(ctx context.Context, op, arg string) (string, error) {
+	if r.test && (op == "search" || op == "describe") {
+		return "", &abort{errors.New("a snippet cannot use cast.search or cast.describe")}
+	}
 	switch op {
+	case "run":
+		return r.c.snippet(arg)
 	case "search":
 		return r.c.search(ctx, arg)
 	case "describe":
@@ -361,7 +384,7 @@ func (r *run) stepBegin(name string) (string, error) {
 		if prev.Connector != "cast" || prev.Method != "step" || !sameJSON(prev.Args, args) {
 			return "", r.diverged(prev, "cast.step("+string(args)+")")
 		}
-		if !prev.Done {
+		if !prev.Done && !r.test {
 			// The run paused inside this step: run it again.
 			r.calls = append(r.calls, prev)
 			r.steps = append(r.steps, seq-1)

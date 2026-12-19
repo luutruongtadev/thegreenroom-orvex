@@ -219,6 +219,19 @@ func (c *Castwork) search(ctx context.Context, q string) (string, error) {
 		score int
 	}
 	var hits []hit
+	// Approved snippets come first among equals: they are tested code.
+	for _, s := range c.snippets() {
+		text := strings.ToLower("snippet." + s.Name + " " + s.Description + " " + strings.Join(s.Tools, " "))
+		score := 0
+		for _, w := range words {
+			if strings.Contains(text, w) {
+				score++
+			}
+		}
+		if score > 0 || len(words) == 0 {
+			hits = append(hits, hit{Match{Path: "snippet." + s.Name, Description: firstLine(s.Description, 120) + ` (call with cast.run)`}, score})
+		}
+	}
 	for _, ns := range c.Namespaces() {
 		_, tools, err := c.connect(ctx, ns)
 		if err != nil {
@@ -248,6 +261,15 @@ func (c *Castwork) search(ctx context.Context, q string) (string, error) {
 
 func (c *Castwork) describe(ctx context.Context, path string) (string, error) {
 	ns, name, _ := strings.Cut(path, ".")
+	if ns == "snippet" {
+		for _, s := range c.snippets() {
+			if s.Name == name {
+				out, err := json.Marshal(s.Declaration())
+				return string(out), err
+			}
+		}
+		return "", fmt.Errorf("no approved snippet %s: find one with cast.search", name)
+	}
 	_, tools, err := c.connect(ctx, ns)
 	if err != nil {
 		return "", err
