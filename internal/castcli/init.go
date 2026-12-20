@@ -1,4 +1,4 @@
-package main
+package castcli
 
 import (
 	"bytes"
@@ -44,7 +44,7 @@ func castInit(args []string, out io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: orvex cast init [--client claude|codex|all] [--scope user|project|local] [--import .mcp.json] [--guide=false] [--dry-run]")
+		return errors.New("usage: " + prog.Name + " init [--client claude|codex|all] [--scope user|project|local] [--import .mcp.json] [--guide=false] [--dry-run]")
 	}
 	var clients []string
 	switch *client {
@@ -203,7 +203,7 @@ func castClaude(exe, scope string, dry bool, out io.Writer, say func(string, ...
 	default:
 		return fmt.Errorf("--scope is user, project or local, not %q", scope)
 	}
-	args := []string{"mcp", "add", "--scope", scope, "castwork", "--", exe, "cast", "mcp"}
+	args := append([]string{"mcp", "add", "--scope", scope, "castwork", "--", exe}, prog.MCP...)
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		fmt.Fprintf(out, "Claude Code is not on PATH; to add Castwork run:\n  claude %s\n", shellJoin(args))
@@ -314,7 +314,11 @@ func castCodex(exe string, dry bool, say func(string, ...any)) error {
 		}
 	}
 	quote := func(s string) string { b, _ := json.Marshal(s); return string(b) }
-	block := fmt.Sprintf("[mcp_servers.castwork]\ncommand = %s\nargs = [\"cast\", \"mcp\"]\n", quote(exe))
+	quoted := make([]string, len(prog.MCP))
+	for i, a := range prog.MCP {
+		quoted[i] = quote(a)
+	}
+	block := fmt.Sprintf("[mcp_servers.castwork]\ncommand = %s\nargs = [%s]\n", quote(exe), strings.Join(quoted, ", "))
 	if len(data) > 0 {
 		sep := "\n"
 		if !bytes.HasSuffix(data, []byte("\n")) {

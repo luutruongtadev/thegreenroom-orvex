@@ -1,8 +1,10 @@
-package main
+package castcli
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -11,7 +13,7 @@ import (
 	"time"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/cast"
-	"github.com/luutruongtadev/thegreenroom-orvex/internal/devkit"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/mcpserve"
 )
 
 // Castwork inside a Dev Kit step. The step's gate decides about each tool
@@ -25,9 +27,27 @@ import (
 //
 // Without either, Castwork runs on its own rules alone.
 
-// castRunsCode reports whether tool, as Claude Code names it, is a
-// Castwork tool that runs code and so makes tool calls.
-func castRunsCode(tool string) bool {
+// gateRequest and gateAnswer are what a Dev Kit gate server reads and
+// answers (devkit.GateRequest and devkit.GateAnswer), kept apart so the
+// castwork binary needs no Dev Kit.
+type gateRequest struct {
+	Event     string         `json:"event,omitempty"`
+	Tool      string         `json:"tool"`
+	Args      map[string]any `json:"args"`
+	ToolUseID string         `json:"toolUseId,omitempty"`
+	Mode      string         `json:"mode,omitempty"`
+	Parent    string         `json:"parent,omitempty"`
+}
+
+type gateAnswer struct {
+	Ask    bool   `json:"ask,omitempty"`
+	Allow  bool   `json:"allow"`
+	Reason string `json:"reason"`
+}
+
+// RunsCode reports whether tool, as Claude Code names it, is a Castwork
+// tool that runs code and so makes tool calls.
+func RunsCode(tool string) bool {
 	for _, server := range []string{"mcp__castwork__", "mcp__plugin_castwork_castwork__"} {
 		if name, ok := strings.CutPrefix(tool, server); ok {
 			return name == "codemode" || name == "approve" || name == "reject"
@@ -41,20 +61,57 @@ type castTicketFile struct {
 	Created          time.Time
 }
 
-func castTicket(toolUse string) (string, error) { return hookPath("castwork-" + digest(toolUse)) }
+// sessions is where Orvex's session hook keeps its files: ORVEX_HOME, or
+// ~/.orvex, then sessions.
+func sessions() (string, error) {
+	h := os.Getenv("ORVEX_HOME")
+	if h == "" {
+		u, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		h = filepath.Join(u, ".orvex")
+	}
+	return filepath.Join(h, "sessions"), nil
+}
 
-// saveCastTicket leaves the session's gate for the Castwork call toolUse.
-func saveCastTicket(toolUse, url, token, mode string) error {
+func castTicket(toolUse string) (string, error) {
+	dir, err := sessions()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(toolUse))
+	return filepath.Join(dir, "castwork-"+hex.EncodeToString(sum[:])), nil
+}
+
+// SaveTicket leaves the session's gate for the Castwork call toolUse. The
+// session hook calls it once it lets codemode, approve or reject run.
+func SaveTicket(toolUse, url, token, mode string) error {
 	path, err := castTicket(toolUse)
 	if err != nil {
 		return err
 	}
-	return saveHookFile(path, castTicketFile{URL: url, Token: token, Mode: mode, Created: time.Now()})
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(castTicketFile{URL: url, Token: token, Mode: mode, Created: time.Now()})
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	return err
 }
 
-// castFlowGate finds the gate of the step this tool call runs in, if any.
-func castFlowGate(ctx context.Context) cast.FlowGate {
-	toolUse := toolUseID(ctx)
+// FlowGate finds the gate of the step this tool call runs in, if any.
+func FlowGate(ctx context.Context) cast.FlowGate {
+	toolUse := mcpserve.ToolUseID(ctx)
 	if toolUse == "" && freshCastTickets() {
 		// A step holds some session, and this call cannot be matched to its
 		// ticket: refuse every call rather than run ungated.
@@ -91,7 +148,7 @@ type httpFlowGate struct {
 // freshCastTickets reports whether a session hook left a Castwork ticket
 // in the last five minutes, and clears older ones.
 func freshCastTickets() bool {
-	dir, err := hookPath("")
+	dir, err := sessions()
 	if err != nil {
 		return false
 	}
@@ -114,26 +171,26 @@ func freshCastTickets() bool {
 	return fresh
 }
 
-func (g *httpFlowGate) post(ctx context.Context, r devkit.GateRequest) (devkit.GateAnswer, bool) {
+func (g *httpFlowGate) post(ctx context.Context, r gateRequest) (gateAnswer, bool) {
 	if g.refusal != "" || g.url == "" {
-		return devkit.GateAnswer{Reason: g.refusal}, false
+		return gateAnswer{Reason: g.refusal}, false
 	}
 	body, _ := json.Marshal(r)
 	req, err := http.NewRequestWithContext(ctx, "POST", g.url, bytes.NewReader(body))
 	if err != nil {
-		return devkit.GateAnswer{Reason: err.Error()}, false
+		return gateAnswer{Reason: err.Error()}, false
 	}
 	req.Header.Set("Authorization", "Bearer "+g.token)
 	req.Header.Set("Content-Type", "application/json")
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
-		return devkit.GateAnswer{Reason: "Orvex gate unreachable: " + err.Error()}, false
+		return gateAnswer{Reason: "Orvex gate unreachable: " + err.Error()}, false
 	}
 	defer res.Body.Close()
-	var a devkit.GateAnswer
+	var a gateAnswer
 	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&a) != nil {
-		return devkit.GateAnswer{Reason: "Orvex gate answered " + res.Status}, false
+		return gateAnswer{Reason: "Orvex gate answered " + res.Status}, false
 	}
 	return a, true
 }
@@ -141,7 +198,7 @@ func (g *httpFlowGate) post(ctx context.Context, r devkit.GateRequest) (devkit.G
 func (g *httpFlowGate) Check(ctx context.Context, id, tool string, args json.RawMessage) (string, string) {
 	var a map[string]any
 	_ = json.Unmarshal(args, &a)
-	r := devkit.GateRequest{Event: "PreToolUse", Tool: tool, Args: a, ToolUseID: id, Mode: g.mode}
+	r := gateRequest{Event: "PreToolUse", Tool: tool, Args: a, ToolUseID: id, Mode: g.mode}
 	if !g.session {
 		r.Event, r.Parent = "", g.parent
 	}
@@ -167,5 +224,5 @@ func (g *httpFlowGate) Settle(ctx context.Context, id, tool string, approved boo
 	if approved {
 		event = "PostToolUse"
 	}
-	g.post(ctx, devkit.GateRequest{Event: event, Tool: tool, ToolUseID: id})
+	g.post(ctx, gateRequest{Event: event, Tool: tool, ToolUseID: id})
 }

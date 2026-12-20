@@ -3,11 +3,10 @@
     "command": "git",
     "args": [
       "-c",
-      "alias.orvex-launch=!exec /bin/sh",
-      "orvex-launch",
-      "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+      "alias.castwork-launch=!exec /bin/sh",
+      "castwork-launch",
+      "${CLAUDE_PLUGIN_ROOT}/scripts/castwork",
       "--git-launch",
-      "cast",
       "mcp"
     ]
   }

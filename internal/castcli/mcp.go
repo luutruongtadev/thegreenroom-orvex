@@ -1,4 +1,4 @@
-package main
+package castcli
 
 import (
 	"bufio"
@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/mcpserve"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -17,7 +18,7 @@ import (
 // while a tool call runs, so a call that needs approval can ask the person
 // with MCP elicitation and get the client's answer. Requests are still
 // answered one at a time, in the order they came.
-func castLoop(input io.Reader, output io.Writer, tools []agentTool, call func(context.Context, string, json.RawMessage) (any, error)) error {
+func castLoop(input io.Reader, output io.Writer, tools []mcpserve.Tool, call func(context.Context, string, json.RawMessage) (any, error)) error {
 	var (
 		sendMu  sync.Mutex
 		enc     = json.NewEncoder(output)
@@ -123,7 +124,7 @@ func castLoop(input io.Reader, output io.Writer, tools []agentTool, call func(co
 		go func(prev <-chan struct{}) {
 			defer close(mine)
 			<-prev
-			if response, ok := mcpRespond(base, line, tools, call, 0); ok {
+			if response, ok := (mcpserve.Server{Name: "castwork", Version: prog.Version, Tools: tools, Call: call}).Respond(base, line); ok {
 				_ = send(response)
 			}
 		}(prev)

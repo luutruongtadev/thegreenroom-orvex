@@ -36,7 +36,8 @@ Từ bản 1.2.0, cùng marketplace có plugin `castwork` ([docs/castwork.md](ca
 /plugin install castwork@orvex-dev-kit
 ```
 
-- Plugin chạy `orvex cast mcp` qua cùng launcher, cùng phiên bản binary và cùng `SHA256SUMS` với plugin `orvex`. CI và workflow phát hành kiểm tra hai bản luôn giống nhau.
+- Plugin tải binary riêng `castwork-<os>-<arch>` (khoảng 23 MB, không có engine hay Dev Kit) từ cùng bản phát hành với plugin `orvex`, đối chiếu với `castwork-plugin/SHA256SUMS`, rồi chạy `castwork mcp`. Binary được cất ở `${CLAUDE_PLUGIN_DATA}/bin/<version>` của plugin castwork. Release có thêm `CASTWORK-SHA256SUMS`.
+- Hai plugin luôn ghim cùng phiên bản; CI và workflow phát hành kiểm tra điều đó.
 - `/castwork:setup` giúp chọn MCP server cho codemode, ghi vào `~/.castwork/config.json`.
 - `/castwork:snippets` dùng để xem và duyệt snippet.
 - Skill `castwork` dặn Claude khi nào dùng `codemode`, cách lấy phần kết quả lớn và cách xử lý lần chạy bị dừng.

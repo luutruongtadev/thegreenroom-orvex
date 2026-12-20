@@ -1,8 +1,9 @@
-package main
+package castcli
 
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func TestCastMCP(t *testing.T) {
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"codemode","arguments":{"code":"async () => { throw new Error('bad') }"}}}
 `)
 	var out bytes.Buffer
-	if err := castCLI([]string{"mcp"}, in, &out); err != nil {
+	if err := testRun([]string{"mcp"}, in, &out); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -42,7 +43,7 @@ func TestCastMCP(t *testing.T) {
 		t.Fatal(lines[2])
 	}
 	out.Reset()
-	if err := castCLI([]string{"log"}, nil, &out); err != nil {
+	if err := testRun([]string{"log"}, nil, &out); err != nil {
 		t.Fatal(err)
 	}
 	runs := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -51,18 +52,18 @@ func TestCastMCP(t *testing.T) {
 	}
 	id := strings.Fields(runs[1])[0]
 	out.Reset()
-	if err := castCLI([]string{"show", id}, nil, &out); err != nil || !strings.Contains(out.String(), `"code": "async () => { console.log('hi')`) {
+	if err := testRun([]string{"show", id}, nil, &out); err != nil || !strings.Contains(out.String(), `"code": "async () => { console.log('hi')`) {
 		t.Fatal(out.String(), err)
 	}
 	out.Reset()
-	if err := castCLI([]string{"show", id, "--result"}, nil, &out); err != nil || strings.TrimSpace(out.String()) != "[2,4]" {
+	if err := testRun([]string{"show", id, "--result"}, nil, &out); err != nil || strings.TrimSpace(out.String()) != "[2,4]" {
 		t.Fatal(out.String(), err)
 	}
 	out.Reset()
-	if err := castCLI([]string{"snippets", "mine"}, nil, &out); err != nil || !strings.Contains(out.String(), "no code has run 3 times") {
+	if err := testRun([]string{"snippets", "mine"}, nil, &out); err != nil || !strings.Contains(out.String(), "no code has run 3 times") {
 		t.Fatal(out.String(), err)
 	}
-	if err := castCLI([]string{"snippets", "approve", "nope", "x"}, nil, &out); err == nil || !strings.Contains(err.Error(), `no snippet "nope"`) {
+	if err := testRun([]string{"snippets", "approve", "nope", "x"}, nil, &out); err == nil || !strings.Contains(err.Error(), `no snippet "nope"`) {
 		t.Fatal(err)
 	}
 }
@@ -94,7 +95,7 @@ func TestCastInit(t *testing.T) {
 	var out bytes.Buffer
 	for i := 0; i < 2; i++ {
 		out.Reset()
-		if err := castCLI([]string{"init", "--client", "all", "--import", ".mcp.json"}, nil, &out); err != nil {
+		if err := testRun([]string{"init", "--client", "all", "--import", ".mcp.json"}, nil, &out); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -129,4 +130,9 @@ func TestCastInit(t *testing.T) {
 	if data, _ := os.ReadFile("AGENTS.md"); !strings.HasPrefix(string(data), "# Project\n\n<!-- castwork:begin -->") {
 		t.Fatal(string(data))
 	}
+}
+
+// testRun runs Castwork as orvex cast.
+func testRun(args []string, in io.Reader, out io.Writer) error {
+	return Run(Program{Name: "orvex cast", MCP: []string{"cast", "mcp"}, Version: "test"}, args, in, out)
 }

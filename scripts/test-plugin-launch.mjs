@@ -64,15 +64,12 @@ try {
   assert.match(cold.stdout, /Solo: valid/);
   assert.doesNotMatch(run(validate).stderr, /downloading/);
   assert.deepEqual(JSON.parse(run(hook, event).stdout), {});
-  // Castwork ships the same launcher and pinned binary, and asks the person
-  // before an approval without needing the binary.
-  for (const file of ["scripts/orvex", "BINARY_VERSION", "SHA256SUMS"]) {
-    assert.equal(
-      readFileSync(join("castwork-plugin", file), "utf8"),
-      readFileSync(join("plugin", file), "utf8"),
-      `castwork-plugin/${file} differs from plugin/${file}`,
-    );
-  }
+  // Castwork pins its own binary from the same release, and asks the
+  // person before an approval without needing it.
+  assert.equal(
+    readFileSync("castwork-plugin/BINARY_VERSION", "utf8"),
+    readFileSync("plugin/BINARY_VERSION", "utf8"),
+  );
   assert.equal(
     JSON.parse(
       readFileSync("castwork-plugin/.claude-plugin/plugin.json", "utf8"),
@@ -82,6 +79,33 @@ try {
   );
   const castRoot = join(temp, "castwork copy");
   cpSync("castwork-plugin", castRoot, { recursive: true });
+  const castMCP = JSON.parse(
+    readFileSync(join(castRoot, ".mcp.json"), "utf8"),
+  ).castwork;
+  assert.deepEqual(castMCP.args.slice(-1), ["mcp"]);
+  const castVersion = {
+    ...castMCP,
+    args: [...castMCP.args.slice(0, -1), "version"],
+  };
+  const castEnv = { ...env, CLAUDE_PLUGIN_ROOT: castRoot };
+  const castRun = () => {
+    const result = spawnSync(
+      castVersion.command,
+      castVersion.args.map((a) =>
+        a.replace("${CLAUDE_PLUGIN_ROOT}", () => castRoot),
+      ),
+      { cwd, env: castEnv, encoding: "utf8", timeout: 90000 },
+    );
+    assert.equal(result.status, 0, String(result.error || result.stderr));
+    return result;
+  };
+  const castCold = castRun();
+  assert.match(castCold.stderr, /downloading castwork-/);
+  assert.equal(
+    castCold.stdout.trim(),
+    "castwork " + readFileSync("castwork-plugin/BINARY_VERSION", "utf8").trim(),
+  );
+  assert.doesNotMatch(castRun().stderr, /downloading/);
   const ask = JSON.parse(
     readFileSync(join(castRoot, "hooks/hooks.json"), "utf8"),
   ).hooks.PreToolUse[0];

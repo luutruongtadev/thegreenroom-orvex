@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/castcli"
 	"io"
 	"net/http"
 	"os"
@@ -51,7 +52,7 @@ func run(args []string) error {
 		case "dev":
 			return devKit(args[1:], os.Stdout)
 		case "cast":
-			return castCLI(args[1:], os.Stdin, os.Stdout)
+			return castcli.Run(castcli.Program{Name: "orvex cast", MCP: []string{"cast", "mcp"}, Version: buildVersion}, args[1:], os.Stdin, os.Stdout)
 		}
 	}
 	if len(args) == 1 && args[0] == "engine" {

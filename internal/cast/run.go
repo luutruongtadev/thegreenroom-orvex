@@ -156,7 +156,7 @@ func (c *Castwork) execute(ctx context.Context, id, code string, replay []CallRe
 			// Code that ran MinRuns times with other values is proposed
 			// as a snippet; the person reviews it.
 			if s, err := c.mineShape(ctx, shape); err == nil && s != nil && s.Status == "candidate" {
-				o.Logs = append(o.Logs, fmt.Sprintf("castwork: this code has run %d times with other values; snippet candidate %s awaits review (orvex cast snippets show %s)", len(s.Members), s.ID, s.ID))
+				o.Logs = append(o.Logs, fmt.Sprintf("castwork: this code has run %d times with other values; snippet candidate %s awaits review (snippets tool, or castwork snippets show %s)", len(s.Members), s.ID, s.ID))
 			}
 		}
 	} else if r.storeErr != nil {

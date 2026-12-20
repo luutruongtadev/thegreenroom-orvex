@@ -2,7 +2,10 @@
 
 Castwork là một MCP server chạy trên máy dev. Nó gom các MCP server khác lại và cho coding agent (Claude Code, Codex, Cursor…) **viết code để gọi tool** thay vì gọi từng tool một. Code chạy trong sandbox local, mọi lệnh gọi được ghi log. Những đoạn code lặp lại được **tự phát hiện và đề xuất thành snippet** có tham số và có test.
 
-Castwork là sản phẩm riêng, có plugin riêng, nhưng nằm chung repo và chung binary `orvex` để dùng lại những gì Orvex đã có. Lệnh: `orvex cast …`.
+Castwork là sản phẩm riêng, có plugin riêng, và nằm chung repo với Orvex để dùng lại những gì Orvex đã có (action rules, cách replay, launcher, quy trình phát hành).
+
+- Từ bản 1.2.0, Castwork có **binary riêng `castwork`** (`cmd/castwork`), khoảng 23 MB, không chứa engine, Dev Kit, PostgreSQL hay gRPC. Plugin `castwork` tải binary này.
+- Binary `orvex` vẫn có đủ các lệnh đó dưới tên `orvex cast …`, cùng code (`internal/castcli`). Tài liệu này viết `orvex cast`; với binary riêng thì bỏ chữ `orvex`, ví dụ `castwork init`, `castwork snippets`.
 
 ## Mục tiêu
 
@@ -535,6 +538,6 @@ Context ban đầu với 5 tool (`codemode`, `approve`, `reject`, `snippets`, `a
 Plugin `castwork` cần bản phát hành có `orvex cast`. Bản 1.2.0 được chuẩn bị theo cách của 1.1.0:
 
 1. `plugin/` và `castwork-plugin/` cùng có `version` và `BINARY_VERSION` 1.2.0.
-2. `SHA256SUMS` là checksum của 6 binary build bằng Go 1.24.6 với `-trimpath -buildvcs=false -ldflags="-s -w -X main.buildVersion=1.2.0"`. Build tái lập được: build lại 1.1.0 theo cách này ra đúng checksum đã phát hành.
+2. `plugin/SHA256SUMS` là checksum của 6 binary `orvex`, `castwork-plugin/SHA256SUMS` của 6 binary `castwork`, đều build bằng Go 1.24.6 với `-trimpath -buildvcs=false -ldflags="-s -w -X main.buildVersion=1.2.0"` (`./cmd/orvex` và `./cmd/castwork`). Build tái lập được: build lại 1.1.0 theo cách này ra đúng checksum đã phát hành.
 3. `marketplace.json` có lại mục `castwork`.
 4. Người có quyền tạo tag `orvex-v1.2.0` trên commit đó. Workflow `devkit-release.yml` build, đối chiếu checksum với cả hai plugin và đăng release. Sau khi release có đủ file mới đưa commit vào main, vì marketplace trên main đọc `BINARY_VERSION` ngay.

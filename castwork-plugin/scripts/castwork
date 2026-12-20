@@ -1,5 +1,6 @@
 #!/bin/sh
-# Both MCP and hooks resolve the same pinned binary. Keep stdout for JSON-RPC.
+# Runs the pinned castwork binary, downloading and checking it on first use.
+# Keep stdout for JSON-RPC.
 set -eu
 umask 077
 # Git for Windows supplies its own /bin/sh, even if bash on PATH is WSL.
@@ -14,20 +15,8 @@ if [ "${1:-}" = --git-launch ]; then
   fi
 fi
 root=${CLAUDE_PLUGIN_ROOT:?Missing Claude plugin root}
-# Never migrate an application's database merely because its editor opened.
-unset DATABASE_URL
-if [ -n "${ORVEX_PLUGIN_DATABASE_URL:-}" ]; then
-  export DATABASE_URL="$ORVEX_PLUGIN_DATABASE_URL"
-fi
-unset ORVEX_PLUGIN_DATABASE_URL
-if [ -x "$root/scripts/orvex.exe" ]; then
-  exec "$root/scripts/orvex.exe" "$@"
-fi
-if [ -x "$root/scripts/orvex-native" ]; then
-  exec "$root/scripts/orvex-native" "$@"
-fi
 
-fail() { echo "Orvex: $*" >&2; exit 2; }
+fail() { echo "Castwork: $*" >&2; exit 2; }
 cpu=$(uname -m)
 suffix=
 case "$(uname -s)" in
@@ -54,10 +43,10 @@ version=$(cat "$root/BINARY_VERSION")
 case "$version" in
   ''|*[!0-9.]*) fail "Invalid binary version." ;;
 esac
-asset=orvex-$os-$arch
+asset=castwork-$os-$arch
 expected=$(awk -v file="$asset" '$2==file {print $1}' "$root/SHA256SUMS")
 [ "${#expected}" = 64 ] || fail "Missing checksum for $asset."
-dir="${CLAUDE_PLUGIN_DATA:-${HOME:?}/.orvex/plugin}/bin/$version"
+dir="${CLAUDE_PLUGIN_DATA:-${HOME:?}/.castwork/plugin}/bin/$version"
 if [ "$os" = windows ] && command -v cygpath >/dev/null; then dir=$(cygpath -u "$dir"); fi
 bin="$dir/$asset$suffix"
 valid() {
@@ -110,7 +99,7 @@ install_native() (
   done
   if valid "$bin"; then exit 0; fi
   url="https://github.com/luutruongtadev/thegreenroom-orvex/releases/download/orvex-v$version/$asset.gz"
-  echo "Orvex: downloading $asset v$version" >&2
+  echo "Castwork: downloading $asset v$version" >&2
   curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 60 --retry 2 -o "$tmp/download.gz" "$url" || exit 1
   gzip -dc "$tmp/download.gz" > "$tmp/native$suffix" || exit 1
   valid "$tmp/native$suffix" || fail "SHA-256 mismatch for $asset. Refusing to execute."
@@ -122,14 +111,6 @@ install_native() (
 )
 
 if ! valid "$bin"; then
-  # Only MCP downloads. A failed first install must not block unrelated tools.
-  if [ "${1:-}" = dev ] && [ "${2:-}" = hook ]; then
-    for binding in "${ORVEX_HOME:-$HOME/.orvex}"/sessions/????????????????????????????????????????????????????????????????; do
-      if [ -e "$binding" ]; then fail "Unavailable during a claimed step. Reconnect MCP."; fi
-    done
-    printf '{}\n'
-    exit 0
-  fi
   install_native || fail "Install failed. Check network, curl, gzip and SHA-256 tools, then reconnect MCP."
 fi
 [ -x "$bin" ] || fail "Cache is not executable. Check filesystem permissions."

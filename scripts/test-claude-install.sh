@@ -78,4 +78,34 @@ echo corrupt >> "$tmp/native"
 for bin in "$CLAUDE_PLUGIN_DATA"/bin/*/orvex-linux-amd64; do echo corrupt >> "$bin"; done
 if "$launcher" mcp 2>"$tmp/failure"; then exit 1; fi
 grep -q 'SHA-256 mismatch' "$tmp/failure"
+
+# Castwork's launcher fetches castwork-<os>-<arch> from the same release.
+unset PROCESSOR_ARCHITECTURE EXPECTED_DB ORVEX_PLUGIN_DATABASE_URL
+export CLAUDE_PLUGIN_ROOT="$tmp/castwork checkout" CLAUDE_PLUGIN_DATA="$tmp/castwork cache" DATABASE_URL=
+mkdir -p "$CLAUDE_PLUGIN_ROOT"
+cp castwork-plugin/BINARY_VERSION "$CLAUDE_PLUGIN_ROOT/"
+printf '#!/bin/sh\necho "$*"\n' > "$tmp/native"
+if command -v sha256sum >/dev/null; then sha=$(sha256sum < "$tmp/native"); else sha=$(shasum -a 256 < "$tmp/native"); fi
+for os in linux darwin windows; do
+ for arch in amd64 arm64; do echo "${sha%% *}  castwork-$os-$arch"; done
+done > "$CLAUDE_PLUGIN_ROOT/SHA256SUMS"
+: > "$tmp/requests"
+launcher=castwork-plugin/scripts/castwork
+export SYSTEM=Linux CPU=x86_64
+"$launcher" mcp > "$tmp/a" &
+pid=$!
+"$launcher" mcp > "$tmp/b"
+wait "$pid"
+test "$(cat "$tmp/a")" = mcp
+cmp "$tmp/a" "$tmp/b"
+test "$(wc -l < "$tmp/requests")" -eq 1
+grep -Fq "/download/orvex-v$(cat castwork-plugin/BINARY_VERSION)/castwork-linux-amd64.gz" "$tmp/requests"
+export SYSTEM=Darwin CPU=arm64
+test "$("$launcher" mcp)" = mcp
+grep -Fq "/castwork-darwin-arm64.gz" "$tmp/requests"
+export SYSTEM=Linux CPU=x86_64
+echo corrupt >> "$tmp/native"
+for bin in "$CLAUDE_PLUGIN_DATA"/bin/*/castwork-linux-amd64; do echo corrupt >> "$bin"; done
+if "$launcher" mcp 2>"$tmp/failure"; then exit 1; fi
+grep -q 'Castwork: SHA-256 mismatch' "$tmp/failure"
 echo 'Installer checks passed'

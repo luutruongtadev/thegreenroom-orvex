@@ -1,10 +1,11 @@
-package main
+package castcli
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/mcpserve"
 	"io"
 	"os"
 	"strconv"
@@ -13,9 +14,25 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/cast"
 )
 
-// castCLI is Castwork: code mode over MCP tools, see docs/castwork.md.
-func castCLI(args []string, in io.Reader, out io.Writer) error {
-	usage := errors.New("usage: orvex cast init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result] | approve EXECUTION_ID [NOTE] | reject EXECUTION_ID REASON | snippets [mine | show ID | propose EXECUTION_ID NAME PARAM=VALUE... | approve ID NAME [DESCRIPTION] | reject ID]  (connectors in ~/.castwork/config.json)")
+// Program is how Castwork is started: as orvex cast, or as castwork.
+type Program struct {
+	// Name is the command line before the subcommand, in usage and hints.
+	Name string
+	// MCP are the arguments after the executable that start the MCP server.
+	MCP []string
+	// Version goes in the MCP server's serverInfo.
+	Version string
+}
+
+// prog is the Program of the current Run.
+var prog = Program{Name: "castwork", MCP: []string{"mcp"}, Version: "dev"}
+
+type object = map[string]any
+
+// Run is Castwork: code mode over MCP tools, see docs/castwork.md.
+func Run(p Program, args []string, in io.Reader, out io.Writer) error {
+	prog = p
+	usage := errors.New("usage: " + prog.Name + " init [flags] | mcp | run FILE|- | log [N] | show EXECUTION_ID [--result] | approve EXECUTION_ID [NOTE] | reject EXECUTION_ID REASON | snippets [mine | show ID | propose EXECUTION_ID NAME PARAM=VALUE... | approve ID NAME [DESCRIPTION] | reject ID]  (connectors in ~/.castwork/config.json)")
 	if len(args) == 0 {
 		return usage
 	}
@@ -58,7 +75,7 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 			}
 			var o cast.Outcome
 			if name == "codemode" || name == "approve" || name == "reject" {
-				if g := castFlowGate(ctx); g != nil {
+				if g := FlowGate(ctx); g != nil {
 					ctx = cast.WithFlowGate(ctx, g)
 				}
 			}
@@ -263,19 +280,19 @@ func castPrint(out io.Writer, o cast.Outcome) error {
 	case "completed":
 		return nil
 	case "paused":
-		return fmt.Errorf("paused: %s.%s waits for approval (orvex cast approve %s)", o.Pending.Connector, o.Pending.Method, o.ExecutionID)
+		return fmt.Errorf("paused: %s.%s waits for approval (%s approve %s)", o.Pending.Connector, o.Pending.Method, prog.Name, o.ExecutionID)
 	}
 	return errors.New(o.Error)
 }
 
 // castTools are codemode, and approve and reject for a run paused on a
 // call that waits for a person.
-func castTools(namespaces []string) []agentTool {
+func castTools(namespaces []string) []mcpserve.Tool {
 	str := object{"type": "string"}
 	obj := func(required []string, props object) object {
 		return object{"type": "object", "required": required, "properties": props}
 	}
-	return []agentTool{
+	return []mcpserve.Tool{
 		codemodeTool(namespaces),
 		{
 			Name:        "approve",
@@ -304,12 +321,12 @@ func castTools(namespaces []string) []agentTool {
 
 // codemodeTool is the one tool the agent sees. Its description names the
 // namespaces only; types come from cast.describe when the code needs them.
-func codemodeTool(namespaces []string) agentTool {
+func codemodeTool(namespaces []string) mcpserve.Tool {
 	ns := "none configured yet: add MCP servers under mcpServers in ~/.castwork/config.json (as in Claude Code's .mcp.json), then reconnect this server"
 	if len(namespaces) > 0 {
 		ns = strings.Join(namespaces, ", ")
 	}
-	return agentTool{
+	return mcpserve.Tool{
 		Name: "codemode",
 		Description: "Run TypeScript in a local sandbox that calls MCP tools, so several steps take one call and large intermediate data stays out of your context. " +
 			"Namespaces: " + ns + ". " +

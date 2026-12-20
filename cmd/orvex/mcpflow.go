@@ -35,7 +35,7 @@ func flowTools() []agentTool {
 			}
 			props[key] = object{"type": typ}
 		}
-		list = append(list, agentTool{"orvex_" + name, description, object{"type": "object", "properties": props, "required": keys, "additionalProperties": false}})
+		list = append(list, agentTool{Name: "orvex_" + name, Description: description, Schema: object{"type": "object", "properties": props, "required": keys, "additionalProperties": false}})
 	}
 	add("init", "Create one project workflow without overwriting files. Choose delivery, hotfix, consensus, feature, fix, team-review, release, solo, parallel, autonomous, bugfix, review or custom.", "template")
 	add("flow_plan", "Validate a plugin workflow and inspect contracts, loops, commands and risks without starting a run.", "file")
