@@ -2,6 +2,7 @@ package cast
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -44,9 +45,35 @@ var approvalSchema = map[string]any{
 // approve, refuses the one they reject, and returns ok false when there is
 // no answer, so the run pauses as without an Asker.
 func (r *run) ask(ctx context.Context, rec CallRecord) (out string, err error, ok bool) {
+	approve, note, answered := r.askPerson(ctx, rec)
+	switch {
+	case !answered:
+		return "", nil, false
+	case approve:
+		rec.Decision, rec.Note = "approved", note
+		out, err := r.execute(ctx, rec)
+		return out, err, true
+	}
+	return "", r.reject(rec, note), true
+}
+
+// reject records a call the person refused; the code gets the error.
+func (r *run) reject(rec CallRecord, note string) error {
+	rec.Decision, rec.Note, rec.Done = "rejected", note, true
+	rec.Error = fmt.Sprintf("%s.%s rejected by a person", rec.Connector, rec.Method)
+	if note != "" {
+		rec.Error += ": " + note
+	}
+	r.record(rec, "")
+	return errors.New(rec.Error)
+}
+
+// askPerson asks about rec through the Asker in ctx. answered is false
+// without an Asker, or when the person cancelled or did not answer.
+func (r *run) askPerson(ctx context.Context, rec CallRecord) (approve bool, note string, answered bool) {
 	ask := AskerFrom(ctx)
 	if ask == nil || r.test {
-		return "", nil, false
+		return false, "", false
 	}
 	args := string(rec.Args)
 	if len(args) > 2000 {
@@ -55,29 +82,77 @@ func (r *run) ask(ctx context.Context, rec CallRecord) (out string, err error, o
 	msg := fmt.Sprintf("Castwork: %s.%s needs your approval (%s).\nArguments: %s", rec.Connector, rec.Method, rec.Reason, args)
 	release := holdClock(ctx)
 	wait, cancel := context.WithTimeout(ctx, AskWait)
-	action, content, askErr := ask(wait, msg, approvalSchema)
+	action, content, err := ask(wait, msg, approvalSchema)
 	cancel()
 	release()
-	if askErr != nil || ctx.Err() != nil {
-		return "", nil, false
+	if err != nil || ctx.Err() != nil {
+		return false, "", false
 	}
-	approve, _ := content["approve"].(bool)
-	note, _ := content["note"].(string)
-	switch {
-	case action == "accept" && approve:
-		rec.Decision, rec.Note = "approved", note
-		out, err := r.execute(ctx, rec)
-		return out, err, true
-	case action == "accept" || action == "decline":
-		rec.Decision, rec.Note, rec.Done = "rejected", note, true
-		rec.Error = fmt.Sprintf("%s.%s rejected by a person", rec.Connector, rec.Method)
-		if note != "" {
-			rec.Error += ": " + note
+	approve, _ = content["approve"].(bool)
+	note, _ = content["note"].(string)
+	switch action {
+	case "accept":
+		return approve, note, true
+	case "decline":
+		return false, note, true
+	}
+	return false, "", false
+}
+
+// FlowGate is the gate of a Dev Kit step Castwork runs in. Check says
+// whether a call may run: allow, deny, or ask, when the step wants the
+// person to decide. Settle tells the step what the person decided.
+type FlowGate interface {
+	Check(ctx context.Context, id, tool string, args json.RawMessage) (decision, reason string)
+	Settle(ctx context.Context, id, tool string, approved bool)
+}
+
+type flowGateKey struct{}
+
+// WithFlowGate puts the calls of runs under ctx behind a Dev Kit step's
+// action rules and budget, besides Castwork's own rules.
+func WithFlowGate(ctx context.Context, g FlowGate) context.Context {
+	return context.WithValue(ctx, flowGateKey{}, g)
+}
+
+// FlowTool is the name a step's action rules see for a call: the name
+// Claude Code gives the same tool when it calls the server directly.
+func FlowTool(connector, method string) string {
+	return "mcp__" + connector + "__" + method
+}
+
+// flowCheck asks the step's gate about a call about to run. It returns an
+// error, and records the call, when the step refuses it.
+func (r *run) flowCheck(ctx context.Context, rec CallRecord) error {
+	g, _ := ctx.Value(flowGateKey{}).(FlowGate)
+	if g == nil || r.test {
+		return nil
+	}
+	id := fmt.Sprintf("castwork:%s/%d", r.id, rec.Seq)
+	tool := FlowTool(rec.Connector, rec.Method)
+	release := holdClock(ctx)
+	decision, reason := g.Check(ctx, id, tool, rec.Args)
+	release()
+	switch decision {
+	case Allow:
+		return nil
+	case "ask":
+		rec.Reason = "the flow step: " + reason
+		approve, note, answered := r.askPerson(ctx, rec)
+		if answered {
+			g.Settle(ctx, id, tool, approve)
+			if approve {
+				return nil
+			}
+			return r.reject(rec, note)
 		}
-		r.record(rec, "")
-		return "", errors.New(rec.Error), true
+		g.Settle(ctx, id, tool, false)
+		reason += "; no one could be asked during the run"
 	}
-	return "", nil, false
+	rec.Decision, rec.Reason, rec.Done = "denied", "flow step: "+reason, true
+	rec.Error = fmt.Sprintf("%s.%s denied by the flow step: %s", rec.Connector, rec.Method, reason)
+	r.record(rec, "")
+	return errors.New(rec.Error)
 }
 
 // clock is a run's deadline that stops while the run waits for a person.

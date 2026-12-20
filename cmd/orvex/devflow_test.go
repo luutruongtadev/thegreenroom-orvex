@@ -424,3 +424,64 @@ func dumpLogs(t *testing.T, root string) {
 		return nil
 	})
 }
+
+// When Dev Kit runs Claude Code, the calls Castwork's codemode makes ask
+// the step's gate too: each is a tool activity under the codemode call,
+// decided by the step's rules.
+func TestCastworkCallsGoThroughTheStepGate(t *testing.T) {
+	root := devRepo(t)
+	flowLog := filepath.Join(t.TempDir(), "calls.log")
+	tools, _ := json.Marshal([][]any{
+		{"mcp__castwork__codemode", map[string]any{"code": "async () => ...", "inner": [][]any{
+			{"mcp__fs__read_file", map[string]any{"path": "a.json"}},
+			{"mcp__fs__delete_file", map[string]any{"path": "a.json"}},
+		}}},
+	})
+	writeDevConfig(t, root, map[string]any{"steps": map[string]any{"Agent": map[string]any{
+		"agent": "claude", "bin": fakeClaude(t), "prompt": "go", "gate": true,
+		"env": map[string]string{"FAKE_TOOLS": string(tools), "FAKE_LOG": flowLog},
+	}}})
+	path := filepath.Join(root, "flows", "cast.yaml")
+	os.WriteFile(path, []byte(`apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: CastGated}
+spec:
+  start: Agent
+  steps:
+    Agent:
+      type: job
+      worker: agent-cmd
+      retries: 1
+      actions:
+        - {tool: "mcp__fs__delete*", decision: deny}
+        - {tool: "*", decision: allow}
+      next: Done
+    Done: {type: end}
+`), 0o600)
+	ctx, e, tenant, id := devStart(t, root, path, nil)
+	completed(t, ctx, e, tenant, id)
+	calls, _ := os.ReadFile(flowLog)
+	for _, want := range []string{"mcp__castwork__codemode allowed", "inner mcp__fs__read_file allowed", "inner mcp__fs__delete_file denied"} {
+		if !strings.Contains(string(calls), want) {
+			dumpLogs(t, root)
+			t.Fatalf("calls lack %q:\n%s", want, calls)
+		}
+	}
+	acts, err := e.Activities(ctx, tenant, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := map[string]engine.Activity{}
+	for _, a := range acts {
+		spans[a.ID] = a
+	}
+	under := map[string]string{}
+	for _, a := range acts {
+		if a.Kind == "tool" && strings.HasPrefix(a.Name, "mcp__fs__") {
+			under[a.Name] = spans[a.Parent].Name + " " + a.Status
+		}
+	}
+	if under["mcp__fs__read_file"] != "mcp__castwork__codemode ok" || under["mcp__fs__delete_file"] != "mcp__castwork__codemode error" {
+		t.Fatalf("%v %+v", under, acts)
+	}
+}

@@ -57,6 +57,11 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 				return nil, err
 			}
 			var o cast.Outcome
+			if name == "codemode" || name == "approve" || name == "reject" {
+				if g := castFlowGate(ctx); g != nil {
+					ctx = cast.WithFlowGate(ctx, g)
+				}
+			}
 			switch name {
 			case "snippets":
 				return castSnippetTool(ctx, c, raw)

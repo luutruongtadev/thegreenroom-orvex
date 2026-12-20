@@ -415,9 +415,30 @@ Benchmark cho Castwork một luật `"*": allow`, vì cấu hình gọi trực t
 - Lệnh gọi trả từ log khi chạy tiếp sau khi duyệt vẫn được tính, nên ngân sách áp cho cả lần chạy chứ không cho từng đoạn.
 - Cấu hình sai (số âm, mẫu có `*` ở giữa) làm `LoadConfig` báo lỗi, giống `rules`.
 
-### Chưa làm trong P2
+### Trong một bước của Dev Kit
 
-- Chạy trong một bước của flow Dev Kit để dùng luật action và ngân sách của bước đó.
+Khi agent đang làm một bước của flow Dev Kit có cổng kiểm soát, mỗi lệnh gọi tool mà code trong `codemode` tạo ra cũng phải qua luật `actions` và ngân sách của bước đó, giống các tool call của chính agent. Castwork vẫn chạy được một mình: không có bước nào thì chỉ dùng luật của Castwork.
+
+- Luật của bước thấy lệnh gọi dưới tên Claude Code đặt cho tool đó khi gọi thẳng: `fs.write_file` thành `mcp__fs__write_file`. Một luật như `mcp__github__*` áp dụng cho cả lệnh gọi thẳng lẫn lệnh gọi qua `codemode`.
+- Một lệnh gọi phải được cả luật của Castwork lẫn luật của bước cho phép. Cổng của bước được hỏi ngay trước khi tool chạy, kể cả lệnh gọi vừa được người dùng duyệt theo luật của Castwork.
+- Mỗi lệnh gọi là một activity `tool` của bước, nên được tính vào `budget.toolCalls`. Vượt ngân sách thì engine dừng agent như mọi khi.
+- Bước từ chối thì lệnh gọi ném lỗi `denied by the flow step: …` trong code và được ghi `denied` trong log của Castwork.
+- Bước muốn người dùng duyệt (luật `approve` với nhóm `me`) thì Castwork hỏi bằng elicitation. Câu trả lời được báo lại cho bước, như Claude Code báo sau một lần hỏi. Không hỏi được thì lệnh gọi bị từ chối.
+- Thời gian chờ cổng không tính vào giới hạn `seconds` của lần chạy.
+
+Castwork tìm cổng của bước theo một trong hai cách:
+
+1. **Trong phiên Claude Code** (cách dùng chính, xem [Claude plugin](claude-plugin.md)):
+   - Phiên đang giữ một bước và hook phiên cho phép `codemode`, `approve` hoặc `reject` (server `castwork` hay plugin `castwork`). Khi đó hook để lại một vé dùng một lần ở `ORVEX_HOME/sessions/castwork-…`, theo `tool_use_id` của lệnh gọi.
+   - `orvex cast mcp` lấy vé theo `tool_use_id` mà Claude Code gửi trong `_meta` của `tools/call`, rồi hỏi cổng của phiên cho từng lệnh gọi bên trong.
+   - Vé hỏng, hoặc lệnh gọi không có `tool_use_id` trong khi còn vé chưa quá 5 phút, thì Castwork từ chối mọi lệnh gọi bên trong, thay vì chạy mà không qua cổng.
+2. **Khi Dev Kit tự chạy Claude Code** (`agent: claude`, `gate: true`): Castwork đọc `ORVEX_GATE_URL` và `ORVEX_GATE_TOKEN` từ môi trường. Mỗi lệnh gọi bên trong được ghi thành activity con của lệnh `codemode`.
+
+Giới hạn:
+
+- Cách 1 cần Claude Code gửi `claudecode/toolUseId` trong `_meta`; Orvex plugin cũng đang thử cách này (`ORVEX_HOOK_META`).
+- Cách 2 cần Claude Code truyền biến môi trường của nó cho MCP server. Chưa thử với Claude Code thật: test dùng agent giả gửi đúng request mà Castwork gửi.
+- Server Castwork đặt tên khác `castwork` thì hook không nhận ra, và lệnh gọi bên trong chỉ qua luật của Castwork.
 
 ## P3 đã làm
 

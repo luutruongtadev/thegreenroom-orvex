@@ -221,6 +221,12 @@ func sessionHook(input []byte) object {
 	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&ans) != nil {
 		return deny
 	}
+	if h.Event == "PreToolUse" && (ans.Allow || ans.Ask) && castRunsCode(h.Tool) {
+		// The calls Castwork's code makes go through this step's gate too.
+		if saveCastTicket(h.ID, endpoint.URL, endpoint.Token, h.Mode) != nil {
+			return deny
+		}
+	}
 	if h.Event != "PreToolUse" || ans.Allow {
 		return object{}
 	}

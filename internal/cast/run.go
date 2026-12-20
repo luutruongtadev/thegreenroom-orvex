@@ -282,6 +282,9 @@ func (r *run) budget(path string) error {
 
 // execute calls the tool and records the call.
 func (r *run) execute(ctx context.Context, rec CallRecord) (string, error) {
+	if err := r.flowCheck(ctx, rec); err != nil {
+		return "", err
+	}
 	began := time.Now()
 	out, err := r.call(ctx, rec.Connector, rec.Method, string(rec.Args))
 	rec.Millis, rec.Bytes, rec.Done = time.Since(began).Milliseconds(), len(out), true

@@ -151,6 +151,8 @@ actions:
 
 Ở chế độ dev, bạn thuộc mọi nhóm, nên `candidateGroups` nào cũng được.
 
+Agent dùng [Castwork](castwork.md) (`codemode`) thì mỗi lệnh gọi tool trong code của nó cũng qua luật `actions` của bước, dưới tên `mcp__<server>__<tool>`, và được tính vào `toolCalls`. Xem [Castwork trong một bước của Dev Kit](castwork.md#trong-một-bước-của-dev-kit).
+
 ### Đã kiểm tra
 
 - Với Claude Code 2.1.351 thật: Write và `ls` được cho phép, `rm` bị luật từ chối và Claude báo lại; ở lần khác `rm` dừng chờ duyệt, `orvex dev approve` cho chạy tiếp, mọi thay đổi chỉ nằm trong worktree. Một phiên được ghi lại làm dữ liệu test (`internal/devkit/testdata/claude-stream.jsonl`).

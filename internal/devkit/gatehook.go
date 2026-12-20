@@ -26,6 +26,9 @@ type GateRequest struct {
 	ToolUseID string         `json:"toolUseId,omitempty"`
 	// Mode is Claude Code's permission_mode. Some modes show no dialog.
 	Mode string `json:"mode,omitempty"`
+	// Parent is the tool_use_id of the agent's call that made this one:
+	// Castwork's codemode asks for each tool call its code makes.
+	Parent string `json:"parent,omitempty"`
 }
 
 // Unattended reports whether Claude Code answers "ask" without a person in
@@ -60,8 +63,26 @@ func startGate(ctx context.Context, where func(toolUseID string) context.Context
 		if where != nil {
 			at = where(r.ToolUseID)
 		}
+		var inner *worker.Span
+		if r.Parent != "" {
+			// A call made inside the agent's call, as by Castwork's codemode:
+			// an activity of its own under that call, so it counts against the
+			// step's budget like any tool call.
+			if where != nil {
+				at = where(r.Parent)
+			}
+			at, inner = worker.Start(at, worker.Tool, r.Tool)
+			inner.Set("via", "castwork")
+		}
 		answer := GateAnswer{Allow: true}
 		d, err := worker.Gate(at, r.Tool, r.Args)
+		defer func() {
+			if answer.Allow {
+				inner.End(nil)
+			} else {
+				inner.End(errors.New(answer.Reason))
+			}
+		}()
 		switch {
 		case err == nil:
 			answer.Reason = d.Status
