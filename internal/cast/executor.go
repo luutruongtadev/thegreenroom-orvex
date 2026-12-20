@@ -78,10 +78,12 @@ func (q QuickJS) Run(ctx context.Context, code string, host Host, limits Limits)
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	ctx, cancelTimeout := context.WithTimeout(ctx, limits.Timeout)
-	defer cancelTimeout()
+	// The deadline stops while the run waits for a person.
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	deadline := newClock(limits.Timeout, func() { cancel(errTimeout) })
+	defer deadline.stop()
+	ctx = context.WithValue(ctx, clockKey{}, deadline)
 	var output strings.Builder
 	rt, err := qjs.New(qjs.Option{
 		CWD:                dir,
@@ -195,8 +197,11 @@ func stopped(ctx context.Context, err error, limits Limits) error {
 		return a.err
 	}
 	cause := context.Cause(ctx)
-	if cause != nil && !errors.Is(cause, errMemory) && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+	if cause != nil && !errors.Is(cause, errMemory) && !errors.Is(cause, errTimeout) && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
 		return cause
+	}
+	if errors.Is(cause, errTimeout) {
+		return fmt.Errorf("stopped after %s", limits.Timeout)
 	}
 	if errors.Is(cause, errMemory) {
 		return fmt.Errorf("out of memory (limit %d MB)", limits.Memory>>20)

@@ -11,7 +11,7 @@ The `codemode` tool runs TypeScript that calls MCP tools in a local sandbox. Pre
 - Wrap values that change between runs, such as `Date.now()` and random numbers, in `cast.step("name", () => value)`.
 - A run that stops `over budget` hit a limit the person set in `limits` of the config. Do the work in fewer calls or tell them; do not split it into runs to get around the limit.
 
-When the outcome is `paused`, a call waits for the person. Tell them what the call does and why, with its arguments, and ask. Call `approve` only after they agree, or `reject` with their reason. Claude Code asks them to confirm `approve`. Never approve on your own judgment.
+A call that needs approval may be put to the person directly by the client while the run waits; their answer comes back as the call's result or a `rejected by a person` error. When the outcome is `paused`, a call waits for the person. Tell them what the call does and why, with its arguments, and ask. Call `approve` only after they agree, or `reject` with their reason. Claude Code asks them to confirm `approve`. Never approve on your own judgment.
 
 When a run's logs mention a snippet candidate, or the person wants to reuse code, use the `snippets` tool: show the candidate's code and replay results to the person. Call `approve_snippet` only after they agree.
 

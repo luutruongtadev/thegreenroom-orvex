@@ -9,7 +9,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/cast"
 )
@@ -43,7 +42,7 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 		if len(args) != 1 {
 			return usage
 		}
-		return mcpLoop(in, out, castTools(c.Namespaces()), func(ctx context.Context, name string, raw json.RawMessage) (any, error) {
+		return castLoop(in, out, castTools(c.Namespaces()), func(ctx context.Context, name string, raw json.RawMessage) (any, error) {
 			var a struct {
 				Code        string            `json:"code"`
 				ExecutionID string            `json:"executionId"`
@@ -90,7 +89,7 @@ func castCLI(args []string, in io.Reader, out io.Writer) error {
 				return nil, errors.New(string(raw))
 			}
 			return o, nil
-		}, c.Limits.Timeout+3*time.Minute)
+		})
 	case "snippets":
 		return castSnippets(c, args[1:], out, usage)
 	case "approve", "reject":

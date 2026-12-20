@@ -245,7 +245,11 @@ func (r *run) Call(ctx context.Context, connector, method, args string) (string,
 		r.record(rec, "")
 		return "", errors.New(rec.Error)
 	case Approve:
-		rec.Decision, rec.Reason = "pending", reason
+		rec.Reason = reason
+		if out, err, ok := r.ask(ctx, rec); ok {
+			return out, err
+		}
+		rec.Decision = "pending"
 		r.record(rec, "")
 		r.pending = &Pending{Seq: seq, Connector: connector, Method: method, Args: rec.Args, Reason: reason}
 		return "", &abort{ErrPaused}

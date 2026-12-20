@@ -375,6 +375,19 @@ Ai duyệt:
 - Mô tả tool `approve` dặn agent không tự duyệt. Lần thử với Claude Code (`claude -p`, chỉ allow `codemode`): Claude dừng lại, giải thích `fs.write_file` sẽ ghi gì và vì sao cần duyệt, rồi hỏi người dùng. Sau `orvex cast approve`, file được ghi một lần.
 - Codex không có luật `ask` cho từng tool MCP. Ở Codex nên duyệt bằng `orvex cast approve`.
 
+### Hỏi người dùng ngay trong lần chạy (MCP elicitation)
+
+Nếu client khai báo `elicitation` khi `initialize`, Castwork không dừng lần chạy mà hỏi người dùng ngay qua `elicitation/create`:
+
+- Câu hỏi nêu tool, lý do cần duyệt và tham số (cắt ở 2000 ký tự); form có ô `approve` (có/không) và ô ghi chú.
+- Câu hỏi đi thẳng tới giao diện của client, không qua model, nên agent không tự trả lời thay được.
+- Người dùng đồng ý: lệnh gọi chạy ngay, ghi `approved` kèm ghi chú. Không đồng ý hoặc bấm từ chối: lệnh gọi ném lỗi `rejected by a person` đúng chỗ code gọi nó, như `reject`.
+- Người dùng hủy, client trả lỗi, hay quá 10 phút không trả lời: Castwork gửi `notifications/cancelled` rồi quay về cách cũ, trả `paused` để duyệt sau bằng `approve`, `reject` hoặc `orvex cast approve`.
+- Thời gian chờ người dùng không tính vào giới hạn `seconds` của lần chạy.
+- Để nhận được câu trả lời trong khi một tool đang chạy, `orvex cast mcp` đọc stdin liên tục; các request vẫn được trả lời lần lượt theo thứ tự.
+
+Client không có `elicitation` (hoặc `orvex cast run` trên dòng lệnh) vẫn dùng luồng dừng, duyệt, chạy tiếp ở trên.
+
 Lưu trữ: bảng `calls` có thêm `decision` (`pending`, `approved`, `rejected`, `denied`), `reason`, `note` (lời người duyệt), `span` (số lệnh gọi bên trong một step) và `done`. `orvex cast show ID` cho xem cả phần này.
 
 Benchmark cho Castwork một luật `"*": allow`, vì cấu hình gọi trực tiếp cũng cho mọi tool chạy mà không hỏi.
@@ -404,7 +417,6 @@ Benchmark cho Castwork một luật `"*": allow`, vì cấu hình gọi trực t
 
 ### Chưa làm trong P2
 
-- Hỏi người dùng ngay trong lệnh gọi bằng MCP elicitation, thay cho tool `approve`. Cần vòng MCP xử lý được request hai chiều.
 - Chạy trong một bước của flow Dev Kit để dùng luật action và ngân sách của bước đó.
 
 ## P3 đã làm
