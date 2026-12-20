@@ -233,7 +233,7 @@ orvex cast show EXECUTION_ID
   - Thư mục gốc trong sandbox là một thư mục tạm rỗng, xóa sau mỗi lần chạy. Có test thử đọc `/etc/passwd` và liệt kê thư mục gốc.
   - Giới hạn thời gian dùng hủy context.
   - Giới hạn heap của chính QuickJS không có tác dụng trong WebAssembly (đã thử: tiến trình ăn bộ nhớ tới khi bị kernel giết), nên Castwork theo dõi kích thước bộ nhớ wasm và dừng lần chạy khi vượt giới hạn (mặc định 64 MB).
-- Giới hạn khác: 200 lệnh gọi tool mỗi lần chạy; kết quả trả về agent tối đa 16 KB, dài hơn thì trả bản xem trước (từ P1 kèm handle).
+- Giới hạn khác: 200 lệnh gọi tool mỗi lần chạy (từ P2 đổi được bằng `limits`); kết quả trả về agent tối đa 16 KB, dài hơn thì trả bản xem trước (từ P1 kèm handle).
 - Binary `orvex` tăng khoảng 10 MB (37 → 47 MB, bản đã strip) vì có thêm esbuild và QuickJS. Build được cho cả 6 nền tảng.
 
 ### Số đo P0
@@ -379,10 +379,33 @@ Lưu trữ: bảng `calls` có thêm `decision` (`pending`, `approved`, `rejecte
 
 Benchmark cho Castwork một luật `"*": allow`, vì cấu hình gọi trực tiếp cũng cho mọi tool chạy mà không hỏi.
 
+### Ngân sách cho mỗi lần chạy
+
+`limits` trong `~/.castwork/config.json` thay giới hạn mặc định của một lần chạy. Trường để trống hoặc bằng 0 giữ mặc định:
+
+```json
+{
+  "limits": {
+    "calls": 50,
+    "seconds": 30,
+    "memoryMB": 128,
+    "tools": { "github.*": 10, "db.write_query": 1 }
+  }
+}
+```
+
+- `calls`: số lệnh gọi tool và `cast.step` tối đa (mặc định 200).
+- `seconds`: thời gian chạy tối đa, từ 1 đến 3600 (mặc định 60).
+- `memoryMB`: bộ nhớ wasm tối đa, đến 4096 (mặc định 64).
+- `tools`: số lần gọi tối đa cho các tool khớp mẫu, viết như `tool` trong `rules`. Một lệnh gọi khớp nhiều mẫu thì phải nằm trong mọi giới hạn.
+- Vượt ngân sách thì lần chạy dừng hẳn với lỗi `over budget: …`; code không bắt được lỗi này bằng `try`, nên một vòng lặp không thể gọi tiếp quá giới hạn.
+- Lệnh gọi trả từ log khi chạy tiếp sau khi duyệt vẫn được tính, nên ngân sách áp cho cả lần chạy chứ không cho từng đoạn.
+- Cấu hình sai (số âm, mẫu có `*` ở giữa) làm `LoadConfig` báo lỗi, giống `rules`.
+
 ### Chưa làm trong P2
 
 - Hỏi người dùng ngay trong lệnh gọi bằng MCP elicitation, thay cho tool `approve`. Cần vòng MCP xử lý được request hai chiều.
-- Ngân sách (số lệnh gọi, thời gian) theo cấu hình, và chạy trong một bước của flow Dev Kit để dùng luật action của bước đó.
+- Chạy trong một bước của flow Dev Kit để dùng luật action và ngân sách của bước đó.
 
 ## P3 đã làm
 

@@ -20,6 +20,44 @@ type Config struct {
 	// refused. Without a matching rule, tools the server marks
 	// destructive wait for a person.
 	Rules []Rule `json:"rules,omitempty"`
+	// Limits, when set, replace the default budget of one run.
+	Limits *Budget `json:"limits,omitempty"`
+}
+
+// Budget bounds one run. A field left at zero keeps its default.
+type Budget struct {
+	// Calls is the most tool calls and cast.step calls of one run.
+	Calls int `json:"calls,omitempty"`
+	// Seconds is how long the code may run.
+	Seconds int `json:"seconds,omitempty"`
+	// MemoryMB bounds the JavaScript heap.
+	MemoryMB int `json:"memoryMB,omitempty"`
+	// Tools bounds the calls of one run to the tools a pattern names:
+	// "connector.tool", or a prefix ending in "*", as in rules.
+	Tools map[string]int `json:"tools,omitempty"`
+}
+
+func (b *Budget) check() error {
+	if b == nil {
+		return nil
+	}
+	switch {
+	case b.Calls < 0:
+		return errors.New("limits.calls must not be negative")
+	case b.Seconds < 0 || b.Seconds > 3600:
+		return errors.New("limits.seconds must be between 0 and 3600")
+	case b.MemoryMB < 0 || b.MemoryMB > 4096:
+		return errors.New("limits.memoryMB must be between 0 and 4096")
+	}
+	for p, n := range b.Tools {
+		if !validPattern(p) {
+			return fmt.Errorf("limits.tools: %q must be connector.tool, or a prefix ending in *", p)
+		}
+		if n < 0 {
+			return fmt.Errorf("limits.tools[%q] must not be negative", p)
+		}
+	}
+	return nil
 }
 
 // Home is where Castwork keeps its configuration and log: CASTWORK_HOME
@@ -65,6 +103,9 @@ func LoadConfig() (Config, error) {
 	if _, err := CompilePolicy(c.Rules); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := c.Limits.check(); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
 	return c, nil
 }
 
@@ -75,6 +116,8 @@ type Castwork struct {
 	Limits   Limits
 	// MaxCalls bounds the tool calls of one run.
 	MaxCalls int
+	// ToolCalls bounds the calls of one run to the tools a pattern names.
+	ToolCalls map[string]int
 	// MaxResult is the most bytes of a result handed back to the agent.
 	MaxResult int
 	// Store, when set, logs each run and keeps results behind handles.
@@ -97,7 +140,22 @@ func New(cfg Config) *Castwork {
 		MaxCalls:  200,
 		MaxResult: 16 << 10,
 	}
+	if b := cfg.Limits; b != nil {
+		if b.Calls > 0 {
+			c.MaxCalls = b.Calls
+		}
+		if b.Seconds > 0 {
+			c.Limits.Timeout = time.Duration(b.Seconds) * time.Second
+		}
+		if b.MemoryMB > 0 {
+			c.Limits.Memory = b.MemoryMB << 20
+		}
+		c.ToolCalls = b.Tools
+	}
 	c.policy, c.policyErr = CompilePolicy(cfg.Rules)
+	if c.policyErr == nil {
+		c.policyErr = cfg.Limits.check()
+	}
 	return c
 }
 

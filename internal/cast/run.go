@@ -226,8 +226,8 @@ func (r *run) Call(ctx context.Context, connector, method, args string) (string,
 	if r.test {
 		return "", &abort{fmt.Errorf("made a call the run did not: %s.%s(%s)", connector, method, args)}
 	}
-	if len(r.calls) >= r.c.MaxCalls {
-		return "", fmt.Errorf("more than %d tool calls in one run", r.c.MaxCalls)
+	if err := r.budget(connector + "." + method); err != nil {
+		return "", &abort{err}
 	}
 	rec := CallRecord{Seq: seq, Connector: connector, Method: method, Args: json.RawMessage(args)}
 	decision, reason := Allow, ""
@@ -251,6 +251,29 @@ func (r *run) Call(ctx context.Context, connector, method, args string) (string,
 		return "", &abort{ErrPaused}
 	}
 	return r.execute(ctx, rec)
+}
+
+// budget stops a run that would go past its limits. Code cannot catch
+// it, so a loop cannot keep retrying past the budget.
+func (r *run) budget(path string) error {
+	if len(r.calls) >= r.c.MaxCalls {
+		return fmt.Errorf("over budget: more than %d calls in one run (limits.calls)", r.c.MaxCalls)
+	}
+	for pattern, most := range r.c.ToolCalls {
+		if !matchTool(pattern, path) {
+			continue
+		}
+		n := 0
+		for _, rec := range r.calls {
+			if !(rec.Connector == "cast" && rec.Method == "step") && matchTool(pattern, rec.Connector+"."+rec.Method) {
+				n++
+			}
+		}
+		if n >= most {
+			return fmt.Errorf("over budget: %s may be called %d times in one run (limits.tools[%q])", path, most, pattern)
+		}
+	}
+	return nil
 }
 
 // execute calls the tool and records the call.
@@ -408,6 +431,9 @@ func (r *run) stepBegin(name string) (string, error) {
 	if r.c.Store == nil || r.storeErr != nil {
 		// Nothing to replay from: steps just run.
 		return `{"replay":false,"untracked":true}`, nil
+	}
+	if len(r.calls) >= r.c.MaxCalls {
+		return "", &abort{fmt.Errorf("over budget: more than %d calls in one run (limits.calls)", r.c.MaxCalls)}
 	}
 	r.record(CallRecord{Seq: seq, Connector: "cast", Method: "step", Args: args}, "")
 	r.steps = append(r.steps, seq-1)

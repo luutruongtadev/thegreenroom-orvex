@@ -9,6 +9,7 @@ The `codemode` tool runs TypeScript that calls MCP tools in a local sandbox. Pre
 - Find tools and tested snippets with `cast.search("words")`, read their types with `cast.describe("ns.tool")`, and call a snippet with `cast.run("name", input)`.
 - A result too large to return comes with a handle: read parts of it with `cast.peek(handle, { path, offset, limit })`.
 - Wrap values that change between runs, such as `Date.now()` and random numbers, in `cast.step("name", () => value)`.
+- A run that stops `over budget` hit a limit the person set in `limits` of the config. Do the work in fewer calls or tell them; do not split it into runs to get around the limit.
 
 When the outcome is `paused`, a call waits for the person. Tell them what the call does and why, with its arguments, and ask. Call `approve` only after they agree, or `reject` with their reason. Claude Code asks them to confirm `approve`. Never approve on your own judgment.
 

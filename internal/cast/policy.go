@@ -44,7 +44,7 @@ func CompilePolicy(rules []Rule) (Policy, error) {
 	var p Policy
 	for i, r := range rules {
 		where := fmt.Sprintf("rules[%d]", i)
-		if r.Tool == "" || strings.Contains(strings.TrimSuffix(r.Tool, "*"), "*") {
+		if !validPattern(r.Tool) {
 			return p, fmt.Errorf("%s: tool must be connector.tool, or a prefix ending in *", where)
 		}
 		switch r.Decision {
@@ -65,6 +65,20 @@ func CompilePolicy(rules []Rule) (Policy, error) {
 	return p, nil
 }
 
+// validPattern checks a tool pattern: "connector.tool", or a prefix
+// ending in "*".
+func validPattern(pattern string) bool {
+	return pattern != "" && !strings.Contains(strings.TrimSuffix(pattern, "*"), "*")
+}
+
+// matchTool says whether path ("connector.tool") matches pattern.
+func matchTool(pattern, path string) bool {
+	if prefix, wild := strings.CutSuffix(pattern, "*"); wild {
+		return strings.HasPrefix(path, prefix)
+	}
+	return pattern == path
+}
+
 // Decide says what happens to a call of path ("connector.tool") with args,
 // a JSON object, and why. Without a matching rule a tool the server marks
 // destructive needs approval and any other tool is allowed. A condition
@@ -72,7 +86,7 @@ func CompilePolicy(rules []Rule) (Policy, error) {
 func (p Policy) Decide(ctx context.Context, path, args string, destructive bool) (string, string) {
 	var env map[string]any
 	for i, r := range p.rules {
-		if prefix, wild := strings.CutSuffix(r.Tool, "*"); wild && !strings.HasPrefix(path, prefix) || !wild && r.Tool != path {
+		if !matchTool(r.Tool, path) {
 			continue
 		}
 		reason := fmt.Sprintf("rule %d (%s)", i, r.Tool)
