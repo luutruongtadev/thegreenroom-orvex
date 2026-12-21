@@ -285,10 +285,11 @@ jobs:
             -not -path 'artifacts/castwork-node-dist/*' -exec mv {} release/ \;
           cat artifacts/native-*/orvex-*.sha256 > release/SHA256SUMS
           cd release
-          for f in orvex-*.gz; do gzip -dc "$f" > "${f%.gz}"; done
+          bins=$(awk '{print $2}' SHA256SUMS)
+          for b in $bins; do gzip -dc "$b.gz" > "$b"; done
           sha256sum -c SHA256SUMS
           cmp SHA256SUMS ../plugin/SHA256SUMS
-          rm orvex-linux-amd64 orvex-linux-arm64 orvex-darwin-amd64 orvex-darwin-arm64 orvex-windows-amd64 orvex-windows-arm64
+          rm $bins
           ls | sort > ../got
           sha256sum $(cat ../got) > RELEASE-SHA256SUMS
           ls | sort > ../got
