@@ -4,6 +4,7 @@ COPY package*.json ./
 RUN --mount=type=secret,id=ca,target=/run/secrets/ca if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; npm ci --ignore-scripts --no-audit --no-fund
 COPY frontend frontend
 COPY examples examples
+COPY sdk/react sdk/react
 RUN npm run build
 FROM scratch AS source
 COPY cmd /cmd
