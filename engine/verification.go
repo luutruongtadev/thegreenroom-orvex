@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/aieval"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
 )
 
@@ -56,6 +57,9 @@ func (e *Engine) SaveVerification(ctx context.Context, t, _ string, in Verificat
 	defer cancel()
 	report, err := verify.Compare(ctx, in.Request)
 	if err != nil {
+		return "", err
+	}
+	if err := aieval.Complete(ctx, &in.Request, &report, nil); err != nil {
 		return "", err
 	}
 	id := uuid.NewString()

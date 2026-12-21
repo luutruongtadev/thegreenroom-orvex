@@ -32,6 +32,9 @@ func writeJUnit(path string, r *verify.Report, cause error) error {
 		for _, c := range r.Cases {
 			s.Cases = append(s.Cases, testResult{Name: c.ID, Class: "Orvex", Failure: strings.Join(c.After.Missing, "; ")})
 		}
+		for _, e := range r.Evals {
+			s.Cases = append(s.Cases, testResult{Name: "eval " + e.ID, Class: "Orvex", Failure: e.Failure})
+		}
 		s.Failures = r.Violations
 		if exitCode(cause) == 3 {
 			s.Cases = append(s.Cases, testResult{Name: "coverage", Class: "Orvex", Failure: cause.Error()})

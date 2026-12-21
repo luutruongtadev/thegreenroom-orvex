@@ -13,7 +13,13 @@ import (
 )
 
 var page = template.Must(template.New("report").Funcs(template.FuncMap{
-	"join":   strings.Join,
+	"join": strings.Join,
+	"score": func(v any) string {
+		if p, ok := v.(*float64); ok {
+			v = *p
+		}
+		return fmt.Sprintf("%.3f", v)
+	},
 	"pretty": func(v any) string { b, _ := json.MarshalIndent(v, "", "  "); return string(b) },
 }).Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Orvex · {{.Title}}</title><style>
@@ -26,6 +32,9 @@ body{max-width:1040px;margin:4% auto;padding:0 24px;color:#172941;font:16px/1.5 
 {{range .Before.Warnings}}<p>Before warning · {{.}}</p>{{end}}{{range .After.Warnings}}<p>After warning · {{.}}</p>{{end}}
 {{range .Asserts}}<p>{{.Version}} · {{if .Pass}}PASS{{else}}<b class="bad">FAIL</b>{{end}} · <code>{{.Expr}}</code> · {{.Actual}}</p>{{end}}<p>Before · {{join .Before.Path " → "}}<br>After · {{join .After.Path " → "}}</p>
 <details><summary>Variables, decisions and task payloads</summary><pre>{{pretty .}}</pre></details></details>{{end}}
+{{if .Evals}}<h2>AI evaluations</h2><table><tr><th>Evaluation</th><th>Before</th><th>After</th><th>Result</th></tr>
+{{range .Evals}}<tr><td>{{.ID}}<br><small>{{.Step}}</small></td><td>{{if .Before}}{{score .Before}}{{else}}new{{end}}</td><td>{{score .After}}</td><td>{{if .Failure}}<b class="bad">{{.Failure}}</b>{{else}}PASS{{end}}</td></tr>{{end}}</table>
+{{range .Evals}}{{range .Cases}}{{if .After.Notes}}<p><strong>{{.ID}}</strong> · {{join .After.Notes "; "}}</p>{{end}}{{end}}{{end}}{{end}}
 <h2>Untested routes</h2><pre>{{pretty .Untested}}</pre><h2>Static findings</h2><pre>{{pretty .Findings}}</pre>{{end}}
 {{with .Migration}}<p>{{.Dialect}} · {{join .Processes ", "}}</p>
 {{if .CompileError}}<p class="bad">Compilation blocked · {{.CompileError}}</p>{{else}}<strong>Compiled locally</strong>{{end}}

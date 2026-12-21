@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/luutruongtadev/thegreenroom-orvex/engine"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/aicall"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/llm"
 )
 
@@ -183,10 +184,10 @@ func TestAITask(t *testing.T) {
 	if m := fmt.Sprint(r.seen[1]["messages"]); !strings.Contains(m, `must be one of`) {
 		t.Fatal(m)
 	}
-	if i = r.ends(r.start("", "", "no", "still no").ID, "Bad"); i.Variables["why"] != InvalidOutput {
+	if i = r.ends(r.start("", "", "no", "still no").ID, "Bad"); i.Variables["why"] != aicall.InvalidOutput {
 		t.Fatal(i.Variables)
 	}
-	if i = r.ends(r.start("", "", "refuse").ID, "Bad"); i.Variables["why"] != Refused {
+	if i = r.ends(r.start("", "", "refuse").ID, "Bad"); i.Variables["why"] != aicall.Refused {
 		t.Fatal(i.Variables)
 	}
 	// An overloaded model falls back; when both are down the job fails.

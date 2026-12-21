@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/aieval"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/llm"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
 )
 
@@ -69,7 +71,7 @@ func verifyArgs(args []string) []string {
 		}
 		flags = append(flags, arg)
 		switch strings.TrimLeft(arg, "-") {
-		case "suggest", "min-flow", "min-branch", "min-node", "before-dmn", "after-dmn", "junit":
+		case "suggest", "min-flow", "min-branch", "min-node", "before-dmn", "after-dmn", "junit", "answers":
 			if i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
@@ -93,6 +95,8 @@ func verifyCLI(args []string) (result error) {
 	junit := f.String("junit", "", "JUnit XML output file")
 	suggest := f.String("suggest", "", "write reviewed proposals to a new file")
 	summary := f.Bool("summary", false, "print text coverage and assertions")
+	answers := f.String("answers", "", "JSON file of recorded model answers for evals")
+	record := f.Bool("record", false, "ask the models of ORVEX_MODELS for missing answers and write them to -answers")
 	branch := f.Float64("min-branch", 0, "required branch coverage percent")
 	node := f.Float64("min-node", 0, "required node coverage percent")
 	flow := f.Float64("min-flow", 0, "required flow coverage percent")
@@ -170,7 +174,13 @@ func verifyCLI(args []string) (result error) {
 		enc.SetIndent("", "  ")
 		return enc.Encode(suite)
 	}
+	if *record && *answers == "" {
+		return fmt.Errorf("-record needs -answers FILE")
+	}
 	r, err := verify.Compare(context.Background(), req)
+	if err == nil {
+		err = scoreEvals(&req, &r, *answers, *record)
+	}
 	if err != nil {
 		if !*summary && !*html {
 			_ = json.NewEncoder(os.Stdout).Encode(verify.Diagnose(err))
@@ -203,6 +213,21 @@ func verifyCLI(args []string) (result error) {
 				fmt.Printf("%s: %s\n", c.ID, v)
 			}
 		}
+		for _, e := range r.Evals {
+			before := "new"
+			if e.Before != nil {
+				before = fmt.Sprintf("%.3f", *e.Before)
+			}
+			fmt.Printf("eval %s (%s): %s -> %.3f\n", e.ID, e.Step, before, e.After)
+			if e.Failure != "" {
+				fmt.Printf("eval %s: %s\n", e.ID, e.Failure)
+			}
+			for _, c := range e.Cases {
+				for _, note := range c.After.Notes {
+					fmt.Printf("  %s: %s\n", c.ID, note)
+				}
+			}
+		}
 	} else if *html {
 		body, e := renderReport("Verification report", r, nil)
 		if e != nil {
@@ -219,7 +244,7 @@ func verifyCLI(args []string) (result error) {
 		}
 	}
 	if report.Violations > 0 {
-		return verifyError{1, fmt.Errorf("%d cases violate policy or assertions", report.Violations)}
+		return verifyError{1, fmt.Errorf("%d cases violate policy, assertions or evaluation limits", report.Violations)}
 	}
 	for _, gate := range []struct {
 		name string
@@ -256,6 +281,11 @@ func verifyHTTP(c *gin.Context) {
 		return
 	}
 	report, err := verify.Compare(ctx, req)
+	if err == nil {
+		// The server scores recorded answers only: it never spends tokens
+		// for whoever may call this.
+		err = aieval.Complete(ctx, &req, &report, nil)
+	}
 	if err != nil {
 		c.JSON(400, verify.Diagnose(err))
 		return
@@ -266,4 +296,52 @@ func verifyHTTP(c *gin.Context) {
 		return
 	}
 	c.JSON(200, report)
+}
+
+// scoreEvals scores the evals of a suite with recorded answers. With
+// record it asks the configured models for those missing, and keeps what
+// they said even when a later one fails.
+func scoreEvals(req *verify.Request, r *verify.Report, path string, record bool) error {
+	if len(req.Suite.Evals) == 0 {
+		return nil
+	}
+	known := map[string]string{}
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			err = json.Unmarshal(data, &known)
+		} else if record && errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		if err != nil {
+			return fmt.Errorf("answers: %w", err)
+		}
+	}
+	for k, v := range req.Suite.Answers {
+		known[k] = v
+	}
+	req.Suite.Answers = known
+	var model aieval.Model
+	if record {
+		g, err := llm.Load()
+		if err != nil {
+			return err
+		}
+		if g == nil {
+			return errors.New("-record needs ORVEX_MODELS")
+		}
+		model = func(ctx context.Context, q llm.Request) (llm.Response, error) {
+			return g.Chat(ctx, os.Getenv("ORVEX_TENANT"), q)
+		}
+	}
+	before := len(known)
+	err := aieval.Complete(context.Background(), req, r, model)
+	if record && len(known) > before {
+		data, e := json.MarshalIndent(known, "", "  ")
+		if e == nil {
+			e = os.WriteFile(path, append(data, '\n'), 0600)
+		}
+		err = errors.Join(err, e)
+	}
+	return err
 }

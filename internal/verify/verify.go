@@ -41,6 +41,10 @@ type Suite struct {
 	// makes any case whose decision differs from before a violation.
 	ActionCases        []ActionCase `json:",omitempty"`
 	FailOnActionChange bool         `json:",omitempty"`
+	// Evals score the answers of AI tasks. Answers holds recorded model
+	// answers by request digest, so that they run without a model.
+	Evals   []Eval            `json:",omitempty"`
+	Answers map[string]string `json:",omitempty"`
 }
 type Case struct {
 	Start        Nodes           `json:"start,omitempty"`
@@ -140,6 +144,8 @@ type Report struct {
 	// or sent for approval before and now get through or skip approval.
 	Actions                       []ActionResult `json:",omitempty"`
 	ActionChanges, ActionLoosened int            `json:",omitempty"`
+	// Evals reports the scores of AI tasks.
+	Evals []EvalResult `json:",omitempty"`
 }
 type route struct {
 	ir.Edge
@@ -173,6 +179,17 @@ type Program struct {
 	opens    map[string]string
 	closes   map[string]string
 	trigger  map[string]*ir.Step
+}
+
+// CompileSuite compiles a source with the declarations of a suite.
+func CompileSuite(src Source, s Suite) (Program, error) {
+	s, err := declarations(s)
+	if err != nil {
+		return Program{}, err
+	}
+	types := map[string]string{"now": "int"}
+	maps.Copy(types, s.Types)
+	return compile(src, types, true)
 }
 
 func Compile(src Source, types map[string]string) (Program, error) {
@@ -1009,11 +1026,16 @@ func prepare(req Request) (preparation, error) {
 }
 
 func Compare(ctx context.Context, req Request) (Report, error) {
-	r, err := compare(ctx, req)
+	err := req.Suite.checkEvals()
+	var r Report
+	if err == nil {
+		r, err = compare(ctx, req)
+	}
 	if err != nil {
 		r.Status = Blocked(err)
 		return r, err
 	}
+	r.pendingEvals(req.Suite)
 	r.Status = Pass
 	if r.Violations > 0 {
 		r.Status = Fail
@@ -1024,7 +1046,7 @@ func Compare(ctx context.Context, req Request) (Report, error) {
 func compare(ctx context.Context, req Request) (Report, error) {
 	report := Report{Scope: "Only supplied cases. Policies use initial inputs. Static findings cover single-variable integer comparisons only."}
 	suite := req.Suite
-	if len(suite.Cases) == 0 && len(suite.ActionCases) == 0 {
+	if len(suite.Cases) == 0 && len(suite.ActionCases) == 0 && len(suite.Evals) == 0 {
 		return report, fmt.Errorf("cases required")
 	}
 	prepared, err := prepare(req)
@@ -1033,8 +1055,8 @@ func compare(ctx context.Context, req Request) (Report, error) {
 	}
 	before, after, policies := prepared.before, prepared.after, prepared.policies
 	if len(suite.Cases) == 0 {
-		// Only action cases: there is no workflow run to measure.
-		report.Scope = "Only supplied action cases. The decision of each case is computed from the rules of its step."
+		// Only action cases or evals: there is no workflow run to measure.
+		report.Scope = "Only supplied action cases and evaluations. The decision of each action case is computed from the rules of its step."
 		report.Differences = differences(before, after)
 		suite, _ = declarations(suite)
 		return report, report.actionCases(ctx, suite, before, after)
