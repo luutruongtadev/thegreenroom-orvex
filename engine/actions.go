@@ -33,6 +33,7 @@ type ActionRequest struct {
 	// Activity optionally names the reported activity this action belongs
 	// to, such as the tool call, to show the decision beneath it.
 	Activity string
+	review   *review
 }
 
 // Action is a requested action and its decision.
@@ -188,8 +189,10 @@ func (e *Engine) RequestAction(ctx context.Context, t, id string, c Command, r A
 		if err := dec.Decode(&decoded); err != nil {
 			return err
 		}
-		v, err := p.Action(ctx, base(c.Step), r.Tool, decoded, vars)
-		if err != nil {
+		var v verify.Verdict
+		if r.review != nil {
+			v = verify.Verdict{Rule: -1, Decision: verify.ActionApprove, Reason: r.review.reason, CandidateGroups: r.review.groups, CandidateUsers: r.review.users}
+		} else if v, err = p.Action(ctx, base(c.Step), r.Tool, decoded, vars); err != nil {
 			return err
 		}
 		status := map[string]string{verify.ActionAllow: ActionAllowed, verify.ActionDeny: ActionDenied, verify.ActionApprove: ActionPending}[v.Decision]

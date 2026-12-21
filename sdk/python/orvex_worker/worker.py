@@ -160,6 +160,7 @@ def _handle(stub, o, handler, j, slots):
         def call():
             _context.reporter.set(r)
             _context.current_span.set(None)
+            _context.current_job.set({"orvex.instance_id": j.instance_id, "orvex.step": j.step, "orvex.revision": j.revision})
             if inspect.iscoroutinefunction(handler):
                 return asyncio.run(handler(job))
             return handler(job)

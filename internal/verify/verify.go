@@ -277,7 +277,9 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 		if err := checkBinding(s, types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
 		}
-		if err := checkAI(m.Body(s), types); err != nil {
+		job := *m.Body(s)
+		job.MultiInstance = s.MultiInstance
+		if err := checkAI(&job, types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
 		}
 		if err := checkBudget(s); err != nil {

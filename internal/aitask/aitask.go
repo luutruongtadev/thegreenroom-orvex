@@ -87,6 +87,8 @@ func Schema(results map[string]string, fields map[string]ir.AIField) (schema map
 			p["maximum"] = *f.Max
 		}
 		if f.MaxLength > 0 {
+			// Strict mode does not know maxLength.
+			strict = false
 			p["maxLength"] = f.MaxLength
 		}
 		props[k] = p

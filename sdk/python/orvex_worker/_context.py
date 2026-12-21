@@ -4,3 +4,4 @@ import contextvars
 
 reporter = contextvars.ContextVar("orvex_reporter", default=None)
 current_span = contextvars.ContextVar("orvex_span", default=None)
+current_job = contextvars.ContextVar("orvex_job", default=None)

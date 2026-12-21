@@ -68,7 +68,7 @@ func (e *Engine) ProductionActionReplay(ctx context.Context, t string, q ActionR
 	}
 	rows, err := e.db.Query(ctx, `SELECT a.id,a.step,a.tool,a.args,a.vars,a.status,extract(epoch from a.requested)::bigint
  FROM orvex_actions a JOIN orvex_instances i USING(tenant,id)
- WHERE a.tenant=$1 AND i.process=$2 AND ($3::timestamptz IS NULL OR a.requested>=$3)
+ WHERE a.tenant=$1 AND i.process=$2 AND ($3::timestamptz IS NULL OR a.requested>=$3) AND a.tool<>'ai.guard'
  ORDER BY a.requested DESC,a.id,a.key LIMIT $4`, t, q.Process, nullTime(q.Since), q.Limit)
 	if err != nil {
 		return out, err
@@ -112,7 +112,7 @@ func (e *Engine) ProductionActionReplay(ctx context.Context, t string, q ActionR
 			out.Skipped = append(out.Skipped, x.ID+": "+err.Error())
 			continue
 		}
-		c := verify.ActionCase{Step: x.Step, Tool: x.Tool, Args: args, Variables: raw, Was: wasDecision(x.Status), Count: 1}
+		c := verify.ActionCase{Step: base(x.Step), Tool: x.Tool, Args: args, Variables: raw, Was: wasDecision(x.Status), Count: 1}
 		key, _ := json.Marshal([]any{c.Step, c.Tool, c.Args, c.Variables, c.Was})
 		if n, ok := index[string(key)]; ok {
 			out.Suite.ActionCases[n].Count++

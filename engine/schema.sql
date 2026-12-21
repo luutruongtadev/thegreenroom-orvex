@@ -175,3 +175,7 @@ ALTER TABLE orvex_instances ADD COLUMN IF NOT EXISTS parent text NOT NULL DEFAUL
 CREATE INDEX IF NOT EXISTS orvex_children ON orvex_instances(tenant,parent) WHERE parent<>'';
 CREATE INDEX IF NOT EXISTS orvex_open_children ON orvex_instances(tenant,parent) WHERE parent<>'' AND status NOT IN ('completed','cancelled');
 CREATE INDEX IF NOT EXISTS orvex_call_waits ON orvex_waits(tenant,id) WHERE status='call';
+
+-- OpenTelemetry export: activities already sent to the trace backend.
+ALTER TABLE orvex_activities ADD COLUMN IF NOT EXISTS exported boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS orvex_activity_export ON orvex_activities(seq) WHERE NOT exported AND status<>'running';

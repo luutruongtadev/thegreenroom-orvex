@@ -14,6 +14,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/luutruongtadev/thegreenroom-orvex/engine"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/aiworker"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/llm"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/otlp"
 )
 
 func serveEngine() error {
@@ -63,6 +66,26 @@ func serveEngine() error {
 			}
 		}
 	}()
+	exporter, err := otlp.FromEnv()
+	if err != nil {
+		return err
+	}
+	if exporter != nil {
+		go exporter.Run(ctx, e)
+	}
+	models, err := llm.Load()
+	if err != nil {
+		return err
+	}
+	if models != nil {
+		n := 0
+		if raw := os.Getenv("ORVEX_AI_CONCURRENCY"); raw != "" {
+			if n, err = strconv.Atoi(raw); err != nil || n < 1 || n > 256 {
+				return errors.New("ORVEX_AI_CONCURRENCY must be 1–256")
+			}
+		}
+		go aiworker.Runner{Engine: e, Models: models, Concurrency: n}.Run(ctx)
+	}
 	addr := os.Getenv("ORVEX_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8788"
@@ -72,7 +95,7 @@ func serveEngine() error {
 		return err
 	}
 	defer stopWorkers()
-	server := http.Server{Addr: addr, Handler: engineRouter(e, auth), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
+	server := http.Server{Addr: addr, Handler: engineRouter(e, auth, models), ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second}
 	return server.ListenAndServe()
 }
 
@@ -116,7 +139,7 @@ var workspace []byte
 //go:embed monitor.js
 var monitor []byte
 
-func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
+func engineRouter(e *engine.Engine, auth authenticate, models ...*llm.Gateway) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	registry := router.Group("/api/v1/tenants", identify(auth, e))
@@ -133,6 +156,14 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 	for _, path := range []string{"/designer", "/studio"} {
 		router.GET(path, func(c *gin.Context) { c.Redirect(307, "/modeler?"+c.Request.URL.Query().Encode()) })
 	}
+	// The aliases AI tasks may name, without where they lead.
+	g.GET("/models", role("designer"), func(c *gin.Context) {
+		options := []llm.Option{}
+		if len(models) > 0 && models[0] != nil {
+			options = models[0].Options(c.Param("tenant"))
+		}
+		respond(c, options, nil)
+	})
 	g.GET("/definitions", role("designer"), func(c *gin.Context) {
 		v, err := e.Versions(c.Request.Context(), c.Param("tenant"), c.Query("process"))
 		respond(c, v, err)
@@ -249,6 +280,7 @@ func engineRouter(e *engine.Engine, auth authenticate) *gin.Engine {
 		respond(c, v, err)
 	})
 	operations(g, e)
+	otlpRoutes(g, e)
 	operate(router, g, e)
 	keyRoutes(g, e)
 	router.GET("/admin", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", console) })

@@ -291,3 +291,22 @@ def test_waiting_for_a_person_frees_the_concurrency_slot():
     server.stop(0)
     assert started == ["i1", "i2"], started
     assert len(fake.done) == 2
+
+
+def test_spans_of_a_job_name_it():
+    fake, seen = Fake([]), []
+
+    class Span(dict):
+        def set_attribute(self, k, v):
+            self[k] = v
+
+    def handler(j):
+        s = Span()
+        ow.JobSpanProcessor().on_start(s)
+        seen.append(s)
+
+    run_one(fake, handler)
+    assert seen == [{"orvex.instance_id": "i1", "orvex.step": "S", "orvex.revision": 1}]
+    outside = Span()
+    ow.JobSpanProcessor().on_start(outside)
+    assert outside == {}

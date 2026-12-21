@@ -14,9 +14,10 @@ agent does, and ask the action gate before side effects.
 from .activity import Span, span, traced, MODEL, TOOL, FILE, MEMORY, SUBAGENT, NOTE
 from ._errors import BpmnError, LeaseLost, Parked
 from .gate import Decision, Denied, gate, agate, gated
+from .otel import JobSpanProcessor
 from .worker import Job, Options, connect, run
 
 __all__ = [
     "Span", "span", "traced", "MODEL", "TOOL", "FILE", "MEMORY", "SUBAGENT", "NOTE",
-    "BpmnError", "Decision", "Denied", "LeaseLost", "Parked", "gate", "agate", "gated", "Job", "Options", "connect", "run",
+    "BpmnError", "Decision", "Denied", "LeaseLost", "Parked", "gate", "agate", "gated", "Job", "JobSpanProcessor", "Options", "connect", "run",
 ]
