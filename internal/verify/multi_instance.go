@@ -233,6 +233,9 @@ type repeated struct {
 	output   map[string]any
 	incident bool
 	raised   *raisedError
+	// refused is why a run's output was not accepted. It does not matter
+	// when the step was cut short before that.
+	refused error
 }
 
 func (m Program) runMultiInstance(ctx context.Context, trace *Trace, s *ir.Step, local map[string]any, at int64, mocks map[string]Mock, visits map[string]int, total *int) (repeated, error) {
@@ -302,7 +305,11 @@ func (m Program) runMultiInstance(ctx context.Context, trace *Trace, s *ir.Step,
 		}
 		element, end, err := m.Finish(ctx, s, r.vars, raw, r.k, len(values), completed, active)
 		results[r.k] = element
-		return end, err
+		if err != nil {
+			out.refused = err
+			return true, nil
+		}
+		return end, nil
 	}
 	if s.MultiInstance.Sequential {
 		clock := at

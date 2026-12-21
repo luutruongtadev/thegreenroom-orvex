@@ -30,6 +30,26 @@ type Step = {
   next?: string | string[];
   routes?: { next: string; when?: string }[];
   rules?: { when?: string; then: Record<string, unknown> }[];
+  actions?: unknown[];
+  budget?: Record<string, number>;
+  process?: string;
+  error?: string;
+  catch?: {
+    error?: string;
+    next: string;
+    outputs?: Fields;
+    results?: Fields;
+  }[];
+  forEach?: {
+    in?: string;
+    count?: string | number;
+    as?: string;
+    sequential?: boolean;
+    until?: string;
+    collect?: { into: string; from: string };
+  };
+  ai?: Record<string, unknown>;
+  caught?: string;
 };
 export type Native = {
   metadata: { id: string };
@@ -47,6 +67,9 @@ const kinds: Record<string, string> = {
   task: "task",
   parallel: "parallelGateway",
   choice: "exclusiveGateway",
+  inclusive: "inclusiveGateway",
+  call: "callActivity",
+  catch: "boundaryEvent",
   event: "eventBasedGateway",
   decision: "businessRuleTask",
   timer: "intermediateCatchEvent",
@@ -66,24 +89,45 @@ export function encodeNative(model: Native, format: Format) {
   if (format === ".yaml") return YAML.stringify(model);
   if (format === ".json") return JSON.stringify(model, null, 2);
   // A timeout becomes a boundary timer named <step>.timeout.
+  // A catch becomes an error boundary event named <step>.catch.<code>.
   const steps = Object.entries(model.spec.steps).flatMap(
-    ([id, s]): [string, Step][] =>
-      s.timeout
-        ? [
-            [id, s],
-            [
-              id + ".timeout",
-              {
-                type: "boundary",
-                seconds: s.timeout.seconds,
-                next: s.timeout.next,
-                attachedTo: id,
-                interrupting: s.timeout.interrupting,
-              },
-            ],
-          ]
-        : [[id, s]],
+    ([id, s]): [string, Step][] => {
+      const all: [string, Step][] = [[id, s]];
+      if (s.timeout)
+        all.push([
+          id + ".timeout",
+          {
+            type: "boundary",
+            seconds: s.timeout.seconds,
+            next: s.timeout.next,
+            attachedTo: id,
+            interrupting: s.timeout.interrupting,
+          },
+        ]);
+      for (const c of s.catch || []) {
+        const results: Fields = { ...c.results };
+        for (const source of Object.values(c.outputs || {}))
+          if (source === "errorCode" || source === "errorMessage")
+            results[source] = "string";
+        all.push([
+          id + ".catch" + (c.error ? "." + c.error : ""),
+          {
+            type: "catch",
+            caught: c.error || "",
+            next: c.next,
+            attachedTo: id,
+            outputs: c.outputs,
+            results: Object.keys(results).length ? results : undefined,
+          },
+        ]);
+      }
+      return all;
+    },
   );
+  const codes = [
+    ...new Set(steps.map(([, s]) => s.error || s.caught || "").filter(Boolean)),
+  ];
+  const errorID = (code: string) => "Error_" + (codes.indexOf(code) + 1);
   const taken = new Set([model.metadata.id, ...steps.map(([id]) => id)]);
   if (
     taken.size !== steps.length + 1 ||
@@ -131,31 +175,50 @@ export function encodeNative(model: Native, format: Format) {
         "</sequenceFlow>";
     }
   }
-  const props = (key: string, data?: unknown, more = "") =>
-    '<zeebe:properties><zeebe:property name="orvex.' +
-    key +
-    '" value="' +
-    esc(JSON.stringify(data)) +
-    '"/>' +
-    more +
-    "</zeebe:properties>";
+  const props = (all: Record<string, unknown>) => {
+    const list = Object.entries(all).filter(([, v]) => v !== undefined);
+    return list.length
+      ? "<zeebe:properties>" +
+          list
+            .map(
+              ([key, data]) =>
+                '<zeebe:property name="orvex.' +
+                key +
+                '" value="' +
+                esc(JSON.stringify(data)) +
+                '"/>',
+            )
+            .join("") +
+          "</zeebe:properties>"
+      : "";
+  };
+  const feel = (s: string | number) => {
+    const text = String(s).trim();
+    return text.startsWith("=") ? text : "= " + text;
+  };
   const nodes = steps
     .map(([id, s]) => {
       const kind = kinds[s.type];
       let xml = "<" + kind + ' id="' + id + '"';
       if (s.attachedTo) xml += ' attachedToRef="' + s.attachedTo + '"';
       if (s.interrupting === false) xml += ' cancelActivity="false"';
-      if (s.name || s.type === "human" || s.type === "job")
+      if (["human", "job", "call"].includes(s.type) || s.name)
         xml += ' name="' + esc(s.name || id) + '"';
       if (defaults.has(id)) xml += ' default="' + defaults.get(id) + '"';
       xml += ">";
-      let ext = s.worker
+      const worker = s.ai ? "orvex.ai" : s.worker;
+      let ext = worker
         ? '<zeebe:taskDefinition type="' +
-          esc(s.worker) +
+          esc(worker) +
           '"' +
           (s.retries != null ? ' retries="' + s.retries + '"' : "") +
           "/>"
         : "";
+      if (s.process)
+        ext +=
+          '<zeebe:calledElement processId="' +
+          esc(s.process) +
+          '" propagateAllChildVariables="false"/>';
       if (s.assignee || s.candidateGroups || s.candidateUsers)
         ext +=
           "<zeebe:assignmentDefinition" +
@@ -186,16 +249,19 @@ export function encodeNative(model: Native, format: Format) {
           rules("input", s.inputs) +
           rules("output", s.outputs) +
           "</zeebe:ioMapping>";
-      if (s.form || s.results)
-        ext += props(
-          s.form ? "form" : "results",
-          s.form || s.results,
-          s.rules
-            ? '<zeebe:property name="orvex.rules" value="' +
-                esc(JSON.stringify(s.rules)) +
-                '"/>'
-            : "",
-        );
+      // YAML gives a budget in currency units, BPMN in millionths.
+      const { cost, ...limits } = s.budget || {};
+      ext += props({
+        form: s.form,
+        results: s.results,
+        rules: s.rules,
+        ai: s.ai,
+        actions: s.actions,
+        budget: s.budget && {
+          ...limits,
+          ...(cost ? { costMicros: Math.round(cost * 1e6) } : {}),
+        },
+      });
       if (ext) xml += "<extensionElements>" + ext + "</extensionElements>";
       xml += incoming.get(id)! + outgoing.get(id)!;
       if (s.type === "timer" || s.type === "boundary")
@@ -203,6 +269,49 @@ export function encodeNative(model: Native, format: Format) {
           '<timerEventDefinition><timeDuration xsi:type="tFormalExpression">PT' +
           s.seconds +
           "S</timeDuration></timerEventDefinition>";
+      if (s.type === "catch" || s.error)
+        xml +=
+          "<errorEventDefinition" +
+          (s.error || s.caught
+            ? ' errorRef="' + errorID(s.error || s.caught!) + '"'
+            : "") +
+          "/>";
+      const each = s.forEach;
+      if (each) {
+        const items =
+          each.in !== undefined
+            ? feel(each.in)
+            : /^\s*=?\s*\d+\s*$/.test(String(each.count))
+              ? "= for i in 1.." +
+                String(each.count).replace(/[=\s]/g, "") +
+                " return i"
+              : "";
+        if (!items)
+          throw Error(id + ": a variable count can only be edited as YAML.");
+        xml +=
+          '<multiInstanceLoopCharacteristics isSequential="' +
+          !!each.sequential +
+          '"><extensionElements><zeebe:loopCharacteristics inputCollection="' +
+          esc(items) +
+          '"' +
+          (each.as ? ' inputElement="' + esc(each.as) + '"' : "") +
+          (each.collect
+            ? ' outputCollection="' +
+              esc(each.collect.into) +
+              '" outputElement="' +
+              esc(feel(each.collect.from)) +
+              '"'
+            : "") +
+          "/></extensionElements>" +
+          (each.until
+            ? '<completionCondition xsi:type="tFormalExpression" language="' +
+              esc(model.spec.expressionLanguage || "cel") +
+              '">' +
+              esc(each.until) +
+              "</completionCondition>"
+            : "") +
+          "</multiInstanceLoopCharacteristics>";
+      }
       if (s.type === "message")
         xml += '<messageEventDefinition messageRef="Message_' + id + '"/>';
       return xml + "</" + kind + ">";
@@ -225,12 +334,24 @@ export function encodeNative(model: Native, format: Format) {
   return (
     '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:orvex">' +
     messages +
+    codes
+      .map(
+        (code) =>
+          '<error id="' +
+          errorID(code) +
+          '" name="' +
+          esc(code) +
+          '" errorCode="' +
+          esc(code) +
+          '"/>',
+      )
+      .join("") +
     '<process id="' +
     model.metadata.id +
     '" isExecutable="true">' +
     (model.spec.variables
       ? "<extensionElements>" +
-        props("variables", model.spec.variables) +
+        props({ variables: model.spec.variables }) +
         "</extensionElements>"
       : "") +
     nodes +

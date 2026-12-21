@@ -93,7 +93,10 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 5.26 · Playground | Một lệnh Compose tạo demo tách biệt | Chờ readiness, mở cổng loopback |
 | 5.27 · Migration Toolkit | BPMN sang native JSON, review và mock suite | Compile lại và đối chiếu bằng Verify, cần kiểm chứng trên Camunda |
 | 5.28 · MCP | Công cụ offline và kết nối đọc theo tenant | Không có thao tác ghi engine, bật riêng xuất fixture |
-| 6 · Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
+| 6.1 · Error, multi-instance, call activity | Lỗi nghiệp vụ, lặp theo danh sách và gọi quy trình con trong Engine, Verify và Modeler | [flow.md](flow.md), khôi phục sau crash, Replay và Verify đi cùng đường |
+| 6.2 · AI Task | Prompt và kiểu kết quả trong BPMN, model theo bí danh, guardrail, duyệt câu trả lời, trace OpenTelemetry hai chiều | [ai-task.md](ai-task.md), thử với server model giả, chưa đo trên model thật |
+| 6.3 · Evals trong Verify | Chấm Before và After trên bộ ví dụ, chặn khi điểm giảm | Chạy lại từ câu trả lời đã ghi, không cần model |
+| Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine
 

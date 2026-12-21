@@ -88,3 +88,22 @@ func TestCamunda7SupportedNodes(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzeErrorEndAndCall(t *testing.T) {
+	r, err := Analyze(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<error id="E" errorCode="X"/><process id="P" isExecutable="true"><startEvent id="S"/><sequenceFlow id="a" sourceRef="S" targetRef="Sub"/>
+<subProcess id="Sub"><startEvent id="A"/><sequenceFlow id="b" sourceRef="A" targetRef="G"/><exclusiveGateway id="G" default="d"/>
+<sequenceFlow id="c" sourceRef="G" targetRef="Bad"><conditionExpression xsi:type="tFormalExpression">= n > 1</conditionExpression></sequenceFlow><sequenceFlow id="d" sourceRef="G" targetRef="Ok"/>
+<endEvent id="Bad"><errorEventDefinition errorRef="E"/></endEvent><endEvent id="Ok"/></subProcess>
+<boundaryEvent id="B" attachedToRef="Sub"><errorEventDefinition errorRef="E"/></boundaryEvent><sequenceFlow id="e" sourceRef="B" targetRef="Call"/>
+<callActivity id="Call"><extensionElements><zeebe:calledElement processId="Q"/></extensionElements></callActivity><sequenceFlow id="f" sourceRef="Call" targetRef="Z"/><endEvent id="Z"/>
+<sequenceFlow id="g" sourceRef="Sub" targetRef="Y"/><endEvent id="Y"/></process></definitions>`, map[string]string{"n": "int"})
+	if err != nil || r.CompileError != "" {
+		t.Fatal(err, r.CompileError)
+	}
+	for _, n := range r.Nodes {
+		if n.Status == "needs-change" {
+			t.Errorf("%+v", n)
+		}
+	}
+}

@@ -11,6 +11,9 @@ type Diagram struct {
 type Node struct {
 	ID, Name, Kind string
 	Next           []string
+	// AttachedTo is the task a boundary event sits on, empty when it
+	// belongs to a subprocess or the process.
+	AttachedTo string `json:",omitempty"`
 }
 
 func (e *Engine) Diagram(ctx context.Context, t, id string, humanOnly bool, step ...string) (Diagram, error) {

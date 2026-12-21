@@ -1,0 +1,15 @@
+# Called by ai-invoice.yaml. The worker "bank" throws the BPMN error
+# ACCOUNT_CLOSED when the account no longer takes transfers.
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: PaySupplier}
+spec:
+  start: Transfer
+  variables: {supplier: string, amount: int, receipt: string}
+  steps:
+    Transfer:
+      type: job
+      worker: bank
+      results: {receipt: string}
+      next: Done
+    Done: {type: end}

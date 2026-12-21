@@ -17,6 +17,14 @@ import "bpmn-js/dist/assets/bpmn-font/css/bpmn.css";
 
 const escape = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+// Events carry their trigger in the engine's kind.
+const triggers: Record<string, string> = {
+  timer: "timer",
+  boundaryTimer: "timer",
+  message: "message",
+  boundaryMessage: "message",
+  boundaryError: "error",
+};
 // Use generated XML identifiers even when native step keys contain spaces.
 function project({ Nodes, Layout }: Graph) {
   const ids = new Map(Nodes.map((n, i) => [n.ID, "N" + i]));
@@ -35,9 +43,15 @@ function project({ Nodes, Layout }: Graph) {
     );
   });
   const xmlNodes = Nodes.map((n) => {
-    const tag = n.Kind === "timer" ? "intermediateCatchEvent" : n.Kind;
+    const trigger = triggers[n.Kind];
+    const host = n.AttachedTo && ids.get(n.AttachedTo);
+    const tag = trigger
+      ? host
+        ? "boundaryEvent"
+        : "intermediateCatchEvent"
+      : n.Kind;
     const name =
-      n.Name || (tag.endsWith("Event") && n.Kind !== "timer" ? "" : n.ID);
+      n.Name || (tag.endsWith("Event") && (!trigger || host) ? "" : n.ID);
     return (
       "<" +
       tag +
@@ -45,9 +59,10 @@ function project({ Nodes, Layout }: Graph) {
       ids.get(n.ID) +
       '" name="' +
       escape(name) +
+      (host ? '" attachedToRef="' + host : "") +
       '">' +
       links.get(n.ID) +
-      (n.Kind === "timer" ? "<timerEventDefinition/>" : "") +
+      (trigger ? "<" + trigger + "EventDefinition/>" : "") +
       "</" +
       tag +
       ">"

@@ -121,6 +121,11 @@ func Analyze(source string, types map[string]string) (Report, error) {
 				f.ends++
 			}
 		}
+		// An error end leaves a subprocess by its error event and does not
+		// count as a second way out.
+		if t.Name.Space == model && k == "errorEventDefinition" && parent == (xml.Name{Space: model, Local: "endEvent"}) && len(stack) > 1 && stack[len(stack)-2].name == (xml.Name{Space: model, Local: "subProcess"}) {
+			stack[len(stack)-2].ends--
+		}
 		if t.Name.Space == model && (k == "timerEventDefinition" || k == "messageEventDefinition") && parent == (xml.Name{Space: model, Local: "startEvent"}) &&
 			(len(stack) < 2 || !stack[len(stack)-2].eventSubprocess) {
 			r.note(owner, "needs-change", startLine, k, "Use an external scheduler or message adapter to start the workflow. Test duplicate delivery and correlation.")

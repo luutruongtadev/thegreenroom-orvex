@@ -26,6 +26,8 @@ ow.run(stub, ow.Options("acme", "invoice-agent", concurrency=4), handle)
 
 Ví dụ chạy được, dùng LangGraph thật với model giả: [examples/agent-python/invoice_agent.py](../examples/agent-python/invoice_agent.py). Nó xử lý chính workflow [agent-invoice.yaml](../examples/agent-invoice.yaml) của ví dụ Go, nên [luật](action-gate.md), Inbox và tab Agent hoạt động y hệt.
 
+Agent đã có sẵn OpenTelemetry không cần gọi `ow.span`: xem [nhận trace](ai-task.md#trace-opentelemetry-và-langfuse). Kết quả mà quy trình đã dự tính, như thẻ bị từ chối, ném `ow.BpmnError(code, message)` thay vì exception thường.
+
 ## API
 
 | Hàm | Việc |

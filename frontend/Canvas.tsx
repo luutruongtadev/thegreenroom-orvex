@@ -1,4 +1,12 @@
 import { Mapping, property, useBinding, writeBinding } from "./Mapping";
+import {
+  Advanced,
+  applyAdvanced,
+  errorEvent,
+  readAI,
+  usesAI,
+  writeAI,
+} from "./Advanced";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { OrvexExpressionEditor, type Evaluate } from "./ExpressionEditor";
 import type { Language, Scope, ScopeVar } from "./expression";
@@ -318,12 +326,15 @@ function Properties({
   const [correlation, correlate] = useState<string>(
     subscription?.correlationKey || "",
   );
+  const [ai, setAI] = useState(() => usesAI(bo));
   const bindable =
     catcher ||
+    (!!errorEvent(bo) && bo.$type !== "bpmn:EndEvent") ||
     [
       "bpmn:Process",
       "bpmn:UserTask",
       "bpmn:ServiceTask",
+      "bpmn:CallActivity",
       "bpmn:BusinessRuleTask",
     ].includes(bo.$type);
   const worker = bo.extensionElements?.values?.find(
@@ -345,7 +356,9 @@ function Properties({
   });
   const flow =
     bo.$type === "bpmn:SequenceFlow" &&
-    bo.sourceRef?.$type === "bpmn:ExclusiveGateway";
+    ["bpmn:ExclusiveGateway", "bpmn:InclusiveGateway"].includes(
+      bo.sourceRef?.$type,
+    );
   const [isDefault, setDefault] = useState(
     () => flow && bo.sourceRef.default === bo,
   );
@@ -425,9 +438,9 @@ function Properties({
       name: data.get("name") || undefined,
     };
     if (bindable) {
-      const w = data.has("worker")
+      const w = data.has("retries")
         ? moddle.create("zeebe:TaskDefinition", {
-            type: data.get("worker"),
+            type: ai ? "orvex.ai" : data.get("worker"),
             retries: data.get("retries") || undefined,
           })
         : undefined;
@@ -457,11 +470,28 @@ function Properties({
         props.extensionElements = ext;
       } else {
         const ext = writeBinding(bo, binding, moddle, w);
-        if (ext)
+        if (ext) {
           ext.values = ext.values.filter(
-            (v: { $type: string }) => v.$type !== "zeebe:CalledDecision",
+            (v: { $type: string }) =>
+              !["zeebe:CalledDecision", "zeebe:CalledElement"].includes(
+                v.$type,
+              ),
           );
-        props.extensionElements = ext?.values.length ? ext : undefined;
+          writeAI(ext, ai ? readAI(data, bo) : undefined, moddle);
+        }
+        if (bo.$type === "bpmn:CallActivity") {
+          const target = moddle.create("zeebe:CalledElement", {
+            processId: String(data.get("calledProcess")).trim(),
+            propagateAllChildVariables: false,
+          });
+          const own =
+            ext || moddle.create("bpmn:ExtensionElements", { values: [] });
+          own.$parent = bo;
+          target.$parent = own;
+          own.values.push(target);
+          props.extensionElements = own;
+          props.calledElement = undefined;
+        } else props.extensionElements = ext?.values.length ? ext : undefined;
       }
     }
     if (catcher) {
@@ -508,9 +538,11 @@ function Properties({
       def.$parent = bo;
       props.eventDefinitions = [def];
     }
-    if (bo.$type === "bpmn:BoundaryEvent")
+    applyAdvanced(data, node, model, props);
+    if (bo.$type === "bpmn:BoundaryEvent" && !errorEvent(bo))
       props.cancelActivity = data.get("interrupting") === "on";
-    if (triggered) props.isInterrupting = data.get("interrupting") === "on";
+    if (triggered && !errorEvent(bo))
+      props.isInterrupting = data.get("interrupting") === "on";
     if (flow) {
       if (!isDefault && expr.trim()) {
         const condition = moddle.create("bpmn:FormalExpression", {
@@ -553,9 +585,27 @@ function Properties({
       {bo.$type === "bpmn:ServiceTask" && (
         <>
           <label>
-            Worker
-            <input name="worker" required defaultValue={worker?.type || ""} />
+            Done by
+            <select
+              value={ai ? "ai" : "worker"}
+              onChange={(e) => setAI(e.target.value === "ai")}
+            >
+              <option value="worker">Worker</option>
+              <option value="ai">AI model</option>
+            </select>
           </label>
+          {!ai && (
+            <label>
+              Worker
+              <input
+                name="worker"
+                required
+                defaultValue={
+                  worker?.type === "orvex.ai" ? "" : worker?.type || ""
+                }
+              />
+            </label>
+          )}
           <label>
             Retries
             <input
@@ -567,6 +617,7 @@ function Properties({
           </label>
         </>
       )}
+      <Advanced bo={bo} ai={ai} />
       {bo.$type === "bpmn:BusinessRuleTask" && (
         <>
           <label>

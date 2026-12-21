@@ -89,7 +89,21 @@ func (d Definition) graph() (Graph, error) {
 	}
 	var graph Graph
 	for _, s := range p.Plan().Steps {
-		graph.Nodes = append(graph.Nodes, Node{s.ID, s.Name, s.Kind, s.Next})
+		task := ""
+		if s.Event() {
+			task = s.AttachedTo
+			for _, sc := range p.Plan().Scopes {
+				if sc.ID == task {
+					if task = ""; sc.Task {
+						task = sc.Entry
+					}
+				}
+			}
+			if p.Step(task) == nil {
+				task = ""
+			}
+		}
+		graph.Nodes = append(graph.Nodes, Node{s.ID, s.Name, s.Kind, s.Next, task})
 	}
 	// Pass only geometry and connectivity to the viewer, never raw executable source.
 	if strings.HasPrefix(strings.TrimSpace(d.Source), "<") {

@@ -1,6 +1,6 @@
 # Hoạt động của agent
 
-Một bước `job` có thể do một agent AI xử lý. Bên trong bước đó, agent tự quyết định gọi model, tool, đọc file, dùng memory hoặc giao việc cho subagent. Orvex ghi lại các hoạt động này và hiển thị chúng trong tab **Agent** của trang instance. Sơ đồ BPMN giữ nguyên các bước đã vẽ, còn hoạt động bên trong agent nằm dưới bước đó.
+Một bước `job` có thể do một agent AI xử lý. Nếu chỉ cần một lần gọi model với kết quả có kiểu, dùng [AI Task](ai-task.md), không phải viết worker. Bên trong bước đó, agent tự quyết định gọi model, tool, đọc file, dùng memory hoặc giao việc cho subagent. Orvex ghi lại các hoạt động này và hiển thị chúng trong tab **Agent** của trang instance. Sơ đồ BPMN giữ nguyên các bước đã vẽ, còn hoạt động bên trong agent nằm dưới bước đó.
 
 ## Chạy thử
 
@@ -78,7 +78,7 @@ Mặc định engine **không lưu** Input và Output, chỉ lưu tên, loại, 
 
 ## Giới hạn
 
-- Chỉ worker gửi qua SDK Go hoặc gọi trực tiếp API mới có dữ liệu. Chưa nhận trace OpenTelemetry và chưa làm proxy MCP.
+- Dữ liệu đến từ [AI Task](ai-task.md), SDK Go và Python, API, hoặc [trace OpenTelemetry](ai-task.md#trace-opentelemetry-và-langfuse) của agent. Chưa làm proxy MCP.
 - Cập nhật trực tiếp dùng polling 1,5 giây, không phải đẩy từ server.
 - Tab hiện hoạt động của một instance. Chưa có báo cáo tổng hợp chi phí hay tool theo quy trình.
 - Verify chưa dùng dữ liệu này để so sánh hai lần chạy.

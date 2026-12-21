@@ -1,0 +1,77 @@
+# An AI task reads an invoice, people approve it one after the other, and
+# a called process pays it. See docs/ai-task.md and docs/flow.md.
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: InvoiceIntake}
+spec:
+  start: Read
+  variables:
+    text: string
+    supplier: string
+    amount: int
+    approvers: array
+    votes: array
+    receipt: string
+    problem: string
+  steps:
+    Read:
+      type: job
+      name: Read the invoice
+      inputs: {text: "= text"}
+      results: {supplier: string, amount: int}
+      ai:
+        system: You read Vietnamese supplier invoices.
+        prompt: |
+          Take the supplier's name and the total in whole dong from this invoice:
+          {{text}}
+        fields:
+          supplier: {description: The company that issued the invoice, maxLength: 200}
+          amount: {description: Total to pay including VAT, min: 1}
+        guard: {pii: redact, injection: review, reviewGroups: [accounting]}
+      budget: {tokens: 20000, cost: 1}
+      actions:
+        - {tool: ai.result, args: {amount: int}, when: "args.amount > 500000000", decision: approve, candidateGroups: [accounting]}
+        - {tool: ai.result, decision: allow}
+      catch:
+        - {next: ByHand, outputs: {problem: errorMessage}}
+      next: Approve
+    ByHand:
+      type: human
+      name: Enter it by hand
+      form: {supplier: string, amount: int}
+      candidateGroups: [accounting]
+      next: Approve
+    Approve:
+      type: human
+      assignee: "= approver"
+      form: {approved: bool}
+      forEach:
+        in: approvers
+        as: approver
+        sequential: true
+        until: "!approved"
+        collect: {into: votes, from: approved}
+      timeout: {seconds: 172800, next: Expired}
+      next: AllAgree
+    AllAgree:
+      type: choice
+      routes:
+        - {when: "!(false in votes)", next: Pay}
+        - {next: Refused}
+    Pay:
+      type: call
+      name: Pay the supplier
+      process: PaySupplier
+      inputs: {supplier: "= supplier", amount: "= amount"}
+      outputs: {receipt: "= receipt"}
+      catch:
+        - {error: ACCOUNT_CLOSED, next: Fix, outputs: {problem: errorMessage}}
+      next: Paid
+    Fix:
+      type: human
+      name: Correct the bank account
+      candidateGroups: [accounting]
+      next: Pay
+    Paid: {type: end}
+    Refused: {type: end}
+    Expired: {type: end}

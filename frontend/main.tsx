@@ -781,6 +781,28 @@ function Instance({
             >
               {i.Process} · v{i.Version}
             </button>
+            {i.Parent && (
+              <button
+                className="link"
+                title={"Called by " + i.Parent.Step}
+                onClick={() => navigate({ id: i.Parent!.ID })}
+              >
+                ↑ Calling instance
+              </button>
+            )}
+            {(i.Waits || [])
+              .filter((w) => w.Status === "call" && w.Correlation)
+              .slice(0, 20)
+              .map((w) => (
+                <button
+                  key={w.Step}
+                  className="link"
+                  title="Called instance"
+                  onClick={() => navigate({ id: w.Correlation })}
+                >
+                  ↓ {w.Step}
+                </button>
+              ))}
             {data.Tokens.some((t) => t.Status === "human") && (
               <a href={"/inbox?" + new URLSearchParams({ tenant, id })}>
                 Open in Inbox ↗

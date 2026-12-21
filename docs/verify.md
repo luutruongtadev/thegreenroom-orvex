@@ -2,6 +2,8 @@
 
 [Compatibility results, verdicts and reproduction steps](verify-compatibility.md)
 
+[Score AI tasks and fail when the score drops](ai-task.md#đo-chất-lượng-trong-verify) · [Mock BPMN errors, repeated steps and called processes](flow.md)
+
 ## Visual cases and regression
 
 1. Open `/modeler` with the invoice sample. Choose **Test suite → + New case**.

@@ -92,6 +92,10 @@ echo '{"worker":"pay","maxJobs":4,"waitSeconds":15}' | post jobs/activate
 
 Thêm `leaseSeconds` (5–3600) nếu cần lease khác 30 giây. Kết quả là một mảng claim giống `jobs/claim`, rỗng nếu hết thời gian chờ. `waitSeconds` tối đa 15 vì HTTP write timeout là 20 giây. Heartbeat, complete và fail dùng các route đã có trong [delivery contract](operations.md#delivery-contract). `jobs/claim` vẫn giữ nguyên và trả 404 khi không có job.
 
+## Lỗi nghiệp vụ
+
+`FailJob` báo lỗi kỹ thuật và được thử lại. Kết quả mà mô hình đã dự tính, như thẻ bị từ chối, dùng `ThrowError`: bước rời đi theo error event, không thử lại. Trong SDK Go, trả về `&worker.Error{Code: "…"}`. Xem [bảng cho từng ngôn ngữ](flow.md#lỗi-nghiệp-vụ-bpmn-error).
+
 ## Giới hạn
 
 - Mỗi `ActivateJobs` chỉ nhận một loại worker. Không có streaming job, worker cần gọi lại sau mỗi lần trả về.

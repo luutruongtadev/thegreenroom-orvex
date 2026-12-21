@@ -1,0 +1,60 @@
+{
+  "failOnChange": false,
+  "variables": {
+    "text": {
+      "type": "string",
+      "default": "Cong ty ABC, tong cong 38.500.000 dong"
+    },
+    "approvers": { "type": "array", "default": ["lan", "minh"] }
+  },
+  "mocks": {
+    "Read": {
+      "seconds": 4,
+      "output": { "supplier": "ABC", "amount": 38500000 }
+    },
+    "Approve": { "seconds": 3600, "output": { "approved": true } },
+    "PaySupplier": { "seconds": 5, "output": { "receipt": "R-1" } },
+    "ByHand": {
+      "seconds": 600,
+      "output": { "supplier": "ABC", "amount": 38500000 }
+    }
+  },
+  "cases": [
+    {
+      "id": "paid",
+      "assert": [
+        "endedAt('Paid')",
+        "nodeExecCount('Approve') == 2",
+        "global.receipt == 'R-1'"
+      ]
+    },
+    {
+      "id": "second-refuses",
+      "mocks": {
+        "Approve": {
+          "visits": [
+            { "seconds": 60, "output": { "approved": true } },
+            { "seconds": 60, "output": { "approved": false } }
+          ]
+        }
+      },
+      "assert": ["endedAt('Refused')"]
+    },
+    {
+      "id": "unreadable",
+      "mocks": {
+        "Read": { "error": "AI_INVALID_OUTPUT", "errorMessage": "no total" }
+      },
+      "assert": [
+        "errorCaught('Read.catch')",
+        "isNodeExecuted('ByHand')",
+        "global.problem == 'no total'"
+      ]
+    },
+    {
+      "id": "nobody-answers",
+      "mocks": { "Approve": { "seconds": 200000 } },
+      "assert": ["endedAt('Expired')", "totalDuration() == duration('PT48H4S')"]
+    }
+  ]
+}

@@ -4,6 +4,7 @@ export type NodeInfo = {
   Name: string;
   Kind: string;
   Next: string[] | null;
+  AttachedTo?: string;
 };
 export type Counts = { NodeID: string; Active: number; Incidents: number };
 export type Process = {
@@ -39,6 +40,7 @@ export type Assignment = {
   CandidateGroups?: string[] | null;
   CandidateUsers?: string[] | null;
   Claimed?: boolean;
+  Correlation?: string;
 };
 export type Me = {
   Subject: string;
@@ -53,6 +55,7 @@ export type Snapshot = {
   CandidateUsers?: string[] | null;
   Claimed?: boolean;
   Waits?: Assignment[] | null;
+  Parent?: { ID: string; Step: string };
   Handled?: string;
   ID: string;
   Process: string;

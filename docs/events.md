@@ -137,7 +137,7 @@ BPMN gắn được nhiều boundary event vào một `userTask` hoặc `service
   - Engine giữ subprocess mở khi event subprocess vẫn còn việc đang chờ, kể cả sau khi luồng chính bên trong đã kết thúc. Dùng test tích hợp PostgreSQL để kiểm tra các trường hợp chồng lấn. Trong Go, gọi `Engine.PublishMessage` để gửi message. `Engine.Publish` dành cho phát hành phiên bản.
 - YAML có `timeout` cho một timer. Task có message boundary hoặc nhiều boundary chỉ sửa được ở BPMN.
 
-Chưa hỗ trợ: boundary error, escalation, signal và conditional; receive task; timer `timeDate`.
+Error boundary, error end event và error event subprocess: xem [Error, lặp và gọi quy trình con](flow.md). Chưa hỗ trợ: escalation, signal và conditional; receive task; timer `timeDate`.
 
 ## Nâng cấp
 

@@ -503,6 +503,7 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 			raised = &raisedError{code: s.Error}
 		}
 		runs := len(t.Executions)
+		var refused error
 		if s.Event() {
 			// The wait was counted on the task or scope it interrupts.
 			duration = 0
@@ -519,7 +520,7 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 			if err != nil {
 				return t, fmt.Errorf("%s: %w", s.ID, err)
 			}
-			duration, incident, raised = r.duration, r.incident, r.raised
+			duration, incident, raised, refused = r.duration, r.incident, r.raised, r.refused
 			if !onSide {
 				output, writes = r.output, s.Results != nil
 			}
@@ -605,6 +606,9 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 		}
 		if cut {
 			continue
+		}
+		if refused != nil {
+			return t, fmt.Errorf("%s: %w", s.ID, refused)
 		}
 		if incident {
 			t.Incident = s.ID

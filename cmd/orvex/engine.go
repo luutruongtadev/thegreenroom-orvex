@@ -293,6 +293,7 @@ func redact(c *gin.Context, v engine.Instance) engine.Instance {
 		v.Branches = nil
 		v.Variables = nil
 		v.Waits = nil
+		v.Repeats, v.Raised = nil, nil
 		v.Input = nil
 		v.Form = nil
 		v.Assignee = ""

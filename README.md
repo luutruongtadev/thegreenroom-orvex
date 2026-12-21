@@ -14,6 +14,8 @@
 
 MCP tự tải và kiểm tra binary phù hợp lần đầu. Xem [hướng dẫn cài đặt và các mẫu](docs/claude-plugin.md) trước khi chạy.
 
+**Phase 6** · [AI Task, guardrail, evals và OpenTelemetry](docs/ai-task.md) · [Error boundary, multi-instance và call activity](docs/flow.md) · [Mẫu xử lý hóa đơn](examples/ai-invoice.yaml)
+
 **Phase 5.28** · [Debugger và sandbox](docs/alpha.md#debugger) · [CLI và Camunda Migration Toolkit](docs/alpha.md#cli-cho-developer) · [MCP](docs/alpha.md#mcp-cho-claude-code-và-codex) · [Monitoring và recovery](docs/alpha.md#monitoring-và-recovery)
 
 Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.
@@ -103,7 +105,7 @@ Gắn [JSON Schema v1](schemas/orvex-v1.schema.json) với file native trong edi
 ## Phạm vi validate và preview
 
 - `validate`, `simulate`, `/api/v1/preview` và tab Structure dùng cùng bộ kiểm tra với deploy, chỉ bỏ chính sách tenant. Một file qua `validate` thì engine deploy được nếu chính sách tenant cho phép.
-- Hỗ trợ một process với start, end, task, serviceTask, userTask, exclusive, inclusive và parallel gateway, timer, message catch event và boundary timer. Một bước có thể nhận nhiều luồng vào, kể cả luồng đi lùi tạo [vòng lặp](docs/loops.md). Xem [mapping](docs/mapping.md) và [events](docs/events.md).
+- Hỗ trợ một process với start, end, task, serviceTask, userTask, exclusive, inclusive và parallel gateway, timer, message catch event, boundary timer, message và error, subprocess, event subprocess, multi-instance và call activity. Một bước có thể nhận nhiều luồng vào, kể cả luồng đi lùi tạo [vòng lặp](docs/loops.md). Xem [mapping](docs/mapping.md) và [events](docs/events.md).
 - Điều kiện CEL và FEEL được kiểm tra kiểu. Biến dùng trong điều kiện phải khai báo trong `spec.variables` hoặc truyền bằng `-types`. Kiểu hợp lệ: string, int, bool, object, array.
 - `simulate` in thứ tự topo của mọi bước có thể đi qua, không chọn nhánh. Dùng [Verify](docs/verify.md) để chạy điều kiện với dữ liệu.
 - Đọc metadata zeebe:taskDefinition (type, retries) và topic của external service task Camunda 7 / Flowable. Các thuộc tính khác có thể bị bỏ qua. Kiểm tra dùng sourceRef/targetRef làm chuẩn, không xác thực toàn bộ XSD hoặc khả năng chạy trên engine khác.
