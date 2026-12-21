@@ -83,8 +83,9 @@ jobs:
         shell: bash
         continue-on-error: true
   castwork-node:
-    # Castwork for Node.js, built once and run on each system it serves.
+    # Castwork for Node.js, built and run on each system it serves.
     strategy:
+      fail-fast: false
       matrix:
         runner: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.runner }}
@@ -99,13 +100,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build, and check the files the castwork plugin pins
+      - name: Build
         working-directory: castwork-node
-        shell: bash
         run: |
           npm ci --no-audit --no-fund
           node build.mjs
-          (cd dist && sha256sum -c ../../castwork-plugin/NODE_SHA256SUMS)
+      # Releases are built on Linux. A Windows checkout turns Go's line ends
+      # into CRLF, which changes the raw strings in castwork.wasm.
+      - name: Check the files the castwork plugin pins
+        if: runner.os == 'Linux'
+        working-directory: castwork-node/dist
+        run: sha256sum -c ../../castwork-plugin/NODE_SHA256SUMS
       - run: npm test
         working-directory: castwork-node
       - if: runner.os == 'Linux'

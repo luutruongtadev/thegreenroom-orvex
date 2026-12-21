@@ -115,6 +115,7 @@ jobs:
     # Windows above all: test the built files where they will run.
     needs: castwork-node
     strategy:
+      fail-fast: false
       matrix:
         runner: [windows-latest, macos-latest]
     runs-on: ${{ matrix.runner }}
