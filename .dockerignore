@@ -4,6 +4,8 @@
 !cmd
 !internal
 !engine
+!worker
+!plugin/examples
 
 !frontend
 !package*.json
