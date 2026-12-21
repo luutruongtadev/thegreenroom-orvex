@@ -1,0 +1,14 @@
+{
+  "castwork": {
+    "command": "git",
+    "args": [
+      "-c",
+      "alias.orvex-launch=!exec /bin/sh",
+      "orvex-launch",
+      "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+      "--git-launch",
+      "cast",
+      "mcp"
+    ]
+  }
+}

@@ -27,6 +27,7 @@ type Handler func(ctx context.Context, job *workerpb.Job) (map[string]any, error
 type Options struct {
 	Tenant, Worker string
 	// Concurrency is the most jobs handled at once. Default 1, at most 32.
+	// A job waiting in Gate for a person's decision does not count.
 	Concurrency int
 	// Wait is the long-poll duration of each ActivateJobs call. Default 30s.
 	Wait time.Duration
@@ -107,8 +108,10 @@ func Run(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler) err
 			running.Add(1)
 			go func() {
 				defer running.Done()
-				defer func() { <-slots }()
-				handle(ctx, c, o, h, j)
+				// A job waiting for an approval gives its slot back early.
+				release := sync.OnceFunc(func() { <-slots })
+				defer release()
+				handle(ctx, c, o, h, j, release)
 			}()
 		}
 	}
@@ -123,7 +126,7 @@ func transient(err error) bool {
 	return false
 }
 
-func handle(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler, j *workerpb.Job) {
+func handle(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler, j *workerpb.Job, release func()) {
 	key := &workerpb.JobKey{Tenant: o.Tenant, InstanceId: j.InstanceId, Step: j.Step, Revision: j.Revision, Lease: j.Lease}
 	// Shutdown drains: only a lost lease cancels the handler.
 	work, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -149,8 +152,19 @@ func handle(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler, 
 			}
 		}
 	}()
-	out, err := h(work, j)
-	lost := work.Err() != nil
+	// Activities reported with Start are flushed in the background and
+	// once more before the job is completed or failed.
+	r := &reporter{c: c, key: key, logf: o.Logf, lost: cancel, release: release}
+	halt, flushed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(flushed)
+		runReporter(work, r, 500*time.Millisecond, halt)
+	}()
+	out, err := h(context.WithValue(work, reporterKey{}, r), j)
+	close(halt)
+	<-flushed
+	// A parked job was released: there is nothing to complete or fail.
+	lost := work.Err() != nil || errors.Is(err, ErrParked)
 	cancel()
 	<-done
 	if lost {

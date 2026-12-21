@@ -1,0 +1,9 @@
+plugin/scripts/* text eol=lf
+plugin/SHA256SUMS text eol=lf
+plugin/BINARY_VERSION text eol=lf
+castwork-plugin/scripts/* text eol=lf
+castwork-plugin/SHA256SUMS text eol=lf
+castwork-plugin/BINARY_VERSION text eol=lf
+castwork-plugin/NODE_SHA256SUMS text eol=lf
+castwork-node/** text eol=lf
+VERSION text eol=lf

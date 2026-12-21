@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -162,12 +163,13 @@ func job(tenant string, c engine.Claim) (*workerpb.Job, error) {
 	if err != nil {
 		return nil, err
 	}
+	key := jobKey(tenant, c)
 	return &workerpb.Job{
 		InstanceId: c.ID, Step: c.Step, Revision: c.Revision, Lease: c.Lease,
 		Expires: timestamppb.New(c.Expires), Worker: c.Worker,
 		Process: c.Process, Version: c.Version, BusinessKey: c.BusinessKey,
 		Variables: vars, Failures: int32(c.Failures), MaxAttempts: int32(attempts(c.MaxAttempts)),
-		IdempotencyKey: tenant + "/" + c.ID + "/" + c.Step,
+		IdempotencyKey: key,
 	}, nil
 }
 
@@ -232,6 +234,109 @@ func (w *workerServer) FailJob(ctx context.Context, r *workerpb.FailJobRequest) 
 	return result(i, err)
 }
 
+func (w *workerServer) ReportActivity(ctx context.Context, r *workerpb.ReportActivityRequest) (*workerpb.ReportActivityResponse, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	acts := make([]engine.Activity, len(r.Activities))
+	for n, a := range r.Activities {
+		if acts[n], err = activity(a); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
+	accepted, err := w.e.ReportActivity(ctx, r.Job.Tenant, r.Job.InstanceId, c, acts)
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	return &workerpb.ReportActivityResponse{Accepted: int32(accepted)}, nil
+}
+
+func (w *workerServer) RequestAction(ctx context.Context, r *workerpb.RequestActionRequest) (*workerpb.ActionResult, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	args, err := fromStruct(r.Args)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	a, err := w.e.RequestAction(ctx, r.Job.Tenant, r.Job.InstanceId, c, engine.ActionRequest{Key: r.Key, Tool: r.Tool, Args: args, Activity: r.Activity})
+	return actionResult(a, err)
+}
+
+func (w *workerServer) WaitAction(ctx context.Context, r *workerpb.WaitActionRequest) (*workerpb.ActionResult, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	wait := time.Duration(r.WaitSeconds) * time.Second
+	// Answer before the client's deadline.
+	if d, ok := ctx.Deadline(); ok && time.Until(d)-time.Second < wait {
+		wait = max0(time.Until(d) - time.Second)
+	}
+	a, err := w.e.WaitAction(ctx, r.Job.Tenant, r.Job.InstanceId, c, r.Key, wait)
+	return actionResult(a, err)
+}
+
+func (w *workerServer) ParkJob(ctx context.Context, r *workerpb.ParkJobRequest) (*workerpb.ParkJobResponse, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.e.ParkJob(ctx, r.Job.Tenant, r.Job.InstanceId, c, r.Key); err != nil {
+		return nil, grpcError(err)
+	}
+	return &workerpb.ParkJobResponse{}, nil
+}
+
+func actionResult(a engine.Action, err error) (*workerpb.ActionResult, error) {
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	return &workerpb.ActionResult{Key: a.Key, Status: a.Status, Reason: a.Reason, Rule: int32(a.Rule),
+		CandidateGroups: a.CandidateGroups, CandidateUsers: a.CandidateUsers, Decider: a.Decider, Note: a.Note}, nil
+}
+
+func activity(a *workerpb.Activity) (engine.Activity, error) {
+	out := engine.Activity{ID: a.Id, Parent: a.Parent, Kind: a.Kind, Name: a.Name, Status: a.Status,
+		InputTokens: a.InputTokens, OutputTokens: a.OutputTokens, CostMicros: a.CostMicros, Error: a.Error}
+	if a.Started != nil {
+		out.Started = a.Started.AsTime()
+	}
+	if a.Finished != nil {
+		f := a.Finished.AsTime()
+		out.Finished = &f
+	}
+	var err error
+	if out.Attributes, err = fromStruct(a.Attributes); err != nil {
+		return out, fmt.Errorf("%s attributes: %w", a.Id, err)
+	}
+	if a.Input != nil {
+		out.Input = a.Input.AsInterface()
+	}
+	if a.Output != nil {
+		out.Output = a.Output.AsInterface()
+	}
+	return out, nil
+}
+
 func result(i engine.Instance, err error) (*workerpb.JobResult, error) {
 	if err != nil {
 		return nil, grpcError(err)
@@ -267,4 +372,13 @@ func fromStruct(s *structpb.Struct) (map[string]any, error) {
 		return nil, fmt.Errorf("output: %w", err)
 	}
 	return out, nil
+}
+
+func jobKey(tenant string, c engine.Claim) string {
+	key := tenant + "/" + c.ID + "/" + c.Step
+	if n := c.Visit(); n > 1 {
+		// A step the flow looped back to is a new effect.
+		key += "/" + strconv.Itoa(n)
+	}
+	return key
 }

@@ -34,6 +34,12 @@ type Wait struct {
 	// Scope names the subprocess, or the process, whose event this wait
 	// listens for. It ends with the scope.
 	Scope string `json:",omitempty"`
+	// Parked is the key of the agent action whose approval a released job
+	// waits for. The job is claimable again once it is decided.
+	Parked string `json:",omitempty"`
+	// Halted is the status a wait had before the engine halted it as an
+	// incident. Resolving puts it back.
+	Halted string `json:",omitempty"`
 }
 
 func (i *Instance) selectWait(w Wait) {
@@ -41,13 +47,13 @@ func (i *Instance) selectWait(w Wait) {
 	i.Failures, i.MaxAttempts, i.Due = w.Failures, w.MaxAttempts, w.Due
 	i.Assignee, i.Form, i.Input = w.Assignee, w.Form, w.Input
 	i.CandidateGroups, i.CandidateUsers, i.Claimed = w.CandidateGroups, w.CandidateUsers, w.Claimed
-	i.Correlation, i.Deadline, i.Race = w.Correlation, w.Deadline, w.Race
+	i.Correlation, i.Deadline, i.Race, i.Parked, i.Halted = w.Correlation, w.Deadline, w.Race, w.Parked, w.Halted
 }
 func (i Instance) wait() Wait {
 	return Wait{Step: i.Step, Status: i.Status, Worker: i.Worker, Failure: i.Failure, Assignee: i.Assignee,
 		Failures: i.Failures, MaxAttempts: i.MaxAttempts, Due: i.Due, Revision: i.Revision + 1, Input: i.Input, Form: i.Form,
 		CandidateGroups: i.CandidateGroups, CandidateUsers: i.CandidateUsers, Claimed: i.Claimed, Correlation: i.Correlation, Deadline: i.Deadline, Race: i.Race,
-		Scope: i.focused.Scope}
+		Scope: i.focused.Scope, Parked: i.Parked, Halted: i.Halted}
 }
 func (i *Instance) focus(step string, revision int64) error {
 	for k, w := range i.Waits {
@@ -99,20 +105,23 @@ func (i Instance) syncWaits(ctx context.Context, tx pgx.Tx, t string) error {
 			return err
 		}
 	}
-	// Waits dropped from the snapshot, such as the losers of a race.
-	steps := []string{}
+	// Waits dropped from the snapshot, such as the losers of a race, and
+	// waits a loop replaced with a new one for the same step.
+	steps, revisions := []string{}, []int64{}
 	for _, w := range i.Waits {
 		steps = append(steps, w.Step)
+		revisions = append(revisions, w.Revision)
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM orvex_waits WHERE tenant=$1 AND id=$2 AND NOT step=ANY($3)", t, i.ID, steps); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM orvex_waits WHERE tenant=$1 AND id=$2
+ AND (step, revision) NOT IN (SELECT * FROM unnest($3::text[], $4::bigint[]))`, t, i.ID, steps, revisions); err != nil {
 		return err
 	}
 	for _, w := range i.Waits {
 		if w.Revision != i.Revision {
 			continue
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,assignee,candidate_groups,candidate_users,correlation,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
-			t, i.ID, w.Step, w.Revision, w.Status, w.Worker, w.Due, w.Assignee, names(w.CandidateGroups), names(w.CandidateUsers), w.Correlation, w.Deadline); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO orvex_waits(tenant,id,step,revision,status,worker,due,assignee,candidate_groups,candidate_users,correlation,deadline,halted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+			t, i.ID, w.Step, w.Revision, w.Status, w.Worker, w.Due, w.Assignee, names(w.CandidateGroups), names(w.CandidateUsers), w.Correlation, w.Deadline, w.Halted != ""); err != nil {
 			return err
 		}
 	}
@@ -140,11 +149,75 @@ func tokens(ids []string, suf string) []string {
 	return out
 }
 
+// visit reports how many times the flow has entered the step of token,
+// counting the current entry: 1 unless the flow looped back to it.
+func (i Instance) visit(token string) int {
+	n := 0
+	for _, id := range i.Path {
+		if id == base(token) {
+			n++
+		}
+	}
+	return max(n, 1)
+}
+
+// Visit reports which entry of its step the instance's current job is.
+func (i Instance) Visit() int { return i.visit(i.Step) }
+
+// reachable reports whether a token other than the one held at the inclusive
+// join token could still arrive there: a step waiting, a scope exit held
+// back, or another join, from which the flows lead to it.
+func (i *Instance) reachable(p verify.Program, token string) bool {
+	target, suf := base(token), suffix(token)
+	var queue []string
+	for _, w := range i.Waits {
+		if w.Scope == "" && suffix(w.Step) == suf {
+			queue = append(queue, base(w.Step))
+		}
+	}
+	for _, d := range i.Deferred {
+		if suffix(d) == suf {
+			queue = append(queue, base(d))
+		}
+	}
+	for k := range i.Arrivals {
+		if k != token && suffix(k) == suf {
+			queue = append(queue, base(k))
+		}
+	}
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == target {
+			return true
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if s := p.Step(id); s != nil {
+			queue = append(queue, s.Next...)
+			if s.Boundary != "" {
+				queue = append(queue, s.Boundary)
+			}
+		}
+	}
+	return false
+}
+
+// maxMoves bounds the steps one transition may pass without waiting.
+const maxMoves = 10000
+
 func (i *Instance) advance(ctx context.Context, d Definition, output map[string]any, now time.Time) error {
 	p, err := d.program()
 	if err != nil {
 		return err
 	}
+	return i.advanceProgram(ctx, p, output, now)
+}
+func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output map[string]any, now time.Time) error {
+	var err error
 	if i.Branches == nil {
 		i.Branches = verify.Branches{}
 	}
@@ -168,6 +241,12 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 	// leave ends the subscriptions of one entry of a scope.
 	leave := func(scope string) {
 		i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool { return w.Scope == scope })
+		// Entering the scope again, as a loop does, starts its events afresh.
+		for k := range i.Fired {
+			if under(k, suffix(scope)) && p.EventScope(base(k)) == base(scope) {
+				delete(i.Fired, k)
+			}
+		}
 	}
 	if i.Revision == 0 {
 		i.Variables, err = verify.Values(output, p.Types)
@@ -275,7 +354,14 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		scope := p.Closes(base(token))
 		return scope != "" && slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Scope == "" && within(w.Step, scope, suffix(token)) })
 	}
+	// A loop must pass a step that waits; one that does not would spin.
+	moves := 0
+	// released marks inclusive joins that no other token can still reach.
+	released := map[string]bool{}
 	for {
+		if moves++; moves > maxMoves {
+			return fmt.Errorf("the flow passed %d steps without waiting: a loop needs a task, timer or message on its way", maxMoves)
+		}
 		if len(queue) == 0 {
 			i.Deferred = slices.DeleteFunc(i.Deferred, func(exit string) bool {
 				if busy(exit) {
@@ -284,6 +370,15 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				queue = append(queue, exit)
 				return true
 			})
+		}
+		if len(queue) == 0 {
+			for _, token := range slices.Sorted(maps.Keys(i.Arrivals)) {
+				if s := p.Step(base(token)); s.Kind == "inclusiveGateway" && !i.reachable(p, token) {
+					released[token] = true
+					queue = append(queue, token)
+					break
+				}
+			}
 			if len(queue) == 0 {
 				break
 			}
@@ -298,6 +393,17 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 		if s.Kind == "parallelGateway" && p.Degree[id] > 1 {
 			i.Arrivals[token]++
 			if i.Arrivals[token] < p.Degree[id] {
+				continue
+			}
+			delete(i.Arrivals, token)
+		}
+		if s.Kind == "inclusiveGateway" && p.Degree[id] > 1 {
+			// An inclusive join waits for the branches that were taken:
+			// it goes on once every flow arrived, or once no other token
+			// can still reach it.
+			if released[token] {
+				delete(released, token)
+			} else if i.Arrivals[token]++; i.Arrivals[token] < p.Degree[id] {
 				continue
 			}
 			delete(i.Arrivals, token)
@@ -326,6 +432,9 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				return err
 			}
 			w.Step = token
+			if slices.ContainsFunc(i.Waits, func(o Wait) bool { return o.Step == token }) {
+				return fmt.Errorf("%s: two paths reached it at once; join them with a parallel gateway first", id)
+			}
 			i.Waits = append(i.Waits, w)
 		case "eventBasedGateway":
 			// Every catch event waits at once; the first to fire wins.
@@ -349,6 +458,22 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 				return fmt.Errorf("%s: %w", id, err)
 			}
 			queue = append(queue, tokens(s.Next, suf)...)
+		case "inclusiveGateway":
+			if len(s.Next) < 2 {
+				queue = append(queue, tokens(s.Next, suf)...)
+				break
+			}
+			vars := maps.Clone(local)
+			if vars == nil {
+				vars = map[string]any{}
+			}
+			vars["now"] = now.Unix()
+			next, flows, err := p.Inclusive(ctx, id, vars)
+			if err != nil {
+				return err
+			}
+			i.Decisions = append(i.Decisions, flows...)
+			queue = append(queue, tokens(next, suf)...)
 		case "exclusiveGateway":
 			vars := maps.Clone(local)
 			if vars == nil {

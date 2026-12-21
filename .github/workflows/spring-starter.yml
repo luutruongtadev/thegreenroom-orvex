@@ -1,0 +1,125 @@
+name: Spring Boot Starter
+on:
+  pull_request:
+    paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**", "scripts/spring/**"]
+  push:
+    branches: [main, codex/spring-starter, codex/spring-roadmap, codex/performance-lab]
+    paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**", "scripts/spring/**"]
+  workflow_dispatch:
+    inputs:
+      stage_central:
+        description: "Sign the tested files and upload for manual review on Central Portal"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: mvn -B -ntp -f sdk/spring-boot/pom.xml clean install
+      - run: mvn -B -ntp -f sdk/spring-boot/test-kit/pom.xml clean verify
+      - run: mvn -B -ntp -f sdk/spring-boot/enterprise/pom.xml clean verify
+      - run: sdk/spring-boot/bundle.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: spring-maven
+          path: sdk/spring-boot/target/*.zip*
+          if-no-files-found: error
+  consumer:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      matrix:
+        java: [17, 21]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local-ci
+        ports: ["55441:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: "1.24.6"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spring-maven
+      - name: Verify and run the packaged dependency
+        env:
+          TEST_PASSWORD: local-ci
+          DATABASE_URL: postgres://postgres:local-ci@127.0.0.1:55441/postgres?sslmode=disable
+        run: |
+          sha256sum -c *.zip.sha256
+          unzip -q 'orvex-spring-boot-starter-*.zip' -d "$RUNNER_TEMP/m2"
+          ORVEX_TEST_DB="$DATABASE_URL" go test ./engine -run '^TestStartOnceConcurrent$' -count=1
+          go build -o "$RUNNER_TEMP/orvex" ./cmd/orvex
+          export ORVEX_CLI="$RUNNER_TEMP/orvex"
+          if [[ "${{ matrix.java }}" == 17 ]]; then
+            python3 scripts/spring/probe.py "$ORVEX_CLI"
+            python3 scripts/spring/test_migration.py
+            python3 scripts/spring/lab_test.py
+            python3 scripts/spring/reliability.py "$ORVEX_CLI" --pending 100
+            go test -race ./engine -run '^TestCachedProgram$'
+          else
+            mvn -B -ntp -Dmaven.repo.local="$RUNNER_TEMP/m2" -f sdk/spring-boot/boot4/pom.xml clean verify
+          fi
+          cd sdk/spring-boot/consumer
+          model=src/test/resources/order.bpmn
+          "$RUNNER_TEMP/orvex" verify "$model" "$model" suite.json
+          if [[ "${{ matrix.java }}" == 21 ]]; then
+            mvn -B -ntp -Dmaven.repo.local="$RUNNER_TEMP/m2" -Dorvex.local-binary="$RUNNER_TEMP/orvex" clean verify
+            exit 0
+          fi
+          ORVEX_NO_DEMO=1 ORVEX_DEV=1 ORVEX_DEV_TENANT=spring ORVEX_ADDR=127.0.0.1:18788 "$RUNNER_TEMP/orvex" engine &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18788/api/v1/tenants/spring/definitions
+          mvn -B -ntp -Dmaven.repo.local="$RUNNER_TEMP/m2" clean verify
+  central:
+    needs: consumer
+    if: github.event_name == 'workflow_dispatch' && inputs.stage_central && github.ref == 'refs/heads/main'
+    environment: central
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spring-maven
+      - name: Stage for manual review
+        env:
+          SIGNING_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+          PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+          CENTRAL_USER: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_KEY:?}" "${PASSPHRASE:?}" "${CENTRAL_USER:?}" "${CENTRAL_PASSWORD:?}"
+          export GNUPGHOME="$(mktemp -d)"
+          sha256sum -c *.zip.sha256
+          unzip -q 'orvex-spring-boot-starter-*.zip'
+          printf '%s' "$SIGNING_KEY" | gpg --batch --import
+          for file in io/github/luutruongtadev/*/*/*.{jar,pom}; do
+            md5sum "$file" | cut -d' ' -f1 > "$file.md5"
+            printf '%s' "$PASSPHRASE" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign "$file"
+          done
+          zip -qr central.zip io
+          token=$(printf '%s:%s' "$CENTRAL_USER" "$CENTRAL_PASSWORD" | base64 -w0)
+          echo "::add-mask::$token"
+          curl --fail-with-body -H "Authorization: Bearer $token" -F bundle=@central.zip 'https://central.sonatype.com/api/v1/publisher/upload?publishingType=USER_MANAGED'

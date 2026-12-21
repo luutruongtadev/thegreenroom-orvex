@@ -1,0 +1,4 @@
+# Settings of the developer kit. The commands for the steps of each flow are in
+# flows/<flow>.dev.yaml, next to the flow.
+tenant: dev
+# worktree: false   # run in the project directory instead of a worktree per run

@@ -1,0 +1,47 @@
+name: Orvex Verify PR comment
+
+on:
+  workflow_run:
+    workflows: [Orvex Verify]
+    types: [completed]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: orvex-verify-comment-${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # This write-enabled job never checks out the PR or reads its artifacts.
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            if (!run.head_repository) return;
+            const prs = await github.paginate(github.rest.pulls.list, {
+              ...context.repo, state: 'open', base: 'main',
+              head: `${run.head_repository.owner.login}:${run.head_branch}`, per_page: 100
+            });
+            const marker = '<!-- orvex-verify-gate -->';
+            const result = run.conclusion === 'success' ? 'passed' : 'failed';
+            const body = `${marker}\n**Orvex Verify ${result}** for \`${run.head_sha.slice(0, 12)}\`.\n\n[Open the check and download the HTML report](${run.html_url}).`;
+            for (const pr of prs) {
+              if (pr.head.repo?.id !== run.head_repository.id || pr.head.sha !== run.head_sha) continue;
+              const issue_number = pr.number;
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                ...context.repo, issue_number, per_page: 100
+              });
+              const previous = comments.find(c =>
+                c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker)
+              );
+              if (previous) {
+                await github.rest.issues.updateComment({ ...context.repo, comment_id: previous.id, body });
+              } else {
+                await github.rest.issues.createComment({ ...context.repo, issue_number, body });
+              }
+            }

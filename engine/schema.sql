@@ -110,3 +110,60 @@ CREATE INDEX IF NOT EXISTS orvex_release_head ON orvex_releases(tenant,process,e
 
 -- Optional sandbox fixtures. Never expose raw handler output in task snapshots.
 ALTER TABLE orvex_history ADD COLUMN IF NOT EXISTS debug_output jsonb;
+
+-- A run freezes the complete suite and both models. Reviews are append-only.
+CREATE TABLE IF NOT EXISTS orvex_verify_runs (
+ tenant text NOT NULL, id text NOT NULL, name text NOT NULL, actor text NOT NULL,
+ created timestamptz NOT NULL DEFAULT clock_timestamp(),
+ baseline text, request jsonb NOT NULL, report jsonb NOT NULL,
+ PRIMARY KEY (tenant,id), FOREIGN KEY (tenant,baseline) REFERENCES orvex_verify_runs(tenant,id)
+);
+CREATE INDEX IF NOT EXISTS orvex_verify_history ON orvex_verify_runs(tenant,created DESC);
+CREATE TABLE IF NOT EXISTS orvex_verify_reviews (
+ tenant text NOT NULL, id text NOT NULL, reviewer text NOT NULL,
+ reviewed timestamptz NOT NULL DEFAULT clock_timestamp(),
+ approved boolean NOT NULL, reason text NOT NULL,
+ PRIMARY KEY (tenant,id), FOREIGN KEY (tenant,id) REFERENCES orvex_verify_runs(tenant,id)
+);
+
+-- What an agent worker did inside one job attempt: model calls, tools, files,
+-- memory and subagents. Workers upsert by activity id while they hold the
+-- lease. seq moves on every write so viewers can poll for changes.
+CREATE SEQUENCE IF NOT EXISTS orvex_activity_seq;
+CREATE TABLE IF NOT EXISTS orvex_activities (
+ tenant text NOT NULL, id text NOT NULL, step text NOT NULL, revision bigint NOT NULL,
+ activity text NOT NULL, parent text NOT NULL DEFAULT '',
+ kind text NOT NULL, name text NOT NULL, status text NOT NULL,
+ started timestamptz NOT NULL, finished timestamptz,
+ input_tokens bigint NOT NULL DEFAULT 0, output_tokens bigint NOT NULL DEFAULT 0, cost_micros bigint NOT NULL DEFAULT 0,
+ attributes jsonb NOT NULL DEFAULT '{}', error text NOT NULL DEFAULT '', content jsonb,
+ seq bigint NOT NULL DEFAULT nextval('orvex_activity_seq'),
+ PRIMARY KEY (tenant,id,step,revision,activity), FOREIGN KEY (tenant,id) REFERENCES orvex_instances
+);
+CREATE INDEX IF NOT EXISTS orvex_activity_changes ON orvex_activities(tenant,id,seq);
+
+-- Actions an agent asked to take while holding a job, and their decision.
+-- The key comes from the worker, so a retried attempt finds the decision
+-- already made for the same tool and arguments.
+CREATE TABLE IF NOT EXISTS orvex_actions (
+ tenant text NOT NULL, id text NOT NULL, step text NOT NULL, key text NOT NULL,
+ revision bigint NOT NULL, tool text NOT NULL, args jsonb NOT NULL, activity text NOT NULL DEFAULT '',
+ rule integer NOT NULL, status text NOT NULL, reason text NOT NULL,
+ candidate_groups text[] NOT NULL DEFAULT '{}', candidate_users text[] NOT NULL DEFAULT '{}',
+ requested timestamptz NOT NULL DEFAULT clock_timestamp(), decided timestamptz,
+ decider text NOT NULL DEFAULT '', note text NOT NULL DEFAULT '',
+ PRIMARY KEY (tenant,id,step,key), FOREIGN KEY (tenant,id) REFERENCES orvex_instances
+);
+-- The process variables when the action was asked, so Verify can replay it.
+ALTER TABLE orvex_actions ADD COLUMN IF NOT EXISTS vars jsonb;
+CREATE INDEX IF NOT EXISTS orvex_pending_actions ON orvex_actions(tenant,requested) WHERE status='pending';
+
+-- A timer the engine could not move halts as an incident instead of
+-- failing every tick. Tick skips halted waits until an operator resolves.
+ALTER TABLE orvex_waits ADD COLUMN IF NOT EXISTS halted boolean NOT NULL DEFAULT false;
+
+-- Committed with the start transition. Never infer success from a business key.
+CREATE TABLE IF NOT EXISTS orvex_start_receipts (
+ tenant text NOT NULL, request_key text NOT NULL, digest text NOT NULL,
+ instance_id text NOT NULL, PRIMARY KEY(tenant,request_key)
+);

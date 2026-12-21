@@ -3,17 +3,16 @@ package expression
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/google/cel-go/cel"
 )
 
-// The supported FEEL subset is deliberately confined to exact integer comparisons.
-var comparison = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z_0-9]*)\s*(>=|<=|>|<|=|!=)\s*(-?[0-9]+)$`)
-
 type Compiler struct{}
-type program struct{ cel.Program }
+type program struct {
+	cel.Program
+	thresholds []Threshold
+}
 
 func (Compiler) CompileCondition(x Expression, schema map[string]string) (Condition, error) {
 	opts := []cel.EnvOption{cel.ParserExpressionSizeLimit(4096)}
@@ -31,14 +30,11 @@ func (Compiler) CompileCondition(x Expression, schema map[string]string) (Condit
 	switch strings.ToLower(x.Language) {
 	case "cel":
 	case "feel":
-		m := comparison.FindStringSubmatch(strings.TrimSpace(strings.TrimPrefix(src, "=")))
-		if m == nil || schema[m[1]] != "int" {
-			return nil, fmt.Errorf("unsupported FEEL: expected integer comparison")
+		var err error
+		src, err = translateFEEL(src, schema)
+		if err != nil {
+			return nil, err
 		}
-		if m[2] == "=" {
-			m[2] = "=="
-		}
-		src = m[1] + " " + m[2] + " " + m[3]
 	default:
 		return nil, fmt.Errorf("unsupported language %q", x.Language)
 	}
@@ -57,7 +53,7 @@ func (Compiler) CompileCondition(x Expression, schema map[string]string) (Condit
 	if err != nil {
 		return nil, err
 	}
-	return program{p}, nil
+	return program{p, integerComparisons(ast.NativeRep().Expr())}, nil
 }
 
 func (p program) Evaluate(ctx context.Context, vars map[string]any) (bool, error) {

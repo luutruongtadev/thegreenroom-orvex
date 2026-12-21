@@ -116,7 +116,11 @@ func TestAPIKeys(t *testing.T) {
 	request(secret, "POST", tenant, "/messages", map[string]any{"name": "x", "correlationKey": "y"}, 403)
 	request(secret, "GET", tenant, "/keys", nil, 403)
 	request(secret, "POST", other, "/jobs/activate", map[string]any{"worker": "pay"}, 403)
-	request(secret[:len(secret)-1]+"0", "POST", tenant, "/jobs/activate", map[string]any{"worker": "pay"}, 401)
+	suffix := "0"
+	if strings.HasSuffix(secret, "0") {
+		suffix = "1"
+	}
+	request(secret[:len(secret)-1]+suffix, "POST", tenant, "/jobs/activate", map[string]any{"worker": "pay"}, 401)
 
 	// gRPC accepts the same key.
 	w := &workerServer{e: e, auth: auth}

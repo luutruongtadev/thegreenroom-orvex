@@ -4,6 +4,7 @@ package bpmn
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -22,6 +23,8 @@ const (
 	flowable = "http://flowable.org/bpmn"
 )
 
+var ErrNoExecutable = errors.New("no executable process")
+
 func attr(tag xml.StartElement, ns, key string) string {
 	for _, a := range tag.Attr {
 		if a.Name.Space == ns && a.Name.Local == key {
@@ -31,7 +34,7 @@ func attr(tag xml.StartElement, ns, key string) string {
 	return ""
 }
 
-func newStep(t xml.StartElement, id string) (*ir.Step, error) {
+func newStep(t xml.StartElement, id string, warnings *[]string) (*ir.Step, error) {
 	key := t.Name.Local
 	current := &ir.Step{ID: id, Kind: key, Name: attr(t, "", "name")}
 	if key == "intermediateCatchEvent" {
@@ -42,13 +45,49 @@ func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 		current.AttachedTo = attr(t, "", "attachedToRef")
 		current.NonInterrupting = attr(t, "", "cancelActivity") == "false"
 	}
-	if key == "exclusiveGateway" {
+	if key == "exclusiveGateway" || key == "inclusiveGateway" {
 		current.Default = attr(t, "", "default")
 	}
 	for _, a := range t.Attr {
 		ns := a.Name.Space
 		if ns != camunda && ns != flowable {
 			continue
+		}
+		field, value := a.Name.Local, strings.TrimSpace(a.Value)
+		if ns == camunda && key == "userTask" && (field == "assignee" || field == "candidateGroups" || field == "candidateUsers") {
+			if warnings != nil && field == "assignee" && strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}") {
+				current.Assignee = value
+				continue
+			}
+			if value == "" || strings.ContainsAny(value, "{}=") {
+				return nil, fmt.Errorf("%s: unsupported dynamic or empty %s", id, field)
+			}
+			switch field {
+			case "assignee":
+				current.Assignee = value
+			case "candidateGroups":
+				current.CandidateGroups = list(value)
+			case "candidateUsers":
+				current.CandidateUsers = list(value)
+			}
+			if field != "assignee" && len(list(value)) == 0 {
+				return nil, fmt.Errorf("%s: empty %s", id, field)
+			}
+			continue
+		}
+		if warnings != nil && ns == camunda {
+			if (key == "startEvent" || key == "userTask") && field == "formKey" && value != "" && !strings.ContainsAny(value, "{}") {
+				*warnings = append(*warnings, id+": static camunda:formKey ignored, supply form values in the suite")
+				continue
+			}
+			if key == "serviceTask" && (field == "class" || field == "delegateExpression") && value != "" {
+				if current.Worker != "" || attr(t, camunda, "type") != "" || attr(t, flowable, "type") != "" {
+					return nil, fmt.Errorf("%s: conflicting Java and worker bindings", id)
+				}
+				current.Worker = "camunda:" + field + ":" + value
+				*warnings = append(*warnings, id+": camunda:"+field+" is simulated only by explicit mock. Java code is not executed.")
+				continue
+			}
 		}
 		if key != "serviceTask" || (a.Name.Local != "topic" && a.Name.Local != "type") {
 			return nil, fmt.Errorf("%s: unsupported %s", id, a.Name.Local)
@@ -57,6 +96,9 @@ func newStep(t xml.StartElement, id string) (*ir.Step, error) {
 			return nil, fmt.Errorf("%s: unsupported worker type", id)
 		}
 		if a.Name.Local == "topic" {
+			if current.Worker != "" {
+				return nil, fmt.Errorf("%s: conflicting workers", id)
+			}
 			current.Worker = strings.TrimSpace(a.Value)
 		}
 	}
@@ -73,6 +115,14 @@ func Compile(input io.Reader) (*ir.Plan, error) {
 	return g.Topology()
 }
 func Parse(input io.Reader) (*ir.Workflow, error) {
+	return parse(input, nil)
+}
+
+// ParseForVerify allows mock-only bindings. Runtime compilation always uses Parse.
+func ParseForVerify(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
+	return parse(input, warnings)
+}
+func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 	d := xml.NewDecoder(input)
 	g := &ir.Workflow{}
 	language := "unspecified"
@@ -80,6 +130,10 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 	var stack []xml.Name
 	var current *ir.Step
 	root := false
+	var participantRefs []string
+	processIDs := map[string]bool{}
+	dynamicAssignees := map[string]bool{}
+	nonExecutable := false
 	type message struct{ name, key string }
 	messages := map[string]message{}
 	// Subprocesses are flattened. An embedded one's start and end become
@@ -195,7 +249,7 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					language = l
 				}
 			} else if depth == 1 && t.Name == (xml.Name{Space: "http://www.omg.org/spec/BPMN/20100524/DI", Local: "BPMNDiagram"}) {
-				if err := d.Skip(); err != nil {
+				if err := validateDiagram(d, t.Name.Space); err != nil {
 					return nil, err
 				}
 				continue
@@ -216,11 +270,45 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				}
 				messages[id] = message{strings.TrimSpace(m.Name), strings.TrimSpace(m.Ext.Subscription[0].Key)}
 				continue
+			} else if warnings != nil && depth == 1 && t.Name.Space == model && (key == "collaboration" || key == "error") {
+				// A presentation-only pool does not add tokens. Message flows and
+				// executable error definitions still fail the supported profile.
+				if err := layoutOnly(d, key, &participantRefs, ids); err != nil {
+					return nil, err
+				}
+				*warnings = append(*warnings, id+": "+key+" metadata excluded from simulation")
+				continue
+			} else if warnings != nil && depth == 2 && t.Name == (xml.Name{Space: model, Local: "laneSet"}) {
+				if err := layoutOnly(d, key, &participantRefs, ids); err != nil {
+					return nil, err
+				}
+				*warnings = append(*warnings, id+": lanes do not assign users")
+				continue
 			} else if depth == 1 {
-				if key != "process" || t.Name.Space != model || id == "" || g.Process != "" {
+				if key != "process" || t.Name.Space != model || id == "" {
 					return nil, fmt.Errorf("expected one process with id, found %s %q", key, id)
 				}
+				processIDs[id] = true
+				if v := attr(t, "", "isExecutable"); v == "false" || v == "0" {
+					if warnings == nil {
+						return nil, fmt.Errorf("%s: process explicitly marked non-executable", id)
+					}
+					nonExecutable = true
+					if err := d.Skip(); err != nil {
+						return nil, err
+					}
+					*warnings = append(*warnings, id+": skipped non-executable process")
+					continue
+				}
+				if g.Process != "" {
+					return nil, fmt.Errorf("multiple executable processes unsupported: %s, %s", g.Process, id)
+				}
 				g.Process = id
+			} else if depth == 2 && t.Name == (xml.Name{Space: model, Local: "documentation"}) {
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
 			} else if depth == 2 && t.Name == (xml.Name{Space: model, Local: "extensionElements"}) {
 			} else if (depth == 3 || depth == 4) && stack[depth-1].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "properties"}) {
 				var props struct {
@@ -259,16 +347,43 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 							}
 							current.Rules = append(current.Rules, rule)
 						}
+					case depth == 4 && current != nil && current.Kind == "serviceTask" && x.Name == "orvex.actions" && current.Actions == nil:
+						var rules []struct {
+							When *string
+							ir.ActionRule
+						}
+						if err := json.Unmarshal([]byte(x.Value), &rules); err != nil {
+							return nil, fmt.Errorf("%s: orvex.actions: %w", current.ID, err)
+						}
+						if len(rules) == 0 {
+							return nil, fmt.Errorf("%s: orvex.actions needs at least one rule", current.ID)
+						}
+						for _, r := range rules {
+							rule := r.ActionRule
+							rule.When = nil
+							if r.When != nil {
+								rule.When = &expression.Expression{Language: language, Source: *r.When, Line: line, Column: col}
+							}
+							current.Actions = append(current.Actions, rule)
+						}
+					case depth == 4 && current != nil && current.Kind == "serviceTask" && x.Name == "orvex.budget" && current.Budget == nil:
+						current.Budget = &ir.Budget{}
+						if err := json.Unmarshal([]byte(x.Value), current.Budget); err != nil {
+							return nil, fmt.Errorf("%s: orvex.budget: %w", current.ID, err)
+						}
 					case depth == 4 && current != nil && x.Name == "orvex.results" && current.Results == nil:
 						if err := json.Unmarshal([]byte(x.Value), &current.Results); err != nil {
 							return nil, err
 						}
+					case depth == 4 && current != nil && current.Kind == "serviceTask" && x.Name == "orvex.dev":
+						// What the developer kit runs for this step. The engine
+						// does not read it; "orvex dev" does, from the file.
 					default:
 						return nil, fmt.Errorf("unsupported or duplicate property %s", x.Name)
 					}
 				}
 				continue
-			} else if depth == 4 && current != nil && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "assignmentDefinition"}) && current.Assignee == "" {
+			} else if depth == 4 && current != nil && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "assignmentDefinition"}) && current.Assignee == "" && current.CandidateUsers == nil && current.CandidateGroups == nil {
 				current.Assignee = attr(t, "", "assignee")
 				current.CandidateGroups = list(attr(t, "", "candidateGroups"))
 				current.CandidateUsers = list(attr(t, "", "candidateUsers"))
@@ -320,6 +435,8 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					return nil, err
 				}
 				continue
+			} else if depth == 2 && t.Name.Space == model && key == "multiInstanceLoopCharacteristics" {
+				return nil, fmt.Errorf("unsupported multiInstanceLoopCharacteristics on subprocess")
 			} else if depth == 2 {
 				if t.Name.Space != model || id == "" {
 					return nil, fmt.Errorf("unexpected namespace or missing id on %s", key)
@@ -336,11 +453,14 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 					current = nil
 					continue
 				case "sequenceFlow":
-					g.Edges = append(g.Edges, ir.Edge{ID: id, Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "eventBasedGateway", "businessRuleTask":
-					current, err = newStep(t, id)
+					g.Edges = append(g.Edges, ir.Edge{ID: id, Name: attr(t, "", "name"), Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
+				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "inclusiveGateway", "eventBasedGateway", "businessRuleTask":
+					current, err = newStep(t, id, warnings)
 					if err != nil {
 						return nil, err
+					}
+					if current.Kind == "userTask" && strings.HasPrefix(attr(t, camunda, "assignee"), "${") {
+						dynamicAssignees[id] = true
 					}
 					if len(subs) > 0 {
 						sub := &subs[len(subs)-1]
@@ -411,6 +531,15 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 				}
 				e.Condition = &expression.Expression{Language: l, Source: source, Line: line, Column: col}
 				continue
+			} else if warnings != nil && depth == 3 && current != nil && t.Name == (xml.Name{Space: model, Local: "multiInstanceLoopCharacteristics"}) && (current.Kind == "userTask" || current.Kind == "serviceTask") {
+				if current.MultiInstance != nil {
+					return nil, fmt.Errorf("%s: duplicate multi-instance definition", current.ID)
+				}
+				current.MultiInstance, err = parseMultiInstance(d, t)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", current.ID, err)
+				}
+				continue
 			} else if depth == 4 && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "taskDefinition"}) && current != nil && current.Kind == "serviceTask" {
 				worker := attr(t, "", "type")
 				if worker == "" || current.Worker != "" {
@@ -424,6 +553,14 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 			stack = append(stack, t.Name)
 		}
 	}
+	if g.Process == "" && nonExecutable {
+		return nil, ErrNoExecutable
+	}
+	for _, ref := range participantRefs {
+		if !processIDs[ref] {
+			return nil, fmt.Errorf("unknown participant process %q", ref)
+		}
+	}
 	for i := range g.Edges {
 		e := &g.Edges[i]
 		if v, ok := entry[e.Target]; ok {
@@ -435,6 +572,13 @@ func Parse(input io.Reader) (*ir.Workflow, error) {
 	}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
+		if dynamicAssignees[n.ID] {
+			expr := strings.TrimSpace(n.Assignee[2 : len(n.Assignee)-1])
+			if n.MultiInstance == nil || n.MultiInstance.Item == "" || expr != n.MultiInstance.Item {
+				return nil, fmt.Errorf("%s: unsupported dynamic assignee", n.ID)
+			}
+			n.Assignee = "= " + expr
+		}
 		if n.Kind != "message" && n.Kind != "boundaryMessage" {
 			continue
 		}
@@ -505,4 +649,63 @@ func Timer(value string, cycle bool) (seconds int64, repeat int, err error) {
 		repeat = 0
 	}
 	return seconds, repeat, nil
+}
+
+// Layout is outside the executable plan, but unqualified styling on DI
+// elements prevents deployment. Namespaced extensions such as bioc are valid.
+func validateDiagram(d *xml.Decoder, ns string) error {
+	for depth := 1; depth > 0; {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if el.Name.Space != ns {
+				continue
+			}
+			for _, a := range el.Attr {
+				if a.Name.Space == "" && (a.Name.Local == "stroke" || a.Name.Local == "fill") {
+					return fmt.Errorf("%s: unsupported unqualified %s on %s, use a namespaced color extension", attr(el, "", "id"), a.Name.Local, el.Name.Local)
+				}
+			}
+		case xml.EndElement:
+			depth--
+		}
+	}
+	return nil
+}
+
+// Only accept passive layout elements. In particular a collaboration with
+// message flows must not be simulated as an isolated pool.
+func layoutOnly(d *xml.Decoder, root string, refs *[]string, ids map[string]bool) error {
+	stack := []string{root}
+	for len(stack) > 0 {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			parent, child := stack[len(stack)-1], t.Name.Local
+			allowed := parent == "collaboration" && child == "participant" || parent == "laneSet" && child == "lane" || parent == "lane" && child == "flowNodeRef"
+			if !allowed || t.Name.Space != model {
+				return fmt.Errorf("unsupported %s under %s", child, parent)
+			}
+			if id := attr(t, "", "id"); id != "" {
+				if ids[id] {
+					return fmt.Errorf("duplicate id %q", id)
+				}
+				ids[id] = true
+			}
+			if ref := attr(t, "", "processRef"); child == "participant" && ref != "" {
+				*refs = append(*refs, ref)
+			}
+			stack = append(stack, child)
+		case xml.EndElement:
+			stack = stack[:len(stack)-1]
+		}
+	}
+	return nil
 }

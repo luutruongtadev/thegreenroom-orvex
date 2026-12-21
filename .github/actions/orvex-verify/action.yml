@@ -1,0 +1,45 @@
+name: Orvex Verify
+description: Compare workflow versions, save an HTML report, and fail on policy violations.
+inputs:
+  before:
+    description: Baseline BPMN, YAML, or JSON path in the checked-out workspace.
+    required: true
+  after:
+    description: Candidate BPMN, YAML, or JSON path in the checked-out workspace.
+    required: true
+  suite:
+    description: JSON suite with test cases and release policies.
+    required: true
+  artifact-name:
+    description: Name of the report artifact. Use unique names across matrix jobs.
+    default: orvex-verify
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      with:
+        go-version: '1.24.6'
+        cache: false
+    - name: Build Orvex CLI
+      shell: bash
+      working-directory: ${{ github.action_path }}/../../..
+      env:
+        BINARY: ${{ runner.temp }}/orvex-verify-${{ inputs.artifact-name }}
+      run: go build -buildvcs=false -o "$BINARY" ./cmd/orvex
+    - name: Compare workflows
+      shell: bash
+      env:
+        BEFORE: ${{ inputs.before }}
+        AFTER: ${{ inputs.after }}
+        SUITE: ${{ inputs.suite }}
+        BINARY: ${{ runner.temp }}/orvex-verify-${{ inputs.artifact-name }}
+        REPORT_DIR: ${{ runner.temp }}/orvex-report-${{ inputs.artifact-name }}
+      run: bash "$GITHUB_ACTION_PATH/verify.sh"
+    - name: Upload Verify report
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/orvex-report-${{ inputs.artifact-name }}/
+        if-no-files-found: error
+        retention-days: 14

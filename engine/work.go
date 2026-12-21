@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,7 +16,7 @@ import (
 // Tick resumes a bounded batch of overdue timers, including those missed during downtime.
 func (e *Engine) Tick(ctx context.Context) error {
 	// Boundary deadlines win over lease expiry and retries of the same wait.
-	rows, err := e.db.Query(ctx, `SELECT tenant,id,step,revision,CASE WHEN deadline<=now() THEN 'timeout' WHEN status='job' THEN 'expire' ELSE 'wake' END AS action FROM orvex_waits WHERE tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked) AND ((status IN ('timer','retry') AND due<=now()) OR (status='job' AND expires<=now()) OR deadline<=now()) ORDER BY least(deadline,due,expires) LIMIT 100`)
+	rows, err := e.db.Query(ctx, `SELECT tenant,id,step,revision,CASE WHEN deadline<=now() THEN 'timeout' WHEN status='job' THEN 'expire' ELSE 'wake' END AS action FROM orvex_waits WHERE tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked) AND NOT halted AND ((status IN ('timer','retry') AND due<=now()) OR (status='job' AND expires<=now()) OR deadline<=now()) ORDER BY least(deadline,due,expires) LIMIT 100`)
 	if err != nil {
 		return err
 	}
@@ -31,9 +32,23 @@ func (e *Engine) Tick(ctx context.Context) error {
 	var failures error
 	for _, t := range batch {
 		_, err := e.change(ctx, t.Tenant, Instance{ID: t.ID}, t.Action, Command{Revision: t.Revision, Step: t.Step})
-		if err != nil && !errors.Is(err, ErrConflict) {
-			failures = errors.Join(failures, err)
+		if err == nil || errors.Is(err, ErrConflict) {
+			continue
 		}
+		// A timer whose transition fails for a reason a retry will not
+		// fix, such as a bad expression, would fail every tick and fill
+		// the batch. It halts as an incident of that instance instead.
+		if deterministic(ctx, err) {
+			_, herr := e.change(ctx, t.Tenant, Instance{ID: t.ID}, "halt", Command{Revision: t.Revision, Step: t.Step, Reason: t.Action + ": " + err.Error()})
+			if herr == nil || errors.Is(herr, ErrConflict) {
+				continue
+			}
+		}
+		failures = errors.Join(failures, fmt.Errorf("%s/%s %s: %w", t.Tenant, t.ID, t.Step, err))
+	}
+	// Parked jobs whose action was decided but not yet released.
+	if err := e.unparkDecided(ctx); err != nil {
+		failures = errors.Join(failures, err)
 	}
 	// Buffered messages normally reach a wait when it is created. This
 	// catches the ones published while the wait was being committed.
@@ -44,6 +59,15 @@ func (e *Engine) Tick(ctx context.Context) error {
 		failures = errors.Join(failures, err)
 	}
 	return failures
+}
+
+// deterministic reports whether a failed transition would fail the same
+// way again: not a database, network or cancellation error.
+func deterministic(ctx context.Context, err error) bool {
+	var pe *pgconn.PgError
+	var ne net.Error
+	return ctx.Err() == nil && !errors.As(err, &pe) && !errors.As(err, &ne) && !pgconn.Timeout(err) &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !pgconn.SafeToRetry(err)
 }
 
 func (e *Engine) Pending(ctx context.Context, tenant, status, worker string) ([]Instance, error) {
@@ -100,13 +124,26 @@ func (e *Engine) Claim(ctx context.Context, tenant, worker string) (Claim, error
 }
 
 func (e *Engine) claim(ctx context.Context, tenant, worker string, lease time.Duration) (Claim, error) {
+	return e.claimMatching(ctx, tenant, worker, lease, "", "")
+}
+
+// ClaimStep restricts a session claim to one wait. Parallel jobs for the same
+// worker in another run must never be taken by mistake.
+func (e *Engine) ClaimStep(ctx context.Context, tenant, id, step, worker string) (Claim, error) {
+	if id == "" || step == "" || worker == "" {
+		return Claim{}, ErrConflict
+	}
+	return e.claimMatching(ctx, tenant, worker, DefaultLease, id, step)
+}
+
+func (e *Engine) claimMatching(ctx context.Context, tenant, worker string, lease time.Duration, id, step string) (Claim, error) {
 	var j Claim
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if err := gate(ctx, tx, tenant, "claim"); err != nil {
 			return err
 		}
 		var err error
-		j.Instance, err = readTask(tx.QueryRow(ctx, `SELECT w.step,i.snapshot FROM orvex_waits w JOIN orvex_instances i USING(tenant,id) WHERE w.tenant=$1 AND w.worker=$2 AND w.status='job' AND w.lease IS NULL ORDER BY w.id,w.step LIMIT 1 FOR UPDATE OF w SKIP LOCKED`, tenant, worker))
+		j.Instance, err = readTask(tx.QueryRow(ctx, `SELECT w.step,i.snapshot FROM orvex_waits w JOIN orvex_instances i USING(tenant,id) WHERE w.tenant=$1 AND w.worker=$2 AND w.status='job' AND w.lease IS NULL AND ($3='' OR w.id=$3) AND ($4='' OR w.step=$4) ORDER BY w.id,w.step LIMIT 1 FOR UPDATE OF w SKIP LOCKED`, tenant, worker, id, step))
 		if err != nil {
 			return err
 		}
@@ -383,4 +420,26 @@ func truncate(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+func (e *Engine) unparkDecided(ctx context.Context) error {
+	rows, err := e.db.Query(ctx, `SELECT i.tenant,i.id,i.snapshot->>'Step',i.revision FROM orvex_instances i
+ WHERE i.status='retry' AND i.snapshot->>'Parked'<>'' AND i.tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked)
+ AND EXISTS(SELECT 1 FROM orvex_actions a WHERE a.tenant=i.tenant AND a.id=i.id AND a.step=i.snapshot->>'Step' AND a.key=i.snapshot->>'Parked' AND a.status<>'pending') LIMIT 100`)
+	if err != nil {
+		return err
+	}
+	type parked struct {
+		Tenant, ID, Step string
+		Revision         int64
+	}
+	batch, err := pgx.CollectRows(rows, pgx.RowToStructByPos[parked])
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, p := range batch {
+		failures = errors.Join(failures, e.unpark(ctx, p.Tenant, p.ID, p.Step, p.Revision))
+	}
+	return failures
 }

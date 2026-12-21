@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+ xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+ xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+ xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:orvex:devkit">
+  <bpmn:process id="Parallel" name="Parallel agents with a merge gate" isExecutable="true">
+    <bpmn:extensionElements><zeebe:properties><zeebe:property name="orvex.variables" value='{"feature":"string","fix":"string","tests":"string","featureOk":"bool","fixOk":"bool","testsOk":"bool","integrated":"bool","report":"string","approved":"bool"}'/></zeebe:properties></bpmn:extensionElements>
+    <bpmn:startEvent id="Start" name="Task given"/>
+    <bpmn:parallelGateway id="Fork"/>
+    <bpmn:serviceTask id="Feature" name="Feature agent"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:ioMapping><zeebe:input source="feature" target="goal"/><zeebe:output source="ok" target="featureOk"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.results" value='{"ok":"bool"}'/><zeebe:property name="orvex.dev" value='{"worktree":"feature","run":"if [ \"$ORVEX_ROUND\" -ge 2 ]; then echo \"$ORVEX_VAR_GOAL\" &gt; feature.txt; fi","until":"test -s feature.txt","rounds":3,"ok":"ok"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:serviceTask id="Fix" name="Fix agent"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:ioMapping><zeebe:input source="fix" target="goal"/><zeebe:output source="ok" target="fixOk"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.results" value='{"ok":"bool"}'/><zeebe:property name="orvex.dev" value='{"worktree":"fix","run":"echo \"$ORVEX_VAR_GOAL\" &gt; fix.txt","until":"test -s fix.txt","rounds":3,"ok":"ok"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:serviceTask id="Tests" name="Tests agent"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:ioMapping><zeebe:input source="tests" target="goal"/><zeebe:output source="ok" target="testsOk"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.results" value='{"ok":"bool"}'/><zeebe:property name="orvex.dev" value='{"worktree":"tests","run":"echo \"$ORVEX_VAR_GOAL\" &gt; tests.txt","until":"test -s tests.txt","rounds":3,"ok":"ok"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:parallelGateway id="Join"/>
+    <bpmn:serviceTask id="Integrate" name="Merge gate: merge branches, run full checks"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:ioMapping><zeebe:output source="merged" target="integrated"/><zeebe:output source="report" target="report"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.results" value='{"merged":"bool","report":"string"}'/><zeebe:property name="orvex.dev" value='{"worktree":"integration","merge":["*"],"until":"test -s feature.txt &amp;&amp; test -s fix.txt &amp;&amp; test -s tests.txt","ok":"merged","capture":"report"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Integrated" name="Merged and passing?" default="Integrated_Resolve"/>
+    <bpmn:userTask id="Resolve" name="Fix the combined result by hand"/>
+    <bpmn:exclusiveGateway id="Approving"/>
+    <bpmn:userTask id="Approve" name="Read the integration diff: approve?"><bpmn:extensionElements><zeebe:ioMapping><zeebe:output source="accept" target="approved"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.form" value='{"accept":"bool"}'/></zeebe:properties></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Decided" name="Approved?" default="Decided_Rejected"/>
+    <bpmn:serviceTask id="Promote" name="Update main branch"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:properties><zeebe:property name="orvex.dev" value='{"promote":"integration"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:endEvent id="Done" name="Merged"/>
+    <bpmn:endEvent id="Rejected" name="Rejected"/>
+    <bpmn:sequenceFlow id="Start_Fork" sourceRef="Start" targetRef="Fork"/>
+    <bpmn:sequenceFlow id="Fork_Feature" sourceRef="Fork" targetRef="Feature"/>
+    <bpmn:sequenceFlow id="Feature_Join" sourceRef="Feature" targetRef="Join"/>
+    <bpmn:sequenceFlow id="Fork_Fix" sourceRef="Fork" targetRef="Fix"/>
+    <bpmn:sequenceFlow id="Fix_Join" sourceRef="Fix" targetRef="Join"/>
+    <bpmn:sequenceFlow id="Fork_Tests" sourceRef="Fork" targetRef="Tests"/>
+    <bpmn:sequenceFlow id="Tests_Join" sourceRef="Tests" targetRef="Join"/>
+    <bpmn:sequenceFlow id="Join_Integrate" sourceRef="Join" targetRef="Integrate"/>
+    <bpmn:sequenceFlow id="Integrate_Integrated" sourceRef="Integrate" targetRef="Integrated"/>
+    <bpmn:sequenceFlow id="Integrated_Approving" sourceRef="Integrated" targetRef="Approving" name="yes"><bpmn:conditionExpression>=integrated</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Integrated_Resolve" sourceRef="Integrated" targetRef="Resolve" name="no"/>
+    <bpmn:sequenceFlow id="Resolve_Approving" sourceRef="Resolve" targetRef="Approving"/>
+    <bpmn:sequenceFlow id="Approving_Approve" sourceRef="Approving" targetRef="Approve"/>
+    <bpmn:sequenceFlow id="Approve_Decided" sourceRef="Approve" targetRef="Decided"/>
+    <bpmn:sequenceFlow id="Decided_Promote" sourceRef="Decided" targetRef="Promote" name="yes"><bpmn:conditionExpression>=approved</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Decided_Rejected" sourceRef="Decided" targetRef="Rejected" name="no"/>
+    <bpmn:sequenceFlow id="Promote_Done" sourceRef="Promote" targetRef="Done"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram">
+    <bpmndi:BPMNPlane id="Plane" bpmnElement="Parallel">
+      <bpmndi:BPMNShape id="Start_di" bpmnElement="Start"><dc:Bounds x="132" y="242" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Fork_di" bpmnElement="Fork"><dc:Bounds x="225" y="235" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Feature_di" bpmnElement="Feature"><dc:Bounds x="355" y="60" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Fix_di" bpmnElement="Fix"><dc:Bounds x="355" y="220" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Tests_di" bpmnElement="Tests"><dc:Bounds x="355" y="380" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Join_di" bpmnElement="Join"><dc:Bounds x="545" y="235" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Integrate_di" bpmnElement="Integrate"><dc:Bounds x="645" y="220" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Integrated_di" bpmnElement="Integrated" isMarkerVisible="true"><dc:Bounds x="835" y="235" width="50" height="50"/><bpmndi:BPMNLabel><dc:Bounds x="815" y="198" width="90" height="27"/></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Resolve_di" bpmnElement="Resolve"><dc:Bounds x="925" y="360" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Approving_di" bpmnElement="Approving" isMarkerVisible="true"><dc:Bounds x="1075" y="235" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Approve_di" bpmnElement="Approve"><dc:Bounds x="1175" y="220" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Decided_di" bpmnElement="Decided" isMarkerVisible="true"><dc:Bounds x="1365" y="235" width="50" height="50"/><bpmndi:BPMNLabel><dc:Bounds x="1345" y="198" width="90" height="27"/></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Promote_di" bpmnElement="Promote"><dc:Bounds x="1465" y="220" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Done_di" bpmnElement="Done"><dc:Bounds x="1662" y="242" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Rejected_di" bpmnElement="Rejected"><dc:Bounds x="1372" y="382" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Start_Fork_di" bpmnElement="Start_Fork"><di:waypoint x="168" y="260"/><di:waypoint x="225" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Fork_Feature_di" bpmnElement="Fork_Feature"><di:waypoint x="275" y="260"/><di:waypoint x="315" y="260"/><di:waypoint x="315" y="100"/><di:waypoint x="355" y="100"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Feature_Join_di" bpmnElement="Feature_Join"><di:waypoint x="465" y="100"/><di:waypoint x="505" y="100"/><di:waypoint x="505" y="260"/><di:waypoint x="545" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Fork_Fix_di" bpmnElement="Fork_Fix"><di:waypoint x="275" y="260"/><di:waypoint x="355" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Fix_Join_di" bpmnElement="Fix_Join"><di:waypoint x="465" y="260"/><di:waypoint x="545" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Fork_Tests_di" bpmnElement="Fork_Tests"><di:waypoint x="275" y="260"/><di:waypoint x="315" y="260"/><di:waypoint x="315" y="420"/><di:waypoint x="355" y="420"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Tests_Join_di" bpmnElement="Tests_Join"><di:waypoint x="465" y="420"/><di:waypoint x="505" y="420"/><di:waypoint x="505" y="260"/><di:waypoint x="545" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Join_Integrate_di" bpmnElement="Join_Integrate"><di:waypoint x="595" y="260"/><di:waypoint x="645" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Integrate_Integrated_di" bpmnElement="Integrate_Integrated"><di:waypoint x="755" y="260"/><di:waypoint x="835" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Integrated_Approving_di" bpmnElement="Integrated_Approving"><di:waypoint x="885" y="260"/><di:waypoint x="1075" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Integrated_Resolve_di" bpmnElement="Integrated_Resolve"><di:waypoint x="860" y="285"/><di:waypoint x="860" y="400"/><di:waypoint x="925" y="400"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Resolve_Approving_di" bpmnElement="Resolve_Approving"><di:waypoint x="1035" y="400"/><di:waypoint x="1100" y="400"/><di:waypoint x="1100" y="285"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Approving_Approve_di" bpmnElement="Approving_Approve"><di:waypoint x="1125" y="260"/><di:waypoint x="1175" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Approve_Decided_di" bpmnElement="Approve_Decided"><di:waypoint x="1285" y="260"/><di:waypoint x="1365" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Decided_Promote_di" bpmnElement="Decided_Promote"><di:waypoint x="1415" y="260"/><di:waypoint x="1465" y="260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Decided_Rejected_di" bpmnElement="Decided_Rejected"><di:waypoint x="1390" y="285"/><di:waypoint x="1390" y="330"/><di:waypoint x="1390" y="382"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Promote_Done_di" bpmnElement="Promote_Done"><di:waypoint x="1575" y="260"/><di:waypoint x="1662" y="260"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

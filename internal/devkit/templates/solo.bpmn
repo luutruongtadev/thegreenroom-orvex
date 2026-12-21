@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+ xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+ xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+ xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:orvex:devkit">
+  <bpmn:process id="Solo" name="Solo developer" isExecutable="true">
+    <bpmn:extensionElements><zeebe:properties><zeebe:property name="orvex.variables" value='{"task":"string","plan":"string","tested":"bool","review":"string","approved":"bool"}'/></zeebe:properties></bpmn:extensionElements>
+    <bpmn:startEvent id="Start" name="Task given"/>
+    <bpmn:serviceTask id="Plan" name="Plan"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:ioMapping><zeebe:input source="task" target="task"/><zeebe:output source="plan" target="plan"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.results" value='{"plan":"string"}'/><zeebe:property name="orvex.dev" value='{"run":"echo \"1. change the code  2. run the tests  ($ORVEX_VAR_TASK)\"","capture":"plan"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:serviceTask id="Code" name="Code until the tests pass"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:ioMapping><zeebe:input source="task" target="task"/><zeebe:input source="plan" target="plan"/><zeebe:output source="tested" target="tested"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.results" value='{"tested":"bool"}'/><zeebe:property name="orvex.dev" value='{"run":"if [ \"$ORVEX_ROUND\" -ge 2 ]; then echo \"done: $ORVEX_VAR_TASK\" &gt;&gt; orvex-notes.txt; fi","until":"test -s orvex-notes.txt","rounds":3,"ok":"tested"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Tested" name="Tests pass?" default="Tested_Fix"/>
+    <bpmn:userTask id="Fix" name="Fix by hand"/>
+    <bpmn:exclusiveGateway id="Reviewing"/>
+    <bpmn:serviceTask id="Review" name="Review the diff"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:ioMapping><zeebe:input source="task" target="task"/><zeebe:output source="review" target="review"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.results" value='{"review":"string"}'/><zeebe:property name="orvex.dev" value='{"run":"git status --short; echo looks fine","capture":"review"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:userTask id="Approve" name="Read the review: approve?"><bpmn:extensionElements><zeebe:ioMapping><zeebe:output source="accept" target="approved"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.form" value='{"accept":"bool"}'/></zeebe:properties></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Decided" name="Approved?" default="Decided_Rejected"/>
+    <bpmn:serviceTask id="Commit" name="Commit"><bpmn:extensionElements><zeebe:taskDefinition type="agent-cmd" retries="1"/><zeebe:ioMapping><zeebe:input source="task" target="task"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.dev" value='{"run":"git add -A &amp;&amp; git commit -q -m \"$ORVEX_VAR_TASK\""}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:endEvent id="Done" name="Done"/>
+    <bpmn:endEvent id="Rejected" name="Rejected"/>
+    <bpmn:sequenceFlow id="Start_Plan" sourceRef="Start" targetRef="Plan"/>
+    <bpmn:sequenceFlow id="Plan_Code" sourceRef="Plan" targetRef="Code"/>
+    <bpmn:sequenceFlow id="Code_Tested" sourceRef="Code" targetRef="Tested"/>
+    <bpmn:sequenceFlow id="Tested_Reviewing" sourceRef="Tested" targetRef="Reviewing" name="yes"><bpmn:conditionExpression>=tested</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Tested_Fix" sourceRef="Tested" targetRef="Fix" name="no"/>
+    <bpmn:sequenceFlow id="Fix_Reviewing" sourceRef="Fix" targetRef="Reviewing"/>
+    <bpmn:sequenceFlow id="Reviewing_Review" sourceRef="Reviewing" targetRef="Review"/>
+    <bpmn:sequenceFlow id="Review_Approve" sourceRef="Review" targetRef="Approve"/>
+    <bpmn:sequenceFlow id="Approve_Decided" sourceRef="Approve" targetRef="Decided"/>
+    <bpmn:sequenceFlow id="Decided_Commit" sourceRef="Decided" targetRef="Commit" name="yes"><bpmn:conditionExpression>=approved</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Decided_Rejected" sourceRef="Decided" targetRef="Rejected" name="no"/>
+    <bpmn:sequenceFlow id="Commit_Done" sourceRef="Commit" targetRef="Done"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram">
+    <bpmndi:BPMNPlane id="Plane" bpmnElement="Solo">
+      <bpmndi:BPMNShape id="Start_di" bpmnElement="Start"><dc:Bounds x="132" y="182" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Plan_di" bpmnElement="Plan"><dc:Bounds x="225" y="160" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Code_di" bpmnElement="Code"><dc:Bounds x="375" y="160" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Tested_di" bpmnElement="Tested" isMarkerVisible="true"><dc:Bounds x="555" y="175" width="50" height="50"/><bpmndi:BPMNLabel><dc:Bounds x="535" y="138" width="90" height="27"/></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Fix_di" bpmnElement="Fix"><dc:Bounds x="625" y="290" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Reviewing_di" bpmnElement="Reviewing" isMarkerVisible="true"><dc:Bounds x="755" y="175" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Review_di" bpmnElement="Review"><dc:Bounds x="845" y="160" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Approve_di" bpmnElement="Approve"><dc:Bounds x="995" y="160" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Decided_di" bpmnElement="Decided" isMarkerVisible="true"><dc:Bounds x="1175" y="175" width="50" height="50"/><bpmndi:BPMNLabel><dc:Bounds x="1155" y="138" width="90" height="27"/></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Commit_di" bpmnElement="Commit"><dc:Bounds x="1275" y="160" width="110" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Done_di" bpmnElement="Done"><dc:Bounds x="1462" y="182" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Rejected_di" bpmnElement="Rejected"><dc:Bounds x="1182" y="312" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Start_Plan_di" bpmnElement="Start_Plan"><di:waypoint x="168" y="200"/><di:waypoint x="225" y="200"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Plan_Code_di" bpmnElement="Plan_Code"><di:waypoint x="335" y="200"/><di:waypoint x="375" y="200"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Code_Tested_di" bpmnElement="Code_Tested"><di:waypoint x="485" y="200"/><di:waypoint x="555" y="200"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Tested_Reviewing_di" bpmnElement="Tested_Reviewing"><di:waypoint x="605" y="200"/><di:waypoint x="755" y="200"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Tested_Fix_di" bpmnElement="Tested_Fix"><di:waypoint x="580" y="225"/><di:waypoint x="580" y="330"/><di:waypoint x="625" y="330"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Fix_Reviewing_di" bpmnElement="Fix_Reviewing"><di:waypoint x="735" y="330"/><di:waypoint x="780" y="330"/><di:waypoint x="780" y="225"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Reviewing_Review_di" bpmnElement="Reviewing_Review"><di:waypoint x="805" y="200"/><di:waypoint x="845" y="200"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Review_Approve_di" bpmnElement="Review_Approve"><di:waypoint x="955" y="200"/><di:waypoint x="995" y="200"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Approve_Decided_di" bpmnElement="Approve_Decided"><di:waypoint x="1105" y="200"/><di:waypoint x="1175" y="200"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Decided_Commit_di" bpmnElement="Decided_Commit"><di:waypoint x="1225" y="200"/><di:waypoint x="1275" y="200"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Decided_Rejected_di" bpmnElement="Decided_Rejected"><di:waypoint x="1200" y="225"/><di:waypoint x="1200" y="265"/><di:waypoint x="1200" y="312"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Commit_Done_di" bpmnElement="Commit_Done"><di:waypoint x="1385" y="200"/><di:waypoint x="1462" y="200"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

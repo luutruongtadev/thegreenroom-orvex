@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions expressionLanguage="cel" xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+ xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+ xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+ xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:orvex:devkit">
+  <bpmn:process id="Delivery" isExecutable="true">
+    <bpmn:extensionElements><zeebe:properties><zeebe:property name="orvex.variables" value='{"task": "string", "approved": "bool", "integrated": "bool", "outcome": "string", "backendPassed": "bool", "backendAttempt": "int", "frontendPassed": "bool", "frontendAttempt": "int", "qaPassed": "bool", "qaAttempt": "int"}'/></zeebe:properties></bpmn:extensionElements>
+    <bpmn:startEvent id="Start"></bpmn:startEvent>
+    <bpmn:parallelGateway id="Split"></bpmn:parallelGateway>
+    <bpmn:serviceTask id="Backend" name="Implement backend"><bpmn:extensionElements><zeebe:taskDefinition type="claude-session" retries="1"/><zeebe:ioMapping><zeebe:input source="task" target="task"/><zeebe:output source="passed" target="backendPassed"/><zeebe:output source="attempt" target="backendAttempt"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.dev" value='{"worktree": "backend", "run": "false", "contract": {"requireChanges": true, "allow": ["backend/**"], "deny": ["backend/.env"], "checks": [{"id": "verify", "command": "go test ./backend/...", "seconds": 80}]}, "ok": "passed", "attempt": "attempt"}'/><zeebe:property name="orvex.results" value='{"passed": "bool", "attempt": "int"}'/><zeebe:property name="orvex.budget" value='{"toolCalls": 60, "seconds": 900}'/><zeebe:property name="orvex.actions" value='[{"tool": "Bash", "decision": "approve", "candidateGroups": ["me"]}, {"tool": "*", "decision": "allow"}]'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="BackendRetry" default="BackendRetry_Join"></bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Frontend" name="Implement frontend"><bpmn:extensionElements><zeebe:taskDefinition type="claude-session" retries="1"/><zeebe:ioMapping><zeebe:input source="task" target="task"/><zeebe:output source="passed" target="frontendPassed"/><zeebe:output source="attempt" target="frontendAttempt"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.dev" value='{"worktree": "frontend", "run": "false", "contract": {"requireChanges": true, "allow": ["frontend/**"], "deny": ["frontend/.env", "frontend/test.js", "frontend/package.json"], "checks": [{"id": "verify", "command": "npm --prefix frontend test", "seconds": 80}]}, "ok": "passed", "attempt": "attempt"}'/><zeebe:property name="orvex.results" value='{"passed": "bool", "attempt": "int"}'/><zeebe:property name="orvex.budget" value='{"toolCalls": 60, "seconds": 900}'/><zeebe:property name="orvex.actions" value='[{"tool": "Bash", "decision": "approve", "candidateGroups": ["me"]}, {"tool": "*", "decision": "allow"}]'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="FrontendRetry" default="FrontendRetry_Join"></bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="QA" name="Implement tests"><bpmn:extensionElements><zeebe:taskDefinition type="claude-session" retries="1"/><zeebe:ioMapping><zeebe:input source="task" target="task"/><zeebe:output source="passed" target="qaPassed"/><zeebe:output source="attempt" target="qaAttempt"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.dev" value='{"worktree": "qa", "run": "false", "contract": {"requireChanges": true, "allow": ["tests/**"], "deny": ["tests/.env"], "checks": [{"id": "verify", "command": "go test -run ^$ ./tests/...", "seconds": 80}]}, "ok": "passed", "attempt": "attempt"}'/><zeebe:property name="orvex.results" value='{"passed": "bool", "attempt": "int"}'/><zeebe:property name="orvex.budget" value='{"toolCalls": 60, "seconds": 900}'/><zeebe:property name="orvex.actions" value='[{"tool": "Bash", "decision": "approve", "candidateGroups": ["me"]}, {"tool": "*", "decision": "allow"}]'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="QARetry" default="QARetry_Join"></bpmn:exclusiveGateway>
+    <bpmn:parallelGateway id="Join"></bpmn:parallelGateway>
+    <bpmn:exclusiveGateway id="Accepted" default="Accepted_Stopped"></bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Stopped" name="Needs repair"></bpmn:endEvent>
+    <bpmn:serviceTask id="Integration" name="Combine and test"><bpmn:extensionElements><zeebe:taskDefinition type="claude-session" retries="1"/><zeebe:ioMapping><zeebe:output source="passed" target="integrated"/><zeebe:output source="outcome" target="outcome"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.dev" value='{"worktree": "candidate", "merge": ["backend", "frontend", "qa"], "until": "go test ./... &amp;&amp; npm --prefix frontend test", "ok": "passed", "outcome": "outcome"}'/><zeebe:property name="orvex.results" value='{"passed": "bool", "outcome": "string"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="Pass" default="Pass_Blocked"></bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Blocked" name="Review evidence"></bpmn:endEvent>
+    <bpmn:userTask id="Approve" name="Approve tested SHA?"><bpmn:extensionElements><zeebe:ioMapping><zeebe:output source="accept" target="approved"/></zeebe:ioMapping><zeebe:properties><zeebe:property name="orvex.form" value='{"accept":"bool"}'/></zeebe:properties></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Choice" default="Choice_Rejected"></bpmn:exclusiveGateway>
+    <bpmn:endEvent id="Rejected" name="Rejected"></bpmn:endEvent>
+    <bpmn:serviceTask id="Promote" name="Fast forward"><bpmn:extensionElements><zeebe:taskDefinition type="claude-session" retries="1"/><zeebe:properties><zeebe:property name="orvex.dev" value='{"promote": "candidate"}'/></zeebe:properties></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:endEvent id="Done"></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Start_Split" sourceRef="Start" targetRef="Split"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Split_Backend" sourceRef="Split" targetRef="Backend"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Backend_BackendRetry" sourceRef="Backend" targetRef="BackendRetry"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="BackendRetry_Backend" sourceRef="BackendRetry" targetRef="Backend"><bpmn:conditionExpression>!backendPassed &amp;&amp; backendAttempt &lt; 3</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="BackendRetry_Join" sourceRef="BackendRetry" targetRef="Join"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Split_Frontend" sourceRef="Split" targetRef="Frontend"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Frontend_FrontendRetry" sourceRef="Frontend" targetRef="FrontendRetry"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="FrontendRetry_Frontend" sourceRef="FrontendRetry" targetRef="Frontend"><bpmn:conditionExpression>!frontendPassed &amp;&amp; frontendAttempt &lt; 3</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="FrontendRetry_Join" sourceRef="FrontendRetry" targetRef="Join"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Split_QA" sourceRef="Split" targetRef="QA"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="QA_QARetry" sourceRef="QA" targetRef="QARetry"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="QARetry_QA" sourceRef="QARetry" targetRef="QA"><bpmn:conditionExpression>!qaPassed &amp;&amp; qaAttempt &lt; 3</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="QARetry_Join" sourceRef="QARetry" targetRef="Join"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Join_Accepted" sourceRef="Join" targetRef="Accepted"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Accepted_Stopped" sourceRef="Accepted" targetRef="Stopped"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Accepted_Integration" sourceRef="Accepted" targetRef="Integration"><bpmn:conditionExpression>backendPassed &amp;&amp; frontendPassed &amp;&amp; qaPassed</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Integration_Pass" sourceRef="Integration" targetRef="Pass"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Pass_Blocked" sourceRef="Pass" targetRef="Blocked"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Pass_Approve" sourceRef="Pass" targetRef="Approve"><bpmn:conditionExpression>integrated</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Approve_Choice" sourceRef="Approve" targetRef="Choice"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Choice_Rejected" sourceRef="Choice" targetRef="Rejected"></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Choice_Promote" sourceRef="Choice" targetRef="Promote"><bpmn:conditionExpression>approved</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Promote_Done" sourceRef="Promote" targetRef="Done"></bpmn:sequenceFlow>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram"><bpmndi:BPMNPlane id="Plane" bpmnElement="Delivery">
+    <bpmndi:BPMNShape id="Start_di" bpmnElement="Start"><dc:Bounds x="22" y="242" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Split_di" bpmnElement="Split"><dc:Bounds x="107" y="237" width="46" height="46"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Backend_di" bpmnElement="Backend"><dc:Bounds x="244" y="62" width="132" height="76"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="BackendRetry_di" bpmnElement="BackendRetry"><dc:Bounds x="449" y="77" width="46" height="46"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Frontend_di" bpmnElement="Frontend"><dc:Bounds x="244" y="222" width="132" height="76"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="FrontendRetry_di" bpmnElement="FrontendRetry"><dc:Bounds x="449" y="237" width="46" height="46"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="QA_di" bpmnElement="QA"><dc:Bounds x="244" y="382" width="132" height="76"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="QARetry_di" bpmnElement="QARetry"><dc:Bounds x="449" y="397" width="46" height="46"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Join_di" bpmnElement="Join"><dc:Bounds x="552" y="237" width="46" height="46"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Accepted_di" bpmnElement="Accepted"><dc:Bounds x="647" y="237" width="46" height="46"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Stopped_di" bpmnElement="Stopped"><dc:Bounds x="652" y="462" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Integration_di" bpmnElement="Integration"><dc:Bounds x="759" y="222" width="132" height="76"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Pass_di" bpmnElement="Pass"><dc:Bounds x="947" y="237" width="46" height="46"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Blocked_di" bpmnElement="Blocked"><dc:Bounds x="952" y="372" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Approve_di" bpmnElement="Approve"><dc:Bounds x="1044" y="222" width="132" height="76"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Choice_di" bpmnElement="Choice"><dc:Bounds x="1227" y="237" width="46" height="46"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Rejected_di" bpmnElement="Rejected"><dc:Bounds x="1232" y="372" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Promote_di" bpmnElement="Promote"><dc:Bounds x="1324" y="222" width="132" height="76"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="Done_di" bpmnElement="Done"><dc:Bounds x="1502" y="242" width="36" height="36"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNEdge id="Start_Split_di" bpmnElement="Start_Split"><di:waypoint x="58" y="260"/><di:waypoint x="107" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Split_Backend_di" bpmnElement="Split_Backend"><di:waypoint x="130" y="237"/><di:waypoint x="130" y="100"/><di:waypoint x="244" y="100"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Backend_BackendRetry_di" bpmnElement="Backend_BackendRetry"><di:waypoint x="376" y="100"/><di:waypoint x="449" y="100"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="BackendRetry_Backend_di" bpmnElement="BackendRetry_Backend"><di:waypoint x="472" y="77"/><di:waypoint x="472" y="32"/><di:waypoint x="310" y="32"/><di:waypoint x="310" y="62"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="BackendRetry_Join_di" bpmnElement="BackendRetry_Join"><di:waypoint x="495" y="100"/><di:waypoint x="575" y="100"/><di:waypoint x="575" y="237"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Split_Frontend_di" bpmnElement="Split_Frontend"><di:waypoint x="153" y="260"/><di:waypoint x="244" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Frontend_FrontendRetry_di" bpmnElement="Frontend_FrontendRetry"><di:waypoint x="376" y="260"/><di:waypoint x="449" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="FrontendRetry_Frontend_di" bpmnElement="FrontendRetry_Frontend"><di:waypoint x="472" y="237"/><di:waypoint x="472" y="192"/><di:waypoint x="310" y="192"/><di:waypoint x="310" y="222"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="FrontendRetry_Join_di" bpmnElement="FrontendRetry_Join"><di:waypoint x="495" y="260"/><di:waypoint x="552" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Split_QA_di" bpmnElement="Split_QA"><di:waypoint x="130" y="283"/><di:waypoint x="130" y="420"/><di:waypoint x="244" y="420"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="QA_QARetry_di" bpmnElement="QA_QARetry"><di:waypoint x="376" y="420"/><di:waypoint x="449" y="420"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="QARetry_QA_di" bpmnElement="QARetry_QA"><di:waypoint x="472" y="397"/><di:waypoint x="472" y="352"/><di:waypoint x="310" y="352"/><di:waypoint x="310" y="382"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="QARetry_Join_di" bpmnElement="QARetry_Join"><di:waypoint x="495" y="420"/><di:waypoint x="575" y="420"/><di:waypoint x="575" y="283"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Join_Accepted_di" bpmnElement="Join_Accepted"><di:waypoint x="598" y="260"/><di:waypoint x="647" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Accepted_Stopped_di" bpmnElement="Accepted_Stopped"><di:waypoint x="670" y="283"/><di:waypoint x="670" y="462"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Accepted_Integration_di" bpmnElement="Accepted_Integration"><di:waypoint x="693" y="260"/><di:waypoint x="759" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Integration_Pass_di" bpmnElement="Integration_Pass"><di:waypoint x="891" y="260"/><di:waypoint x="947" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Pass_Blocked_di" bpmnElement="Pass_Blocked"><di:waypoint x="970" y="283"/><di:waypoint x="970" y="372"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Pass_Approve_di" bpmnElement="Pass_Approve"><di:waypoint x="993" y="260"/><di:waypoint x="1044" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Approve_Choice_di" bpmnElement="Approve_Choice"><di:waypoint x="1176" y="260"/><di:waypoint x="1227" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Choice_Rejected_di" bpmnElement="Choice_Rejected"><di:waypoint x="1250" y="283"/><di:waypoint x="1250" y="372"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Choice_Promote_di" bpmnElement="Choice_Promote"><di:waypoint x="1273" y="260"/><di:waypoint x="1324" y="260"/></bpmndi:BPMNEdge>
+    <bpmndi:BPMNEdge id="Promote_Done_di" bpmnElement="Promote_Done"><di:waypoint x="1456" y="260"/><di:waypoint x="1502" y="260"/></bpmndi:BPMNEdge>
+  </bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
+</bpmn:definitions>

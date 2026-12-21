@@ -2,6 +2,18 @@
 
 **v0.1.0 Public Alpha** · [Website & demo](https://orvex-alpha.t-l-u-5104.chatgpt.site) · [English quickstart](docs/public-alpha.md) · [Release notes](RELEASE_NOTES.md) · [Benchmark data](docs/results/alpha-load.json)
 
+[Sản phẩm và bản phát hành](docs/products.md) · [Spring Boot 0.2.0 & ERP quickstart](docs/integration-guide.md) · [React SDK](sdk/react/README.md) · [Performance & Reliability Lab](docs/engine-lab.md)
+
+**[Orvex Dev Kit cho Claude Code](docs/claude-plugin.md)** · Chạy flow BPMN, YAML hoặc JSON ngay trong phiên Claude Code. Claude làm việc trên từng nhánh, Orvex giữ trạng thái và kiểm tra điều kiện trước khi gộp. [Chế độ headless cho CI](docs/dev-kit.md).
+
+```text
+/plugin marketplace add luutruongtadev/thegreenroom-orvex
+/plugin install orvex@orvex-dev-kit
+/orvex:init parallel
+```
+
+MCP tự tải và kiểm tra binary phù hợp lần đầu. Xem [hướng dẫn cài đặt và các mẫu](docs/claude-plugin.md) trước khi chạy.
+
 **Phase 5.28** · [Debugger và sandbox](docs/alpha.md#debugger) · [CLI và Camunda Migration Toolkit](docs/alpha.md#cli-cho-developer) · [MCP](docs/alpha.md#mcp-cho-claude-code-và-codex) · [Monitoring và recovery](docs/alpha.md#monitoring-và-recovery)
 
 Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.
@@ -12,11 +24,11 @@ Thử trên máy cục bộ có Docker Compose v2, curl và OpenSSL.
 
 Mở [demo Operations](http://127.0.0.1:8788/?tenant=demo). Playground dùng dữ liệu mẫu, bỏ xác thực và lưu output để debug. [Hướng dẫn và giới hạn](docs/alpha.md).
 
-**Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
+**Phase 5.19** · [Verify, Camunda Migration Analyzer và Deployments](docs/releases.md) · [Spring Boot Starter](docs/spring-boot.md) · [Spring 0.2.0 và JUnit](docs/spring-roadmap.md) · [SDK Java, TypeScript, Python](sdk/README.md) · [Benchmark và kiểm tra trước pilot](docs/benchmark.md)
 
 [Verify Dashboard](docs/screenshots/verify.png) · [Migration Analyzer](docs/screenshots/migration.png) · [Deployment Management](docs/screenshots/release.png)
 
-**Phase 5.14** · [Worker gRPC](docs/workers.md) · [Message, bộ đệm, event gateway và boundary timer](docs/events.md) · [Claim và chuyển người duyệt](docs/tasks.md) · [Smart Expression Editor](docs/expression.md) · [Mapping, parallel gateway và form](docs/mapping.md) · [Workflow mẫu](examples/review.yaml) · [Kịch bản Verify](examples/review-suite.json)
+**Phase 5.14** · [Worker gRPC](docs/workers.md) · [Hoạt động của agent](docs/agents.md) · [Cổng kiểm soát agent](docs/action-gate.md) · [Agent Python](docs/python-agents.md) · [Message, bộ đệm, event gateway và boundary timer](docs/events.md) · [Claim và chuyển người duyệt](docs/tasks.md) · [Smart Expression Editor](docs/expression.md) · [Mapping, parallel gateway và form](docs/mapping.md) · [Workflow mẫu](examples/review.yaml) · [Kịch bản Verify](examples/review-suite.json)
 
 Orvex kiểm tra cấu trúc workflow và mô phỏng thứ tự các bước từ BPMN, YAML hoặc JSON. CLI Go và API Gin dùng chung compiler. [Orvex Modeler 5.6](docs/modeler.md) hợp nhất Studio và Designer tại [localhost:8788/modeler](http://localhost:8788/modeler).
 
@@ -91,11 +103,11 @@ Gắn [JSON Schema v1](schemas/orvex-v1.schema.json) với file native trong edi
 ## Phạm vi validate và preview
 
 - `validate`, `simulate`, `/api/v1/preview` và tab Structure dùng cùng bộ kiểm tra với deploy, chỉ bỏ chính sách tenant. Một file qua `validate` thì engine deploy được nếu chính sách tenant cho phép.
-- Hỗ trợ một process không chu trình với start, end, task, serviceTask, userTask, exclusive và parallel gateway, timer, message catch event và boundary timer. Xem [mapping](docs/mapping.md) và [events](docs/events.md).
+- Hỗ trợ một process với start, end, task, serviceTask, userTask, exclusive, inclusive và parallel gateway, timer, message catch event và boundary timer. Một bước có thể nhận nhiều luồng vào, kể cả luồng đi lùi tạo [vòng lặp](docs/loops.md). Xem [mapping](docs/mapping.md) và [events](docs/events.md).
 - Điều kiện CEL và FEEL được kiểm tra kiểu. Biến dùng trong điều kiện phải khai báo trong `spec.variables` hoặc truyền bằng `-types`. Kiểu hợp lệ: string, int, bool, object, array.
 - `simulate` in thứ tự topo của mọi bước có thể đi qua, không chọn nhánh. Dùng [Verify](docs/verify.md) để chạy điều kiện với dữ liệu.
 - Đọc metadata zeebe:taskDefinition (type, retries) và topic của external service task Camunda 7 / Flowable. Các thuộc tính khác có thể bị bỏ qua. Kiểm tra dùng sourceRef/targetRef làm chuẩn, không xác thực toàn bộ XSD hoặc khả năng chạy trên engine khác.
-- Từ chối vòng lặp, subprocess, timer non-interrupting và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. Modeler chỉnh sửa được nhiều dạng sơ đồ hơn engine chạy được. CLI đọc cả file thiếu DI.
+- Hỗ trợ inclusive gateway và vòng lặp có cấu trúc ([vòng lặp](docs/loops.md)). Từ chối vòng lặp có nhiều lối vào và extension con chưa hỗ trợ. Dừng ở lỗi đầu tiên. Modeler chỉnh sửa được nhiều dạng sơ đồ hơn engine chạy được. CLI đọc cả file thiếu DI.
 
 ## Tài liệu dự án
 

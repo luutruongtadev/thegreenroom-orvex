@@ -25,6 +25,27 @@ service Worker {
   // FailJob records a failure. The engine retries with backoff, then opens
   // an incident once the retries are spent.
   rpc FailJob(FailJobRequest) returns (JobResult);
+  // ReportActivity records what an agent did during the job: model calls,
+  // tool calls, file and memory access, subagents. Report an activity when
+  // it starts and again under the same id when it ends. It does not renew
+  // the lease; ABORTED means the lease is lost.
+  rpc ReportActivity(ReportActivityRequest) returns (ReportActivityResponse);
+  // RequestAction asks whether the agent may call a tool, under the action
+  // rules of the job's step. The status is allowed, denied or pending; a
+  // pending action waits for a person in the Inbox. Asking again with the
+  // same key, tool and args returns the same decision, also after a retry.
+  rpc RequestAction(RequestActionRequest) returns (ActionResult);
+  // WaitAction returns when a pending action is approved or rejected, or
+  // after wait_seconds (at most 30) with the action still pending. Keep
+  // heartbeating the job while waiting.
+  rpc WaitAction(WaitActionRequest) returns (ActionResult);
+  // ParkJob releases the job of an agent whose action is still pending, so
+  // no worker is held while people decide. The lease ends, the attempt is
+  // not a failure, and the job becomes claimable again once the action is
+  // decided; the agent then runs afresh and finds its decision under the
+  // same key. ABORTED means the action was decided meanwhile (call
+  // WaitAction) or the lease is lost. Stop the work after a successful call.
+  rpc ParkJob(ParkJobRequest) returns (ParkJobResponse);
 }
 
 message ActivateJobsRequest {
@@ -99,3 +120,82 @@ message JobResult {
   // The instance status after the transition, such as "retry" or "completed".
   string status = 3;
 }
+
+// Activity is one step of an agent inside a job attempt.
+message Activity {
+  // Chosen by the worker, unique within the job attempt.
+  string id = 1;
+  // Id of an activity already reported in this attempt, or empty for the
+  // top level. Calls made by a subagent name the subagent as parent.
+  string parent = 2;
+  // model, tool, file, memory, subagent or note.
+  string kind = 3;
+  // Such as the tool name, the file path or the model.
+  string name = 4;
+  // running, ok or error. Finished activities cannot change.
+  string status = 5;
+  google.protobuf.Timestamp started = 6;
+  // Required unless running.
+  google.protobuf.Timestamp finished = 7;
+  int64 input_tokens = 8;
+  int64 output_tokens = 9;
+  // Cost in millionths of the account currency.
+  int64 cost_micros = 10;
+  // Small metadata, up to 16 KiB, merged across reports.
+  google.protobuf.Struct attributes = 11;
+  // Kept only when the engine runs with ORVEX_CAPTURE_AGENT_CONTENT=1.
+  google.protobuf.Value input = 12;
+  google.protobuf.Value output = 13;
+  // Shown to operators. Leave out secrets and personal data.
+  string error = 14;
+}
+
+message ReportActivityRequest {
+  JobKey job = 1;
+  // 1 to 100 activities, applied in order.
+  repeated Activity activities = 2;
+}
+
+message ReportActivityResponse {
+  int32 accepted = 1;
+}
+
+message RequestActionRequest {
+  JobKey job = 1;
+  // Identifies the action within the step, up to 200 bytes.
+  string key = 2;
+  string tool = 3;
+  // Arguments the rules may read, up to 16 KiB. Shown to approvers.
+  google.protobuf.Struct args = 4;
+  // Optional id of a reported activity to show the decision beneath.
+  string activity = 5;
+}
+
+message WaitActionRequest {
+  JobKey job = 1;
+  string key = 2;
+  int32 wait_seconds = 3;
+}
+
+message ActionResult {
+  string key = 1;
+  // allowed, denied, pending, approved or rejected.
+  string status = 2;
+  // Which rule decided and why.
+  string reason = 3;
+  // Index of the deciding rule, or -1 when none matched.
+  int32 rule = 4;
+  repeated string candidate_groups = 5;
+  repeated string candidate_users = 6;
+  // Who approved or rejected, and their reason.
+  string decider = 7;
+  string note = 8;
+}
+
+message ParkJobRequest {
+  JobKey job = 1;
+  // Key of the pending action to wait for.
+  string key = 2;
+}
+
+message ParkJobResponse {}

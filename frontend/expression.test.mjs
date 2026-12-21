@@ -73,7 +73,11 @@ test("suggests operators by type and language", () => {
     operators("int", "feel").map((o) => o.label),
     [">", ">=", "<", "<=", "=", "!="],
   );
-  assert.deepEqual(operators("string", "feel"), []);
+  for (const type of ["string", "bool"])
+    assert.deepEqual(
+      operators(type, "feel").map((o) => o.label),
+      ["=", "!="],
+    );
   assert.ok(operators("string", "cel").some((o) => o.label === "startsWith"));
 });
 

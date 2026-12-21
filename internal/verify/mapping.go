@@ -91,7 +91,8 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			return fmt.Errorf("correlation must reference a declared string or int, got %q", s.Correlation)
 		}
 	}
-	if strings.HasPrefix(s.Assignee, "=") && types[source(s.Assignee)] != "string" {
+	itemAssignee := s.MultiInstance != nil && s.MultiInstance.Item != "" && source(s.Assignee) == s.MultiInstance.Item
+	if strings.HasPrefix(s.Assignee, "=") && !itemAssignee && types[source(s.Assignee)] != "string" {
 		return fmt.Errorf("assignee must reference a string")
 	}
 	if err := Schema(s.Results); err != nil {
@@ -366,6 +367,9 @@ func (p *Program) scopes() error {
 	p.paths = map[string][]string{}
 	p.joins = map[string][]string{}
 	scopes := map[string][][]frame{}
+	// entered is the branch path each step runs in, to check that a flow
+	// back stays in the branch of the step it returns to.
+	entered := map[string][]frame{}
 	writes := map[string]map[string]int{}
 	// Paths after non-interrupting timers end on their own, even inside a
 	// parallel branch; Compile checks they never merge back.
@@ -404,6 +408,7 @@ func (p *Program) scopes() error {
 				}
 			}
 		}
+		entered[s.ID] = path
 		if len(path) > 0 && s.Kind == "endEvent" && !side[s.ID] {
 			return fmt.Errorf("%s: parallel branches require a join", s.ID)
 		}
@@ -453,6 +458,14 @@ func (p *Program) scopes() error {
 			q := path
 			if s.Kind == "parallelGateway" && len(s.Next) > 1 {
 				q = append(slices.Clone(path), frame{s.ID, i, len(s.Next)})
+			}
+			if p.plan.Back(s.ID, next) {
+				// A loop runs inside one branch: it may not leave a
+				// branch it entered, nor return into one.
+				if !slices.Equal(q, entered[next]) {
+					return fmt.Errorf("%s: the flow back to %s must stay inside one parallel branch; join the branches before looping back", s.ID, next)
+				}
+				continue
 			}
 			scopes[next] = append(scopes[next], q)
 		}

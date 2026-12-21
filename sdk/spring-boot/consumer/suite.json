@@ -1,0 +1,5 @@
+{
+  "types": { "amount": "int", "paid": "bool" },
+  "mocks": { "charge": { "seconds": 1, "output": { "paid": true } } },
+  "cases": [{ "id": "order", "variables": { "amount": 42 } }]
+}

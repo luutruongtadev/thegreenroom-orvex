@@ -1,0 +1,113 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "timeout": 50,
+            "args": [
+              "-c",
+              "alias.orvex-launch=!exec /bin/sh",
+              "orvex-launch",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/orvex",
+              "--git-launch",
+              "dev",
+              "hook",
+              "--session"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

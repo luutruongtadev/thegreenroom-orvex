@@ -1,0 +1,34 @@
+name: Orvex Verify
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Orvex Verify gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read the baseline and policies
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          git show "$BASE_SHA:examples/verify/before.yaml" > "$RUNNER_TEMP/orvex-baseline.yaml"
+          git show "$BASE_SHA:examples/verify/suite.json" > "$RUNNER_TEMP/orvex-suite.json"
+      - uses: ./.github/actions/orvex-verify
+        with:
+          before: ${{ runner.temp }}/orvex-baseline.yaml
+          after: examples/verify/before.yaml
+          suite: ${{ runner.temp }}/orvex-suite.json

@@ -4,8 +4,11 @@
 !cmd
 !internal
 !engine
+!worker
+!plugin/examples
 
 !frontend
+!sdk/react
 !package*.json
 cmd/orvex/web/assets
 cmd/orvex/web/index.html

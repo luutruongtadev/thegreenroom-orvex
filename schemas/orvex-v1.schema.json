@@ -45,7 +45,7 @@
       "additionalProperties": false,
       "required": ["type"],
       "properties": {
-        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "event", "decision", "timer", "message", "end"]},
+        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "inclusive", "event", "decision", "timer", "message", "end"]},
         "name": {"$ref": "#/$defs/text"},
         "inputs": {"$ref":"#/$defs/mapping"},
         "outputs": {"$ref":"#/$defs/mapping"},
@@ -130,7 +130,7 @@
           "else": {"oneOf": [{"required": ["next"]}, {"required": ["routes"]}]}
         },
         {
-          "if": {"properties": {"type": {"const": "choice"}}},
+          "if": {"properties": {"type": {"enum": ["choice", "inclusive"]}}},
           "else": {"properties": {"routes": false}}
         },
         {

@@ -1,4 +1,6 @@
 import Debugger from "./Debugger";
+import AgentActivity, { useActivities } from "./AgentActivity";
+import { ApprovalPanel, approvalKey } from "./Approvals";
 import Lineage from "./Lineage";
 import { AssignmentBar } from "./Assignment";
 import {
@@ -30,6 +32,7 @@ const Diagram = lazy(() =>
 );
 import {
   aggregate,
+  type AgentAction,
   candidates,
   permissions,
   type Me,
@@ -251,7 +254,7 @@ function App() {
           <Session.Provider key={tenant} value={{ ...session, tick }}>
             {verify || (deploy && !tenants[0]?.Offline) ? (
               <Suspense fallback={<p>Loading…</p>}>
-                <ReleaseTools verify={verify} />
+                <ReleaseTools verify={verify} offline={!!tenants[0]?.Offline} />
               </Suspense>
             ) : modeler ? (
               <Suspense fallback={<p>Loading Modeler…</p>}>
@@ -679,6 +682,13 @@ function Instance({
   const [fields, setFields] = useState<Record<string, string>>({});
   const [output, setOutput] = useState("{}");
   const { data: me } = useData<Me>("/me");
+  // Agent activity loads before the instance and keeps polling while the
+  // instance can still change.
+  const ended = ["completed", "cancelled"].includes(
+    data?.Instance.Status || "",
+  );
+  const agent = useActivities(path, !!data && !ended, !inbox);
+  const agentSteps = new Set(agent.activities.map((a) => a.Step));
   if (!data) return <Feedback error={error} />;
   const historic =
     tab === "Debugger" && checkpoint?.Process === data.Instance.Process
@@ -696,9 +706,10 @@ function Instance({
     ? []
     : (i.Waits || []).filter((w) => w.Status === "human");
   const selected = data.Nodes.find((n) => n.ID === step);
+  // A step where an agent ran opens its activity; others open details.
   const choose = (s: string) => {
     pick(s);
-    setTab("Details");
+    setTab(!inbox && agentSteps.has(s) ? "Agent" : "Details");
   };
   const tabs = inbox
     ? ["Variables", "Details", "Path"]
@@ -707,6 +718,7 @@ function Instance({
         "Lineage",
         "Details",
         "Path",
+        ...(agentSteps.size ? ["Agent"] : []),
         "Timeline",
         "Debugger",
         "Jobs",
@@ -864,6 +876,15 @@ function Instance({
           <Debugger key={path} path={path} select={view} />
         )}
         {tab === "Lineage" && !inbox && <Lineage path={path} />}
+        {tab === "Agent" && !inbox && (
+          <AgentActivity
+            path={path}
+            activities={agent.activities}
+            error={agent.error}
+            step={step}
+            onStep={pick}
+          />
+        )}
         {tab === "Variables" && (
           <>
             <div className="scroll">
@@ -1050,6 +1071,8 @@ function Timeline({ path, tab }: { path: string; tab: string }) {
 function Inbox() {
   const { data, error } = useData<Snapshot[]>("/tasks");
   const { data: me } = useData<Me>("/me");
+  // Actions agents wait on, for the approvals this user may decide.
+  const { data: approvals } = useData<AgentAction[]>("/actions");
   const [q, set] = useState(""),
     [view, setView] = useState("all"),
     [selected, select] = useState(query().get("id"));
@@ -1065,9 +1088,17 @@ function Inbox() {
         .toLowerCase()
         .includes(q.toLowerCase()),
   );
-  const active =
-    rows.find((i) => i.ID + ":" + i.Step === selected || i.ID === selected) ||
-    rows[0];
+  const waiting = (approvals || []).filter((a) =>
+    [a.BusinessKey, a.Tool, a.Step, a.Process]
+      .join(" ")
+      .toLowerCase()
+      .includes(q.toLowerCase()),
+  );
+  const approval = waiting.find((a) => approvalKey(a) === selected);
+  const active = approval
+    ? undefined
+    : rows.find((i) => i.ID + ":" + i.Step === selected || i.ID === selected) ||
+      (waiting.length ? undefined : rows[0]);
   return (
     <div className="inbox">
       <section>
@@ -1091,6 +1122,29 @@ function Inbox() {
             </button>
           ))}
         </div>
+        {waiting.length > 0 && (
+          <>
+            <h3 className="approvals-head">
+              Agent approvals · {waiting.length}
+            </h3>
+            {waiting.map((a) => (
+              <button
+                key={approvalKey(a)}
+                className={"approval-item" + (approval === a ? " picked" : "")}
+                onClick={() => select(approvalKey(a))}
+              >
+                <small>
+                  {a.Process} · v{a.Version} · {a.Step}
+                </small>
+                <strong>{a.BusinessKey}</strong>
+                <span>
+                  <b className="kind kind-gate">Gate</b> {a.Tool}
+                </span>
+              </button>
+            ))}
+            <h3 className="approvals-head">Tasks</h3>
+          </>
+        )}
         {rows.map((i) => (
           <button
             key={i.ID + ":" + i.Step}
@@ -1113,7 +1167,9 @@ function Inbox() {
         ))}
       </section>
       <article>
-        {active ? (
+        {approval ? (
+          <ApprovalPanel key={approvalKey(approval)} action={approval} />
+        ) : active ? (
           <Instance
             key={active.ID + ":" + active.Step}
             id={active.ID}
@@ -1127,4 +1183,13 @@ function Inbox() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const ERP = lazy(() => import("./ERP"));
+createRoot(document.getElementById("root")!).render(
+  location.pathname === "/erp" ? (
+    <Suspense fallback={<p>Loading…</p>}>
+      <ERP />
+    </Suspense>
+  ) : (
+    <App />
+  ),
+);

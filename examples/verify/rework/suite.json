@@ -1,0 +1,14 @@
+{
+  "types": {"status": "string", "approved": "bool"},
+  "cases": [{"id": "review", "now": 10, "variables": {"status": "new", "approved": false}}],
+  "mocks": {
+    "ReviewTask": {
+      "visits": [
+        {"seconds": 2, "output": {"status": "rework"}},
+        {"seconds": 5, "output": {"status": "ready", "approved": true}}
+      ]
+    },
+    "Revise": {"seconds": 3}
+  },
+  "policies": [{"when": "true", "require": "Done"}]
+}

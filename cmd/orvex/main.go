@@ -19,14 +19,25 @@ import (
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
 }
 
 func run(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
+		case "bench":
+			return benchmarkCLI(args[1:])
+		case "version", "--version":
+			fmt.Println("orvex " + buildVersion)
+			return nil
 		case "mcp":
+			if len(args) > 1 {
+				if args[1] != "--dev" || len(args) > 3 || (len(args) == 3 && args[2] != "--claude") {
+					return fmt.Errorf("usage: orvex mcp [--dev [--claude]]")
+				}
+				return serveDevMCP(os.Stdin, os.Stdout, len(args) == 3)
+			}
 			return serveMCP(os.Stdin, os.Stdout)
 		case "init":
 			return initCLI(args[1:])
@@ -34,6 +45,10 @@ func run(args []string) error {
 			return runCLI(args[1:])
 		case "migrate":
 			return migrateCLI(args[1:])
+		case "dev":
+			return devKit(args[1:], os.Stdout)
+		case "cast":
+			return castCLI(args[1:], os.Stdin, os.Stdout)
 		}
 	}
 	if len(args) == 1 && args[0] == "engine" {
@@ -49,7 +64,7 @@ func run(args []string) error {
 		return studio()
 	}
 	if len(args) == 0 || (args[0] != "validate" && args[0] != "simulate") {
-		return fmt.Errorf("usage: orvex mcp | orvex init DIR | orvex run PROCESS SUITE | orvex migrate FILE.bpmn DIR | orvex engine | orvex analyze [-html] FILE.bpmn | orvex verify [-html] BEFORE AFTER SUITE.json | orvex modeler | orvex <validate|simulate> [-types name=type,...] FILE.{bpmn,yaml,json}")
+		return fmt.Errorf("usage: orvex mcp | orvex cast <init|mcp|run|log|show> | orvex init DIR | orvex run PROCESS SUITE | orvex migrate FILE.bpmn DIR | orvex engine | orvex dev | orvex analyze [-html] FILE.bpmn | orvex verify [-html | -generate] [-junit FILE] [-before-dmn FILE] [-after-dmn FILE] BEFORE AFTER SUITE.json | orvex modeler | orvex <validate|simulate> [-types name=type,...] FILE.{bpmn,yaml,json}")
 	}
 	return check(args[0], args[1:])
 }

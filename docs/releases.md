@@ -20,7 +20,18 @@ Chọn [Camunda migration](screenshots/migration.png), tải BPMN, khai báo ki�
 ./orvex analyze -types amount=int -html examples/payment.bpmn > migration.html
 ```
 
-Dựa trên namespace Camunda 7 và Zeebe, công cụ thống kê phần tử, liệt kê dòng XML, ID và hành vi cần đối chiếu. Biên dịch cục bộ lỗi thì CLI trả mã 1. Cảnh báo đơn thuần vẫn trả 0. XML hỏng có thể dừng trước khi tạo báo cáo. Kết quả compile chưa bao gồm policy riêng của tenant. Với Payment, cần xác nhận worker Check, retry và timeout. Chạy cùng fixture trên cả hai engine để so sánh đường đi, dữ liệu và tác động bên ngoài. Công cụ không chạy Java delegate, chuyển đổi mã hay di chuyển instance.
+Báo cáo JSON, HTML và Modeler có bảng theo node với ID, loại, tên, dòng XML, trạng thái và gợi ý xử lý. JSON giữ `Findings` và thêm `Nodes`. Ngay cả khi compiler dừng ở lỗi đầu tiên, phân tích tĩnh vẫn liệt kê các vấn đề nhận diện được ở các node còn lại.
+
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| `supported` | Model biên dịch được và chưa phát hiện điểm cần xử lý ở node này. |
+| `needs-review` | Cần xác minh tích hợp hoặc hành vi. Ví dụ external task dùng topic cố định cần worker tương ứng và test retry. |
+| `needs-change` | Có vấn đề cần xử lý khi chuyển đổi. Ví dụ chuyển Java delegate thành worker, hoặc viết lại JUEL bằng CEL và kiểm tra default flow. |
+| `unverified` | Chưa thấy vấn đề cụ thể ở node, nhưng model chưa compile thành công để xác nhận. |
+
+CLI vẫn xuất báo cáo khi compile thất bại rồi trả mã 1. Cảnh báo đơn thuần với model compile được vẫn trả 0. XML hỏng có thể dừng trước khi tạo báo cáo. Công cụ phân tích tĩnh. Chạy cùng fixture trên hai engine để đối chiếu đường đi, dữ liệu và tác động bên ngoài. Công cụ không chạy Java delegate, chuyển đổi mã hay di chuyển instance.
+
+Các ca hồi quy dùng [ba model Camunda 7 công khai](../internal/migration/testdata/camunda7/README.md), bao gồm duyệt khoản vay với Java delegate, duyệt hóa đơn với Camunda Forms và cấp khoản vay với external worker. Chạy `go test ./internal/migration` để kiểm tra lại.
 
 ## Phát hành theo kênh
 
@@ -37,7 +48,7 @@ Thêm tiền tố `/api/v1/tenants/{tenant}`. Dùng Bearer token. Admin có tấ
 | Endpoint | Quyền | Dữ liệu |
 | --- | --- | --- |
 | POST /modeler/verify?html=1 | designer | Before, After, Suite. Trả Report và HTML |
-| POST /modeler/analyze | designer | Source là XML và Types là object. Trả findings và HTML |
+| POST /modeler/analyze | designer | Source là XML và Types là object. Trả findings, trạng thái theo node và HTML |
 | GET /releases?process=Order | designer hoặc operator | 50 bản ghi gần nhất mỗi kênh, revision giảm dần |
 | POST /releases/{env} | designer cho dev, admin cho staging và production | Process, Version, ExpectedRevision, Reason, Rollback |
 | POST /releases/{env}/start | starter | Process, BusinessKey, Variables |

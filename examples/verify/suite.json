@@ -1,7 +1,7 @@
 {
   "types": {"amount": "int", "paid": "bool"},
   "mocks": {"pay": {"seconds": 2, "output": {"paid": true}}},
-  "policies": [{"when": "amount > 20000000", "require": "Manager"}],
+  "policies": [{"when": "amount > 20000000", "require": "Manager", "type": "human", "before": "Pay"}],
   "cases": [
     {"id": "10M", "variables": {"amount": 10000000}},
     {"id": "15M", "variables": {"amount": 15000000}},

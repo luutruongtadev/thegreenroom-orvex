@@ -1,0 +1,17 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Custom}
+spec:
+  variables: {task: string}
+  start: Step1
+  steps:
+    Step1:
+      type: job
+      name: Complete the task using the agreed acceptance criteria
+      worker: claude-session
+      inputs: {task: task}
+      actions:
+        - {tool: Bash, decision: approve, candidateGroups: [me]}
+        - {tool: "*", decision: allow}
+      next: Done
+    Done: {type: end}

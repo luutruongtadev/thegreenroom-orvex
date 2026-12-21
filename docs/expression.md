@@ -17,7 +17,7 @@ Modeler dùng chung `OrvexExpressionEditor` (CodeMirror 6) cho Condition, Input 
 
 - **Biến**: tên, kiểu và nguồn (Process, tên task hoặc Process Input). Biến dùng được tại bước hiện tại xếp trước.
 - **Thuộc tính object**: sau dấu chấm, editor liệt kê trường đã khai báo, trường được task trước ghi và trường có trong Input variables.
-- **Toán tử theo kiểu**: gõ khoảng trắng sau một biến. `int` có `> >= < <= == !=`. `string` có `== !=`, `startsWith`, `endsWith`, `contains` và `in`. `bool` có `== != && ||`. `array` có `size` và `exists`. FEEL chỉ hỗ trợ so sánh số nguyên nên chỉ gợi ý `> >= < <= = !=` cho `int`.
+- **Toán tử theo kiểu**: gõ khoảng trắng sau một biến. `int` có `> >= < <= == !=`. `string` có `== !=`, `startsWith`, `endsWith`, `contains` và `in`. `bool` có `== != && ||`. `array` có `size` và `exists`. FEEL gợi ý `> >= < <= = !=` cho `int` và `= !=` cho `string` và `bool`. Có thể nối điều kiện FEEL bằng `and`, `or` và ngoặc đơn.
 - **Output source** gợi ý Result types hoặc Form fields của chính task. **Output target** gợi ý biến process đã khai báo. **Assignee** chỉ gợi ý khi bắt đầu bằng `=` và yêu cầu kiểu `string`.
 
 ## Phạm vi theo vị trí

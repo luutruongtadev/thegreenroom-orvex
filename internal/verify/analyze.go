@@ -36,13 +36,7 @@ func boundaries(rs []route) (string, []int64) {
 			if err != nil {
 				return "", nil
 			}
-			points = append(points, n)
-			if n > math.MinInt64 {
-				points = append(points, n-1)
-			}
-			if n < math.MaxInt64 {
-				points = append(points, n+1)
-			}
+			points = appendBoundary(points, n)
 		}
 	}
 	slices.Sort(points)
@@ -96,4 +90,15 @@ func (m Program) analyze(ctx context.Context, version string) []Finding {
 		}
 	}
 	return findings
+}
+
+func appendBoundary(points []int64, n int64) []int64 {
+	if n > math.MinInt64 {
+		points = append(points, n-1)
+	}
+	points = append(points, n)
+	if n < math.MaxInt64 {
+		points = append(points, n+1)
+	}
+	return points
 }

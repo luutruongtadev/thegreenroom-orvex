@@ -19,14 +19,6 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
 )
 
-// Stdio only. The caller cannot supply a URL, credential, file path or tenant.
-type object = map[string]any
-type agentTool struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Schema      object `json:"inputSchema"`
-}
-
 func toolsList(remote bool) []agentTool {
 	var tools []agentTool
 	add := func(name, description string, keys ...string) {
@@ -185,66 +177,19 @@ func serveMCP(input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return mcpLoop(input, output, toolsList(base != ""), func(ctx context.Context, name string, args json.RawMessage) (any, error) {
+		return callTool(ctx, base, name, args)
+	}, 10*time.Second)
+}
+
+func mcpLoop(input io.Reader, output io.Writer, tools []agentTool, call func(context.Context, string, json.RawMessage) (any, error), timeout time.Duration) error {
 	enc := json.NewEncoder(output)
 	scan := bufio.NewScanner(input)
 	scan.Buffer(make([]byte, 65536), 4<<20)
 	for scan.Scan() {
-		var req struct {
-			JSONRPC string
-			ID      json.RawMessage
-			Method  string
-			Params  json.RawMessage
-		}
-		response := object{"jsonrpc": "2.0", "id": nil}
-		fail := func(code int, msg string) { response["error"] = object{"code": code, "message": msg} }
-		if json.Unmarshal(scan.Bytes(), &req) != nil {
-			fail(-32700, "Parse error")
-		} else if req.JSONRPC != "2.0" || req.Method == "" {
-			fail(-32600, "Invalid request")
-		} else if len(req.ID) == 0 {
+		response, ok := mcpRespond(context.Background(), scan.Bytes(), tools, call, timeout)
+		if !ok {
 			continue
-		} else {
-			response["id"] = req.ID
-			switch req.Method {
-			case "initialize":
-				var p struct{ ProtocolVersion string }
-				_ = json.Unmarshal(req.Params, &p)
-				version := "2025-06-18"
-				switch p.ProtocolVersion {
-				case "2024-11-05", "2025-03-26", "2025-11-25":
-					version = p.ProtocolVersion
-				}
-				response["result"] = object{"protocolVersion": version, "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "orvex", "version": "0.1.0-dev"}}
-			case "ping":
-				response["result"] = object{}
-			case "tools/list":
-				response["result"] = object{"tools": toolsList(base != "")}
-			case "tools/call":
-				var p struct {
-					Name      string
-					Arguments json.RawMessage
-				}
-				if json.Unmarshal(req.Params, &p) != nil || p.Name == "" {
-					fail(-32602, "Invalid tool parameters")
-					break
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				result, e := callTool(ctx, base, p.Name, p.Arguments)
-				cancel()
-				raw, marshalErr := json.Marshal(result)
-				if e == nil {
-					e = marshalErr
-				}
-				if len(raw) > 4<<20 {
-					e = errors.New("result too large, reduce suite size")
-				}
-				if e != nil {
-					raw = []byte(e.Error())
-				}
-				response["result"] = object{"content": []object{{"type": "text", "text": string(raw)}}, "isError": e != nil}
-			default:
-				fail(-32601, "Method not found")
-			}
 		}
 		if err := enc.Encode(response); err != nil {
 			return err

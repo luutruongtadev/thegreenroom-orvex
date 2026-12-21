@@ -1,0 +1,26 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Review}
+spec:
+  variables: {task: string}
+  start: Step1
+  steps:
+    Step1:
+      type: job
+      name: Inspect the requested changes without editing files
+      worker: claude-session
+      inputs: {task: task}
+      actions:
+        - {tool: Bash, decision: approve, candidateGroups: [me]}
+        - {tool: "*", decision: allow}
+      next: Step2
+    Step2:
+      type: job
+      name: Report findings with file locations and severity
+      worker: claude-session
+      inputs: {task: task}
+      actions:
+        - {tool: Bash, decision: approve, candidateGroups: [me]}
+        - {tool: "*", decision: allow}
+      next: Done
+    Done: {type: end}

@@ -18,7 +18,18 @@ type Binding struct {
 	CandidateGroups []string `json:"candidateGroups,omitempty"`
 	CandidateUsers  []string `json:"candidateUsers,omitempty"`
 }
+
+// MultiInstance is the bounded task-loop profile implemented by Verify.
+type MultiInstance struct {
+	Sequential  bool
+	Collection  string
+	Item        string
+	Cardinality string
+	Zeebe       bool
+}
+
 type Step struct {
+	MultiInstance *MultiInstance `json:",omitempty"`
 	Binding
 	ID      string
 	Kind    string
@@ -56,6 +67,43 @@ type Step struct {
 	// Scope is the innermost subprocess holding the step; empty for the
 	// process. Event steps of an event subprocess belong to its scope.
 	Scope string `json:",omitempty"`
+	// Actions gate what an agent working on this job may do. The first
+	// rule matching a requested tool decides; no match denies.
+	Actions []ActionRule `json:",omitempty"`
+	// Budget limits what one attempt of an agent job may spend.
+	Budget *Budget `json:",omitempty"`
+}
+
+// Budget caps one attempt of an agent job. A zero field is no limit. The
+// engine stops the job with an incident, without retries, once a cap is
+// passed.
+type Budget struct {
+	// Tokens counts input and output tokens of reported activities.
+	Tokens int64 `json:",omitempty"`
+	// CostMicros is in millionths of the account currency.
+	CostMicros int64 `json:",omitempty"`
+	// ToolCalls counts reported activities of kind tool.
+	ToolCalls int64 `json:",omitempty"`
+	// Seconds runs from the first reported activity.
+	Seconds int64 `json:",omitempty"`
+}
+
+// ActionRule decides an action an agent requests while it holds a job.
+type ActionRule struct {
+	// Tool is the exact tool name, or a prefix ending in "*". "*" alone
+	// matches every tool.
+	Tool string
+	// Args declares the arguments the rule reads and their types. A
+	// request missing one or sending another type is denied.
+	Args map[string]string `json:",omitempty"`
+	// When further restricts the rule. It sees the process variables and
+	// args, an object of the request arguments.
+	When *expression.Expression `json:",omitempty"`
+	// Decision is allow, deny or approve. Approve waits for one of the
+	// candidates to approve or reject the action.
+	Decision        string
+	CandidateGroups []string `json:",omitempty"`
+	CandidateUsers  []string `json:",omitempty"`
 }
 
 // Scope is an embedded or event subprocess, flattened into the plan.
@@ -73,14 +121,37 @@ type Scope struct {
 
 // Rule is one row of a decision table.
 type Rule struct {
+	ID   string                 `json:",omitempty"`
 	When *expression.Expression `json:",omitempty"`
 	Then map[string]any
 }
 
 type Plan struct {
 	Process string
-	Steps   []*Step
-	Scopes  []Scope `json:",omitempty"`
+	// Steps are in topological order of the flows that do not loop back.
+	Steps  []*Step
+	Scopes []Scope `json:",omitempty"`
+	// Cyclic marks a plan with at least one loop.
+	Cyclic bool   `json:"-"`
+	Loops  []Loop `json:"-"`
+}
+
+// Loop is a flow from From back to To, an earlier step every path to From
+// passes through. Body holds To and every step on a path from To to From;
+// a run of the loop runs them again.
+type Loop struct {
+	From, To string
+	Body     []string
+}
+
+// Back reports whether the flow from one step to another loops back.
+func (p *Plan) Back(from, to string) bool {
+	for _, l := range p.Loops {
+		if l.From == from && l.To == to {
+			return true
+		}
+	}
+	return false
 }
 
 type Workflow struct {
@@ -110,6 +181,7 @@ func Within(scopes map[string]Scope, process string, inner, scope string) bool {
 }
 
 type Edge struct {
+	Name               string `json:",omitempty"`
 	ID, Source, Target string
 	Condition          *expression.Expression
 }
@@ -118,6 +190,16 @@ type Edge struct {
 // checks references, degrees, boundaries and side paths, not conditions;
 // verify.Compile type-checks those. It does not select a route.
 func (g *Workflow) Topology() (*Plan, error) {
+	return g.topology(false)
+}
+
+// VerifyTopology orders a workflow for Verify. It applies the same rules as
+// Topology.
+func (g *Workflow) VerifyTopology() (*Plan, error) {
+	return g.topology(true)
+}
+
+func (g *Workflow) topology(bool) (*Plan, error) {
 	if strings.Contains(g.Process, "#") {
 		return nil, fmt.Errorf("reserved # in process id")
 	}
@@ -257,19 +339,24 @@ func (g *Workflow) Topology() (*Plan, error) {
 	for _, node := range g.Nodes {
 		n := nodes[node.ID]
 		in, out := incoming[n.ID], len(n.Next)
-		valid := in == 1 && out == 1
+		// Any step but the start may be reached from several steps: whichever
+		// arrives activates it, as an exclusive merge does in BPMN.
+		valid := in >= 1 && out == 1
 		switch n.Kind {
 		case "startEvent":
 			valid = in == 0 && out == 1
 		case "endEvent":
-			valid = in == 1 && out == 0
+			valid = in >= 1 && out == 0
 		case "task", "userTask", "serviceTask", "message", "businessRuleTask":
 		case "timer":
 			valid = valid && n.Seconds > 0
 		case "boundaryTimer":
-			valid = valid && n.Seconds > 0
+			// A boundary event is entered by its trigger alone.
+			valid = in == 1 && out == 1 && n.Seconds > 0
 		case "boundaryMessage":
-			valid = valid && n.Message != ""
+			valid = in == 1 && out == 1 && n.Message != ""
+		case "inclusiveGateway":
+			valid = in > 0 && out > 0
 		case "exclusiveGateway":
 			valid = in > 0 && out > 0
 		case "parallelGateway":
@@ -290,7 +377,20 @@ func (g *Workflow) Topology() (*Plan, error) {
 			return nil, fmt.Errorf("%s: invalid degree (%d in, %d out)", n.ID, in, out)
 		}
 	}
-	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}, Scopes: append(slices.Clone(g.Scopes), implicit...)}
+	loops, err := findLoops(start, nodes, scopes)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range loops {
+		// The flow back does not count towards the order of its target.
+		incoming[l.To]--
+		// A parallel or inclusive gateway with two flows in joins them, and
+		// would wait for the flow back before the loop could start.
+		if k := nodes[l.To].Kind; k == "parallelGateway" || k == "inclusiveGateway" {
+			return nil, fmt.Errorf("%s: a loop cannot return into a %s, which would wait for it; return to a task or an exclusive gateway before it", l.To, k)
+		}
+	}
+	p := &Plan{Process: g.Process, Steps: []*Step{nodes[start]}, Scopes: append(slices.Clone(g.Scopes), implicit...), Loops: loops, Cyclic: len(loops) > 0}
 	for _, node := range g.Nodes {
 		n := nodes[node.ID]
 		// Order a non-interrupting handler before the containing exit without
@@ -316,6 +416,9 @@ func (g *Workflow) Topology() (*Plan, error) {
 			next = append(next, b)
 		}
 		for _, id := range next {
+			if p.Back(p.Steps[i].ID, id) {
+				continue
+			}
 			incoming[id]--
 			if incoming[id] == 0 {
 				p.Steps = append(p.Steps, nodes[id])
@@ -323,7 +426,13 @@ func (g *Workflow) Topology() (*Plan, error) {
 		}
 	}
 	if len(p.Steps) != len(nodes) {
-		return nil, fmt.Errorf("cycle or unreachable nodes")
+		var missing []string
+		for _, n := range g.Nodes {
+			if !slices.Contains(p.Steps, nodes[n.ID]) {
+				missing = append(missing, n.ID)
+			}
+		}
+		return nil, fmt.Errorf("unreachable steps: %s", strings.Join(missing, ", "))
 	}
 	for _, n := range p.Steps {
 		if n.Event() && n.NonInterrupting {
@@ -333,6 +442,175 @@ func (g *Workflow) Topology() (*Plan, error) {
 		}
 	}
 	return p, nil
+}
+
+// flows lists where a token may go from a step: its flows and its boundary.
+func flows(n *Step) []string {
+	if n.Boundary != "" {
+		return append(slices.Clone(n.Next), n.Boundary)
+	}
+	return n.Next
+}
+
+// findLoops finds the flows that go back to an earlier step. Each must
+// return to a step every path to its source passes through, in the same
+// scope: a loop has one way in.
+func findLoops(start string, nodes map[string]*Step, scopes map[string]Scope) ([]Loop, error) {
+	ids := slices.Sorted(func(yield func(string) bool) {
+		for id := range nodes {
+			if !yield(id) {
+				return
+			}
+		}
+	})
+	// The events of a scope start when the scope is entered: they follow
+	// its entry, or the start for the events of the process.
+	events := map[string][]string{}
+	for _, id := range ids {
+		n := nodes[id]
+		if !n.Event() || nodes[n.AttachedTo] != nil {
+			continue
+		}
+		entry := start
+		if sc, ok := scopes[n.AttachedTo]; ok {
+			entry = sc.Entry
+		}
+		events[entry] = append(events[entry], id)
+	}
+	succ := func(id string) []string {
+		return slices.Concat(flows(nodes[id]), events[id])
+	}
+	roots := []string{start}
+	preds := map[string][]string{}
+	for _, id := range ids {
+		for _, next := range succ(id) {
+			preds[next] = append(preds[next], id)
+		}
+	}
+	// Depth-first search: a flow to a step still on the stack goes back.
+	state := map[string]int{} // 1 on the stack, 2 done
+	var back [][2]string
+	var order []string
+	var visit func(string)
+	visit = func(id string) {
+		state[id] = 1
+		for _, next := range succ(id) {
+			switch state[next] {
+			case 0:
+				visit(next)
+			case 1:
+				back = append(back, [2]string{id, next})
+			}
+		}
+		state[id] = 2
+		order = append(order, id)
+	}
+	for _, r := range roots {
+		if state[r] == 0 {
+			visit(r)
+		}
+	}
+	if len(back) == 0 {
+		return nil, nil
+	}
+	// Dominators over the reachable steps, in reverse postorder.
+	slices.Reverse(order)
+	index := map[string]int{}
+	for i, id := range order {
+		index[id] = i
+	}
+	idom := map[string]string{}
+	const top = "\x00"
+	for _, r := range roots {
+		idom[r] = top
+	}
+	intersect := func(a, b string) string {
+		for a != b {
+			for a != top && (b == top || index[a] > index[b]) {
+				a = idom[a]
+			}
+			for b != top && (a == top || index[b] > index[a]) {
+				b = idom[b]
+			}
+		}
+		return a
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, id := range order {
+			if slices.Contains(roots, id) {
+				continue
+			}
+			d := ""
+			for _, p := range preds[id] {
+				if _, ok := idom[p]; !ok {
+					continue
+				}
+				if d == "" {
+					d = p
+				} else {
+					d = intersect(p, d)
+				}
+			}
+			if d != "" && idom[id] != d {
+				idom[id], changed = d, true
+			}
+		}
+	}
+	dominates := func(a, b string) bool {
+		for ; b != top && b != ""; b = idom[b] {
+			if a == b {
+				return true
+			}
+		}
+		return false
+	}
+	// level is the scope a step belongs to, seen from outside: the entry
+	// and exit of a subprocess sit in the scope around it.
+	level := func(id string) string {
+		sc := nodes[id].Scope
+		for sc != "" && (scopes[sc].Entry == id || scopes[sc].Exit == id) {
+			sc = scopes[sc].Parent
+		}
+		return sc
+	}
+	var loops []Loop
+	for _, e := range back {
+		from, to := e[0], e[1]
+		if !dominates(to, from) {
+			return nil, fmt.Errorf("%s: the flow back to %s enters a loop that has another way in; loop back to the step where the loop starts", from, to)
+		}
+		if level(from) != level(to) {
+			return nil, fmt.Errorf("%s: a flow back to %s cannot cross a subprocess boundary", from, to)
+		}
+		body := map[string]bool{to: true}
+		queue := []string{from}
+		for len(queue) > 0 {
+			id := queue[0]
+			queue = queue[1:]
+			if body[id] {
+				continue
+			}
+			body[id] = true
+			queue = append(queue, preds[id]...)
+		}
+		// Events of a scope entered inside the loop start again with it.
+		for _, id := range ids {
+			if body[id] {
+				for _, e := range events[id] {
+					body[e] = true
+				}
+			}
+		}
+		loops = append(loops, Loop{From: from, To: to, Body: slices.Sorted(func(yield func(string) bool) {
+			for id := range body {
+				if !yield(id) {
+					return
+				}
+			}
+		})})
+	}
+	return loops, nil
 }
 
 // sidePath checks the path a non-interrupting timer starts. It runs while

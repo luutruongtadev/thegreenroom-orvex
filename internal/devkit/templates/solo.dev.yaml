@@ -1,0 +1,41 @@
+# Commands for the steps of flows/solo.yaml. Each command runs in the run's own
+# git worktree (branch orvex/<run id>) and sees the flow variables as
+# ORVEX_VAR_<NAME>, for example $ORVEX_VAR_TASK.
+#
+# A step can also drive a coding agent directly, with its tool calls, tokens and
+# cost reported to the run and its tool calls checked by the flow's rules:
+#   Code:
+#     agent: claude            # or codex
+#     prompt: "Do this: ${task}. Plan: ${plan}"
+#     gate: true               # every tool call goes through the step's actions rules
+#     until: npm test
+#     rounds: 3
+#     ok: tested
+#
+# The commands below are stand-ins so that the flow runs end to end without an
+# agent. Replace them with yours, for example:
+#   Plan:   run: claude -p "Plan, in short steps, how to: $ORVEX_VAR_TASK"
+#   Code:   run: claude -p "Do this: $ORVEX_VAR_TASK. Plan: $ORVEX_VAR_PLAN. Failed checks, if any: $ORVEX_FEEDBACK" --permission-mode acceptEdits
+#           until: npm test
+#   Review: run: codex exec "Review the diff on this branch"
+#
+# Code runs the agent, then `until`; while that fails the agent runs again (up
+# to `rounds`) and sees the failure in $ORVEX_FEEDBACK. `ok` names the result
+# that says whether the check passed.
+steps:
+  Plan:
+    run: echo "1. change the code  2. run the tests  ($ORVEX_VAR_TASK)"
+    capture: plan
+  Code:
+    # Fails the check on round 1 and fixes it on round 2, to show the loop.
+    run: |
+      if [ "$ORVEX_ROUND" -ge 2 ]; then echo "done: $ORVEX_VAR_TASK" >> orvex-notes.txt; fi
+    until: test -s orvex-notes.txt
+    rounds: 3
+    ok: tested
+    timeout: 30m
+  Review:
+    run: git status --short; echo "looks fine"
+    capture: review
+  Commit:
+    run: git add -A && git commit -q -m "$ORVEX_VAR_TASK"

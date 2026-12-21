@@ -2,6 +2,8 @@
 
 Đã chạy smoke test cục bộ cho Phase 5.19. Các ngưỡng tải sâu vẫn là giả thuyết kỹ thuật chờ duyệt.
 
+Xem [kiểm chứng sau PR #1](pr1-check.md) cho bài đo HTTP có ghi PostgreSQL và kiểm tra sau khi khởi động lại.
+
 ## Đo thử cục bộ
 
 Chạy ở thư mục gốc. Hai lệnh Python cần engine dev tại 127.0.0.1 cổng 8788 và tenant demo. Lệnh preview chỉ gửi định nghĩa tổng hợp, không deploy hay ghi instance.

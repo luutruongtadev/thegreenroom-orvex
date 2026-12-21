@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +30,9 @@ func Compile(r io.Reader, format string) (*ir.Plan, error) {
 }
 
 func Parse(r io.Reader, format string) (*ir.Workflow, error) {
+	return parseSource(r, format, nil)
+}
+func parseSource(r io.Reader, format string, warnings *[]string) (*ir.Workflow, error) {
 	switch strings.ToLower(format) {
 	case ".yaml", ".yml", "application/yaml", "application/x-yaml", "text/yaml":
 	case ".json", "application/json":
@@ -41,6 +45,9 @@ func Parse(r io.Reader, format string) (*ir.Workflow, error) {
 		}
 		r = bytes.NewReader(data)
 	default:
+		if warnings != nil {
+			return bpmn.ParseForVerify(r, warnings)
+		}
 		return bpmn.Parse(r)
 	}
 	return parseNative(r)
@@ -141,10 +148,10 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "inclusive": "inclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions", "budget")
 	if err != nil {
 		return err
 	}
@@ -242,6 +249,55 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 			step.Rules = append(step.Rules, rule)
 		}
 	}
+	if v := f["actions"]; v != nil {
+		if step.Kind != "serviceTask" || v.Kind != yaml.SequenceNode || len(v.Content) == 0 {
+			return fmt.Errorf("actions require a job and a nonempty list")
+		}
+		for i, item := range v.Content {
+			a, err := mapping(item, "action", "tool", "args", "when", "decision", "candidateGroups", "candidateUsers")
+			if err != nil {
+				return err
+			}
+			if !isString(a["tool"]) || !isString(a["decision"]) {
+				return fmt.Errorf("action %d requires tool and decision", i)
+			}
+			rule := ir.ActionRule{Tool: a["tool"].Value, Decision: a["decision"].Value}
+			if x := a["args"]; x != nil {
+				if rule.Args, err = declarations(x); err != nil {
+					return fmt.Errorf("action %d: %w", i, err)
+				}
+			}
+			if x := a["when"]; x != nil {
+				if !isString(x) {
+					return fmt.Errorf("action %d: invalid when", i)
+				}
+				rule.When = &expression.Expression{Language: lang, Source: x.Value, Line: x.Line, Column: x.Column}
+			}
+			for key, dst := range map[string]*[]string{"candidateGroups": &rule.CandidateGroups, "candidateUsers": &rule.CandidateUsers} {
+				x := a[key]
+				if x == nil {
+					continue
+				}
+				if x.Kind != yaml.SequenceNode || len(x.Content) == 0 {
+					return fmt.Errorf("action %d: %s must be a nonempty list", i, key)
+				}
+				for _, c := range x.Content {
+					if !isString(c) {
+						return fmt.Errorf("action %d: invalid %s entry", i, key)
+					}
+					*dst = append(*dst, c.Value)
+				}
+			}
+			step.Actions = append(step.Actions, rule)
+		}
+	}
+	if v := f["budget"]; v != nil {
+		b, err := budget(v)
+		if err != nil {
+			return err
+		}
+		step.Budget = b
+	}
 	g.Nodes = append(g.Nodes, step)
 	// timeout becomes an interrupting boundary timer named <step>.timeout.
 	if v := f["timeout"]; v != nil {
@@ -271,8 +327,9 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		g.Edges = append(g.Edges, ir.Edge{ID: b + ".next", Source: b, Target: t["next"].Value})
 	}
 	if routes := f["routes"]; routes != nil {
-		if step.Kind != "exclusiveGateway" || f["next"] != nil || f["when"] != nil || routes.Kind != yaml.SequenceNode || len(routes.Content) < 2 {
-			return fmt.Errorf("choice requires at least two routes and no next/when")
+		inclusive := step.Kind == "inclusiveGateway"
+		if step.Kind != "exclusiveGateway" && !inclusive || f["next"] != nil || f["when"] != nil || routes.Kind != yaml.SequenceNode || len(routes.Content) < 2 {
+			return fmt.Errorf("choice and inclusive require at least two routes and no next/when")
 		}
 		for i, item := range routes.Content {
 			route, err := mapping(item, "route", "when", "next")
@@ -283,7 +340,10 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 				return fmt.Errorf("route %d requires next", i)
 			}
 			e := ir.Edge{ID: fmt.Sprintf("%s.routes[%d]", id, i), Source: id, Target: route["next"].Value}
-			if i == len(routes.Content)-1 {
+			// The last route of a choice is its default. An inclusive
+			// gateway takes every route whose condition holds; a last
+			// route without one is taken when no other is.
+			if i == len(routes.Content)-1 && (!inclusive || route["when"] == nil) {
 				if route["when"] != nil {
 					return fmt.Errorf("last route must be unconditional")
 				}
@@ -350,7 +410,14 @@ func declarations(n *yaml.Node) (map[string]string, error) {
 // ParseWith parses a workflow and links the decisions it calls from the
 // given DMN documents. types adds declarations made outside the workflow.
 func ParseWith(r io.Reader, format string, decisions []string, types map[string]string) (*ir.Workflow, error) {
-	g, err := Parse(r, format)
+	return parseLinked(r, format, decisions, types, nil)
+}
+
+func ParseForVerify(r io.Reader, format string, decisions []string, types map[string]string, warnings *[]string) (*ir.Workflow, error) {
+	return parseLinked(r, format, decisions, types, warnings)
+}
+func parseLinked(r io.Reader, format string, decisions []string, types map[string]string, warnings *[]string) (*ir.Workflow, error) {
+	g, err := parseSource(r, format, warnings)
 	if err != nil {
 		return nil, err
 	}
@@ -427,4 +494,45 @@ func Link(g *ir.Workflow, sources []string, types map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// budget reads {tokens, cost, toolCalls, seconds}. cost is in whole units
+// of the account currency and may have decimals.
+func budget(n *yaml.Node) (*ir.Budget, error) {
+	m, err := mapping(n, "budget", "tokens", "cost", "toolCalls", "seconds")
+	if err != nil {
+		return nil, err
+	}
+	if len(m) == 0 {
+		return nil, fmt.Errorf("budget needs at least one of tokens, cost, toolCalls, seconds")
+	}
+	whole := func(key string) (int64, error) {
+		x := m[key]
+		if x == nil {
+			return 0, nil
+		}
+		v, err := strconv.ParseInt(x.Value, 10, 64)
+		if err != nil || v <= 0 || x.Kind != yaml.ScalarNode {
+			return 0, fmt.Errorf("budget %s must be a positive whole number", key)
+		}
+		return v, nil
+	}
+	b := &ir.Budget{}
+	if b.Tokens, err = whole("tokens"); err != nil {
+		return nil, err
+	}
+	if b.ToolCalls, err = whole("toolCalls"); err != nil {
+		return nil, err
+	}
+	if b.Seconds, err = whole("seconds"); err != nil {
+		return nil, err
+	}
+	if x := m["cost"]; x != nil {
+		c, err := strconv.ParseFloat(x.Value, 64)
+		if err != nil || x.Kind != yaml.ScalarNode || c <= 0 || c > 1e9 {
+			return nil, fmt.Errorf("budget cost must be a positive number")
+		}
+		b.CostMicros = int64(math.Round(c * 1e6))
+	}
+	return b, nil
 }

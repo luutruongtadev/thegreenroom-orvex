@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -35,6 +37,7 @@ type testExpression struct {
 func modelerAPI(group *gin.RouterGroup, e *engine.Engine) {
 	g := group.Group("/modeler", role("designer"))
 	g.POST("/verify", verifyHTTP)
+	verificationRoutes(group, e)
 	g.POST("/analyze", post(func(ctx context.Context, t, _ string, in analysisRequest) (analysisResponse, error) {
 		r, err := migration.Analyze(in.Source, in.Types)
 		if err != nil {
@@ -85,4 +88,38 @@ func modelerAPI(group *gin.RouterGroup, e *engine.Engine) {
 		}
 		return program.Evaluate(ctx, vars)
 	}))
+}
+
+func verificationRoutes(group *gin.RouterGroup, e *engine.Engine) {
+	const path = "/modeler/verify/runs"
+	group.POST(path, role("designer"), post(e.SaveVerification))
+	group.POST(path+"/:id/review", role("verify-reviewer"), post(e.ReviewVerification))
+	read := group.Group(path, func(c *gin.Context) {
+		if !allowed(c, "designer") && !allowed(c, "verify-reviewer") {
+			deny(c)
+		}
+	})
+	read.GET("", func(c *gin.Context) {
+		v, err := e.VerificationHistory(c.Request.Context(), c.Param("tenant"), c.Query("name"))
+		respond(c, v, err)
+	})
+	read.GET("/:id", func(c *gin.Context) {
+		v, err := e.Verification(c.Request.Context(), c.Param("tenant"), c.Param("id"))
+		if err != nil {
+			respond(c, nil, err)
+			return
+		}
+		var report verify.Report
+		decoder := json.NewDecoder(bytes.NewReader(v.Report))
+		decoder.UseNumber()
+		if err = decoder.Decode(&report); err != nil {
+			respond(c, nil, err)
+			return
+		}
+		html, err := renderReport("Verification report", report, nil)
+		respond(c, struct {
+			engine.Verification
+			HTML string
+		}{v, html}, err)
+	})
 }

@@ -1,0 +1,11 @@
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+ xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+ xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" targetNamespace="urn:verify">
+  <process id="MultiReview" isExecutable="true" camunda:historyTimeToLive="1">
+    <startEvent id="Start"/>
+    <userTask id="Review" camunda:assignee="${reviewer}"><multiInstanceLoopCharacteristics isSequential="true" camunda:collection="reviewers" camunda:elementVariable="reviewer"/></userTask>
+    <endEvent id="Done"/>
+    <sequenceFlow id="a" sourceRef="Start" targetRef="Review"/>
+    <sequenceFlow id="b" sourceRef="Review" targetRef="Done"/>
+  </process>
+</definitions>

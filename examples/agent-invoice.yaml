@@ -1,0 +1,39 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: AgentInvoice}
+spec:
+  variables:
+    invoice: string
+    amount: int
+    booked: bool
+  start: Extract
+  steps:
+    Extract:
+      type: job
+      name: Agent books invoice
+      worker: invoice-agent
+      inputs: {invoice: invoice}
+      results: {amount: int, booked: bool}
+      outputs: {amount: amount, booked: booked}
+      # One attempt may spend at most 0.05 and make 12 tool calls. Past that
+      # the job stops with an incident and is not retried.
+      budget: {cost: 0.05, tokens: 20000, toolCalls: 12}
+      # The agent asks before each side effect. The first matching rule
+      # decides; anything not listed is denied.
+      actions:
+        - {tool: "delete_*", decision: deny}
+        - tool: post_journal_entry
+          args: {amount: int}
+          when: "args.amount > 20000000"
+          decision: approve
+          candidateGroups: [accounting]
+        - {tool: post_journal_entry, args: {amount: int}, decision: allow}
+      next: Booked
+    Booked:
+      type: choice
+      routes:
+        - {when: "booked", next: Done}
+        - {next: Review}
+    Review: {type: human, name: Accountant reviews rejected entry, candidateGroups: [accounting], next: Reviewed}
+    Done: {type: end}
+    Reviewed: {type: end}

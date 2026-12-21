@@ -2,6 +2,34 @@
 
 **Hiện tại** · [Unified Orvex Modeler 5.6](modeler.md) dùng chung frontend với [Operations](operations.md#instance-monitor). Tạm hoãn giai đoạn 6. [Phase 5.7–5.9](mapping.md) đã hỗ trợ mapping, nhánh song song có cấu trúc và form theo người phụ trách. [Phase 5.10](expression.md) thêm Smart Expression Editor. [Phase 5.11](tasks.md) thêm nhóm ứng viên, claim và chuyển người duyệt. [Phase 5.12–5.13](events.md) thêm message correlation và boundary timer. [Phase 5.14](workers.md) cho worker chạy ngoài tiến trình qua gRPC. [Phase 5.15–5.17](releases.md) thêm Verify, Migration Analyzer và quản lý phát hành. [Phase 5.18](../sdk/README.md) cung cấp client ứng dụng. [Phase 5.19](benchmark.md) có công cụ đo thử và kiểm tra trước pilot. [Giai đoạn 5.20–5.28](alpha.md) bổ sung kiểm tra độ bền, Debugger, công cụ cho developer và kết nối AI. Đã loại 5.22 khỏi phạm vi.
 
+## Verify 2.1–2.3
+
+| Mốc | Phạm vi đã triển khai | Giới hạn |
+|---|---|---|
+| 2.1 | [Đối chứng Camunda 7 và Zeebe](verify-compatibility.md), bốn trạng thái kết quả, chạy lại case tự sinh | Thử deploy 154 file, đối chứng thực thi 24 file công khai và một quy trình DMN mẫu |
+| 2.2 | [Soạn case trên Modeler](verify.md#visual-cases-and-regression), chọn điểm đầu và cuối, mock, assertion, nhập và xuất suite | Case phức tạp vẫn dùng JSON |
+| 2.3 | Tô màu thay đổi trên BPMN, liệt kê case liên quan, giải thích khoảng giá trị đổi nhánh | Giải thích tự động cho ngưỡng số nguyên đơn giản |
+
+Đã [phân loại 145 file bị chặn](verify-compatibility.md#compatibility-follow-up-on-the-145-blocked-files). 11 file chạy ngay, 18 file cần mock, 70 file còn thiếu tính năng và 46 file bị engine đối chứng từ chối trong cấu hình thử nghiệm.
+
+Không mở rộng Verify để sao chép thêm tính năng của Camunda. 70 trường hợp thiếu tính năng, gồm compensation (17 file), multi-instance (7 file) và thuộc tính Camunda (6 file), tiếp tục báo `UNSUPPORTED` kèm phần tử gây chặn. Chỉ xem xét lại một hạng mục khi quy trình thật của khách cần đến nó. Không tự động bỏ qua hành vi chưa hỗ trợ để tăng tỷ lệ PASS. Phase 6 vẫn tạm hoãn.
+
+### Backlog tương thích Camunda
+
+Đây là danh sách tham khảo, không phải kế hoạch triển khai. Số file dựa trên chẩn đoán đầu tiên trước khi thêm Multi-instance cho task. Mọi hạng mục chỉ làm khi model của khách cần.
+
+| Hạng mục | Số file | Trạng thái |
+|---|---:|---|
+| Multi-instance | 7 | Verify hỗ trợ tập con cho User Task và Service Task. Subprocess báo `UNSUPPORTED`. |
+| Compensation Event | 17 | Báo `UNSUPPORTED`. |
+| Camunda Properties | 6 | Báo `UNSUPPORTED`. |
+| Intermediate Throw Event | 4 | Báo `UNSUPPORTED`. |
+| Expression, Async và extension khác | | Báo `UNSUPPORTED`. |
+
+### Verify 2.4
+
+Đã có [Production Replay](verify.md#production-replay) từ lịch sử Orvex Engine và [cổng Verify khi phát hành production](verify.md#production-gate). Chưa nhập ca từ Camunda và chưa ẩn danh dữ liệu tự động.
+
 ## Ba sản phẩm dùng chung một lõi
 
 | Sản phẩm dự kiến | Ai dùng và để làm gì | Cách thử kinh doanh |

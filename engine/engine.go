@@ -34,6 +34,7 @@ var backfill string
 var ErrConflict = errors.New("stale revision, duplicate business key or invalid transition")
 
 type Engine struct {
+	programs programCache
 	db       *pgxpool.Pool
 	policies map[string]Policy
 	// ready is closed after each committed transition to wake long polls.
@@ -67,6 +68,10 @@ type Instance struct {
 	Correlation       string     `json:",omitempty"`
 	Deadline          *time.Time `json:",omitempty"`
 	Race              string     `json:",omitempty"`
+	// Parked is the key of the agent action a released job waits on.
+	Parked string `json:",omitempty"`
+	// Halted is the status of a wait the engine halted, see Tick.
+	Halted string `json:",omitempty"`
 	// Fired counts the firings of each non-interrupting scope event, and
 	// Spawned numbers the side paths of repeated firings.
 	Deferred []string       `json:",omitempty"`
@@ -93,6 +98,11 @@ type Command struct {
 	// Assignee is the new owner for AssignTask.
 	Lease, Reason, Step, Assignee string
 	Revision                      int64
+	// Terminal makes a failure open an incident at once, without retries.
+	// Only the engine sets it.
+	Terminal bool `json:"-"`
+	// ParkKey names the action a parked job waits for. Only the engine sets it.
+	ParkKey string `json:"-"`
 	// Buffered consumes a buffered message for a correlate transition.
 	Buffered int64 `json:"-"`
 	Output   map[string]any
@@ -137,6 +147,16 @@ func Open(ctx context.Context, url string) (*Engine, error) {
 	return &Engine{db: db}, nil
 }
 func (e *Engine) Close() { e.db.Close() }
+
+// actionRules returns the agent action rules of the definition as canonical
+// JSON, "{}" when it has none.
+func (d Definition) actionRules() (string, error) {
+	p, err := d.program()
+	if err != nil {
+		return "", err
+	}
+	return p.ActionRules(), nil
+}
 
 func (d Definition) program() (verify.Program, error) {
 	types := map[string]string{"now": "int"}
@@ -242,6 +262,23 @@ func (e *Engine) History(ctx context.Context, tenant, id string) ([]Instance, er
 }
 
 func (e *Engine) Start(ctx context.Context, tenant string, r StartRequest) (Instance, error) {
+	return e.start(ctx, tenant, r, "", "")
+}
+
+// StartOnce returns the original instance ID on an identical retried command.
+func (e *Engine) StartOnce(ctx context.Context, tenant, requestKey string, r StartRequest) (string, error) {
+	if len(requestKey) == 0 || len(requestKey) > 256 || r.Version <= 0 {
+		return "", fmt.Errorf("request key and pinned version required")
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return "", err
+	}
+	i, err := e.start(ctx, tenant, r, requestKey, fmt.Sprintf("%x", sha256.Sum256(raw)))
+	return i.ID, err
+}
+
+func (e *Engine) start(ctx context.Context, tenant string, r StartRequest, requestKey, digest string) (Instance, error) {
 	if r.BusinessKey == "" {
 		return Instance{}, fmt.Errorf("businessKey required")
 	}
@@ -250,7 +287,7 @@ func (e *Engine) Start(ctx context.Context, tenant string, r StartRequest) (Inst
 		return Instance{}, err
 	}
 	i := Instance{Deployment: r.Deployment, ID: hex.EncodeToString(key), BusinessKey: r.BusinessKey, Variables: map[string]any{}}
-	return e.change(ctx, tenant, i, "start", Command{Output: r.Variables})
+	return e.transition(ctx, tenant, i, "start", Command{Output: r.Variables}, requestKey, digest)
 }
 func (e *Engine) Complete(ctx context.Context, tenant, id string, c Command) (Instance, error) {
 	return e.change(ctx, tenant, Instance{ID: id}, "complete", c)
@@ -277,9 +314,29 @@ func (e *Engine) Cancel(ctx context.Context, tenant, id string, revision int64) 
 }
 
 func (e *Engine) change(ctx context.Context, tenant string, i Instance, action string, c Command) (Instance, error) {
+	return e.transition(ctx, tenant, i, action, c, "", "")
+}
+
+func (e *Engine) transition(ctx context.Context, tenant string, i Instance, action string, c Command, requestKey, digest string) (Instance, error) {
 	ctx, span := otel.Tracer("orvex").Start(ctx, "engine."+action)
 	defer span.End()
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
+		if requestKey != "" {
+			inserted, err := tx.Exec(ctx, "INSERT INTO orvex_start_receipts(tenant,request_key,digest,instance_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", tenant, requestKey, digest, i.ID)
+			if err != nil {
+				return err
+			}
+			if inserted.RowsAffected() == 0 {
+				var original string
+				if err := tx.QueryRow(ctx, "SELECT digest,instance_id FROM orvex_start_receipts WHERE tenant=$1 AND request_key=$2", tenant, requestKey).Scan(&original, &i.ID); err != nil {
+					return err
+				}
+				if original != digest {
+					return ErrConflict
+				}
+				return gate(ctx, tx, tenant, "receipt")
+			}
+		}
 		if err := gate(ctx, tx, tenant, action); err != nil {
 			return err
 		}
@@ -317,7 +374,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		i.Actor, _ = ctx.Value(actorKey{}).(string)
 		i.Action = action
 		i.At = now
-		if action == "expire" || action == "fail" || (action == "complete" && i.Status == "job") {
+		if action == "expire" || action == "fail" || action == "park" || (action == "complete" && i.Status == "job") {
 			if i.Status != "job" {
 				return ErrConflict
 			}
@@ -366,15 +423,44 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 				i.Status = "retry"
 				i.Due = &due
 			}
+			if c.Terminal {
+				i.Status, i.Due = "incident", nil
+			}
+		case "park":
+			// Release the job until a person decides the action it asked
+			// about. Failures do not count: nothing went wrong.
+			var status string
+			err := tx.QueryRow(ctx, "SELECT status FROM orvex_actions WHERE tenant=$1 AND id=$2 AND step=$3 AND key=$4 FOR SHARE", tenant, i.ID, i.Step, c.ParkKey).Scan(&status)
+			if err != nil {
+				return err
+			}
+			if status != ActionPending {
+				return fmt.Errorf("%w: the action was decided meanwhile", ErrConflict)
+			}
+			due := now.Add(parkLimit)
+			i.Status, i.Due, i.Parked = "retry", &due, c.ParkKey
+		case "unpark":
+			if i.Status != "retry" || i.Parked == "" {
+				return ErrConflict
+			}
+			i.Status, i.Due, i.Parked = "job", nil, ""
 		case "claim", "unclaim", "assign":
 			if err := i.reassign(ctx, action, c.Assignee); err != nil {
 				return err
 			}
+		case "halt":
+			if i.Status == "incident" || i.Status == "human" || i.Status == "message" {
+				return ErrConflict
+			}
+			i.Halted, i.Status, i.Failure = i.Status, "incident", c.Reason
 		case "resolve":
 			if i.Status != "incident" {
 				return ErrConflict
 			}
 			i.Status = "job"
+			if i.Halted != "" {
+				i.Status, i.Halted = i.Halted, ""
+			}
 			i.Failures = 0
 			i.Failure = ""
 		case "cancel":
@@ -394,7 +480,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 		default:
 			if action == "wake" && i.Status == "retry" && i.Due != nil && !now.Before(*i.Due) {
 				i.Status = "job"
-				i.Due = nil
+				i.Due, i.Parked = nil, ""
 				break
 			}
 			var d Definition
@@ -408,17 +494,17 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 			if action == "timeout" && (i.Deadline == nil || now.Before(*i.Deadline)) {
 				return ErrConflict
 			}
+			p, err := e.programs.get(d)
+			if err != nil {
+				return err
+			}
 			if policy, ok := e.policies[tenant]; ok && action == "start" {
-				p, err := d.program()
-				if err != nil {
-					return err
-				}
 				if err = policy.check(p); err != nil {
 					return err
 				}
 			}
 			moved = true
-			if err := i.advance(ctx, d, c.Output, now); err != nil {
+			if err := i.advanceProgram(ctx, p, c.Output, now); err != nil {
 				return err
 			}
 		}

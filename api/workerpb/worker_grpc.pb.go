@@ -22,10 +22,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Worker_ActivateJobs_FullMethodName = "/orvex.worker.v1.Worker/ActivateJobs"
-	Worker_Heartbeat_FullMethodName    = "/orvex.worker.v1.Worker/Heartbeat"
-	Worker_CompleteJob_FullMethodName  = "/orvex.worker.v1.Worker/CompleteJob"
-	Worker_FailJob_FullMethodName      = "/orvex.worker.v1.Worker/FailJob"
+	Worker_ActivateJobs_FullMethodName   = "/orvex.worker.v1.Worker/ActivateJobs"
+	Worker_Heartbeat_FullMethodName      = "/orvex.worker.v1.Worker/Heartbeat"
+	Worker_CompleteJob_FullMethodName    = "/orvex.worker.v1.Worker/CompleteJob"
+	Worker_FailJob_FullMethodName        = "/orvex.worker.v1.Worker/FailJob"
+	Worker_ReportActivity_FullMethodName = "/orvex.worker.v1.Worker/ReportActivity"
+	Worker_RequestAction_FullMethodName  = "/orvex.worker.v1.Worker/RequestAction"
+	Worker_WaitAction_FullMethodName     = "/orvex.worker.v1.Worker/WaitAction"
+	Worker_ParkJob_FullMethodName        = "/orvex.worker.v1.Worker/ParkJob"
 )
 
 // WorkerClient is the client API for Worker service.
@@ -48,6 +52,27 @@ type WorkerClient interface {
 	// FailJob records a failure. The engine retries with backoff, then opens
 	// an incident once the retries are spent.
 	FailJob(ctx context.Context, in *FailJobRequest, opts ...grpc.CallOption) (*JobResult, error)
+	// ReportActivity records what an agent did during the job: model calls,
+	// tool calls, file and memory access, subagents. Report an activity when
+	// it starts and again under the same id when it ends. It does not renew
+	// the lease; ABORTED means the lease is lost.
+	ReportActivity(ctx context.Context, in *ReportActivityRequest, opts ...grpc.CallOption) (*ReportActivityResponse, error)
+	// RequestAction asks whether the agent may call a tool, under the action
+	// rules of the job's step. The status is allowed, denied or pending; a
+	// pending action waits for a person in the Inbox. Asking again with the
+	// same key, tool and args returns the same decision, also after a retry.
+	RequestAction(ctx context.Context, in *RequestActionRequest, opts ...grpc.CallOption) (*ActionResult, error)
+	// WaitAction returns when a pending action is approved or rejected, or
+	// after wait_seconds (at most 30) with the action still pending. Keep
+	// heartbeating the job while waiting.
+	WaitAction(ctx context.Context, in *WaitActionRequest, opts ...grpc.CallOption) (*ActionResult, error)
+	// ParkJob releases the job of an agent whose action is still pending, so
+	// no worker is held while people decide. The lease ends, the attempt is
+	// not a failure, and the job becomes claimable again once the action is
+	// decided; the agent then runs afresh and finds its decision under the
+	// same key. ABORTED means the action was decided meanwhile (call
+	// WaitAction) or the lease is lost. Stop the work after a successful call.
+	ParkJob(ctx context.Context, in *ParkJobRequest, opts ...grpc.CallOption) (*ParkJobResponse, error)
 }
 
 type workerClient struct {
@@ -98,6 +123,46 @@ func (c *workerClient) FailJob(ctx context.Context, in *FailJobRequest, opts ...
 	return out, nil
 }
 
+func (c *workerClient) ReportActivity(ctx context.Context, in *ReportActivityRequest, opts ...grpc.CallOption) (*ReportActivityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReportActivityResponse)
+	err := c.cc.Invoke(ctx, Worker_ReportActivity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workerClient) RequestAction(ctx context.Context, in *RequestActionRequest, opts ...grpc.CallOption) (*ActionResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ActionResult)
+	err := c.cc.Invoke(ctx, Worker_RequestAction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workerClient) WaitAction(ctx context.Context, in *WaitActionRequest, opts ...grpc.CallOption) (*ActionResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ActionResult)
+	err := c.cc.Invoke(ctx, Worker_WaitAction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workerClient) ParkJob(ctx context.Context, in *ParkJobRequest, opts ...grpc.CallOption) (*ParkJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ParkJobResponse)
+	err := c.cc.Invoke(ctx, Worker_ParkJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkerServer is the server API for Worker service.
 // All implementations must embed UnimplementedWorkerServer
 // for forward compatibility.
@@ -118,6 +183,27 @@ type WorkerServer interface {
 	// FailJob records a failure. The engine retries with backoff, then opens
 	// an incident once the retries are spent.
 	FailJob(context.Context, *FailJobRequest) (*JobResult, error)
+	// ReportActivity records what an agent did during the job: model calls,
+	// tool calls, file and memory access, subagents. Report an activity when
+	// it starts and again under the same id when it ends. It does not renew
+	// the lease; ABORTED means the lease is lost.
+	ReportActivity(context.Context, *ReportActivityRequest) (*ReportActivityResponse, error)
+	// RequestAction asks whether the agent may call a tool, under the action
+	// rules of the job's step. The status is allowed, denied or pending; a
+	// pending action waits for a person in the Inbox. Asking again with the
+	// same key, tool and args returns the same decision, also after a retry.
+	RequestAction(context.Context, *RequestActionRequest) (*ActionResult, error)
+	// WaitAction returns when a pending action is approved or rejected, or
+	// after wait_seconds (at most 30) with the action still pending. Keep
+	// heartbeating the job while waiting.
+	WaitAction(context.Context, *WaitActionRequest) (*ActionResult, error)
+	// ParkJob releases the job of an agent whose action is still pending, so
+	// no worker is held while people decide. The lease ends, the attempt is
+	// not a failure, and the job becomes claimable again once the action is
+	// decided; the agent then runs afresh and finds its decision under the
+	// same key. ABORTED means the action was decided meanwhile (call
+	// WaitAction) or the lease is lost. Stop the work after a successful call.
+	ParkJob(context.Context, *ParkJobRequest) (*ParkJobResponse, error)
 	mustEmbedUnimplementedWorkerServer()
 }
 
@@ -139,6 +225,18 @@ func (UnimplementedWorkerServer) CompleteJob(context.Context, *CompleteJobReques
 }
 func (UnimplementedWorkerServer) FailJob(context.Context, *FailJobRequest) (*JobResult, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FailJob not implemented")
+}
+func (UnimplementedWorkerServer) ReportActivity(context.Context, *ReportActivityRequest) (*ReportActivityResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReportActivity not implemented")
+}
+func (UnimplementedWorkerServer) RequestAction(context.Context, *RequestActionRequest) (*ActionResult, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RequestAction not implemented")
+}
+func (UnimplementedWorkerServer) WaitAction(context.Context, *WaitActionRequest) (*ActionResult, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method WaitAction not implemented")
+}
+func (UnimplementedWorkerServer) ParkJob(context.Context, *ParkJobRequest) (*ParkJobResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ParkJob not implemented")
 }
 func (UnimplementedWorkerServer) mustEmbedUnimplementedWorkerServer() {}
 func (UnimplementedWorkerServer) testEmbeddedByValue()                {}
@@ -233,6 +331,78 @@ func _Worker_FailJob_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Worker_ReportActivity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReportActivityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServer).ReportActivity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Worker_ReportActivity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServer).ReportActivity(ctx, req.(*ReportActivityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Worker_RequestAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestActionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServer).RequestAction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Worker_RequestAction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServer).RequestAction(ctx, req.(*RequestActionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Worker_WaitAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WaitActionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServer).WaitAction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Worker_WaitAction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServer).WaitAction(ctx, req.(*WaitActionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Worker_ParkJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ParkJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServer).ParkJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Worker_ParkJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServer).ParkJob(ctx, req.(*ParkJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Worker_ServiceDesc is the grpc.ServiceDesc for Worker service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -255,6 +425,22 @@ var Worker_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FailJob",
 			Handler:    _Worker_FailJob_Handler,
+		},
+		{
+			MethodName: "ReportActivity",
+			Handler:    _Worker_ReportActivity_Handler,
+		},
+		{
+			MethodName: "RequestAction",
+			Handler:    _Worker_RequestAction_Handler,
+		},
+		{
+			MethodName: "WaitAction",
+			Handler:    _Worker_WaitAction_Handler,
+		},
+		{
+			MethodName: "ParkJob",
+			Handler:    _Worker_ParkJob_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

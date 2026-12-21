@@ -1,0 +1,16 @@
+apiVersion: orvex/v1
+kind: Workflow
+metadata: {id: Session}
+spec:
+  expressionLanguage: cel
+  start: Code
+  steps:
+    Code:
+      type: job
+      worker: claude-session
+      actions:
+        - {tool: Bash, args: {command: string}, when: 'args.command.startsWith("rm ")', decision: deny}
+        - {tool: Bash, args: {command: string}, when: 'args.command.startsWith("git push")', decision: approve, candidateGroups: [me]}
+        - {tool: "*", decision: allow}
+      next: Done
+    Done: {type: end}

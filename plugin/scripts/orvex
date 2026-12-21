@@ -1,0 +1,204 @@
+#!/bin/sh
+# Both MCP and hooks resolve the same pinned binary. Keep stdout for JSON-RPC.
+set -eu
+umask 077
+# Git for Windows supplies its own /bin/sh, even if bash on PATH is WSL.
+# Git runs shell aliases at the worktree root and exports its own GIT_DIR.
+if [ "${1:-}" = --git-launch ]; then
+  shift
+  if [ -n "${GIT_PREFIX:-}" ]; then cd "./$GIT_PREFIX" || exit 2; fi
+  unset GIT_DIR GIT_PREFIX GIT_WORK_TREE GIT_CONFIG_PARAMETERS GIT_EXEC_PATH GIT_PAGER
+  if [ -x /usr/bin/cygpath.exe ]; then
+    PATH="/usr/bin:/mingw64/bin:$PATH"
+    export PATH
+  fi
+fi
+root=${CLAUDE_PLUGIN_ROOT:?Missing Claude plugin root}
+# Never migrate an application's database merely because its editor opened.
+unset DATABASE_URL
+if [ -n "${ORVEX_PLUGIN_DATABASE_URL:-}" ]; then
+  export DATABASE_URL="$ORVEX_PLUGIN_DATABASE_URL"
+fi
+unset ORVEX_PLUGIN_DATABASE_URL
+fail() { echo "Orvex: $*" >&2; exit 2; }
+bundled=
+if [ -x "$root/scripts/orvex.exe" ]; then
+  bundled="$root/scripts/orvex.exe"
+elif [ -x "$root/scripts/orvex-native" ]; then
+  bundled="$root/scripts/orvex-native"
+fi
+# Castwork also runs on Node.js, for machines whose policy blocks the native
+# binary: the castwork plugin carries NODE_SHA256SUMS (or, unzipped, the
+# files themselves). CASTWORK_RUNTIME, or the plugin's RUNTIME file, says
+# which: auto (the native binary when it runs here), native or node.
+castnode=
+if [ "${1:-}" = cast ] && { [ -f "$root/NODE_SHA256SUMS" ] || [ -d "$root/scripts/castwork-node" ]; }; then
+  castnode=${CASTWORK_RUNTIME:-}
+  if [ -z "$castnode" ] && [ -f "$root/RUNTIME" ]; then castnode=$(cat "$root/RUNTIME"); fi
+  case "${castnode:=auto}" in
+    auto|node) ;;
+    native) castnode= ;;
+    *) fail "CASTWORK_RUNTIME is auto, native or node." ;;
+  esac
+fi
+if [ -n "$bundled" ] && [ -z "$castnode" ]; then
+  exec "$bundled" "$@"
+fi
+cpu=$(uname -m)
+suffix=
+case "$(uname -s)" in
+  Darwin) os=darwin ;;
+  Linux) os=linux ;;
+  MINGW*|MSYS*)
+    os=windows
+    suffix=.exe
+    cpu=${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-$cpu}}
+    if command -v cygpath >/dev/null; then root=$(cygpath -u "$root"); fi
+    # MSYS turns modes into Windows ACLs. When it maps the file owner to
+    # another SID (an Administrators default owner, Microsoft or Entra
+    # accounts), a private mode locks this shell out of its own cache.
+    umask 022
+    ;;
+  *) fail "Requires macOS, Linux or Git Bash on Windows." ;;
+esac
+case "$cpu" in
+  x86_64|amd64|AMD64) arch=amd64 ;;
+  arm64|aarch64|ARM64) arch=arm64 ;;
+  *) fail "Requires an amd64 or arm64 CPU." ;;
+esac
+version=$(cat "$root/BINARY_VERSION")
+case "$version" in
+  ''|*[!0-9.]*) fail "Invalid binary version." ;;
+esac
+asset=orvex-$os-$arch
+expected=$(awk -v file="$asset" '$2==file {print $1}' "$root/SHA256SUMS")
+[ "${#expected}" = 64 ] || fail "Missing checksum for $asset."
+dir="${CLAUDE_PLUGIN_DATA:-${HOME:?}/.orvex/plugin}/bin/$version"
+if [ "$os" = windows ] && command -v cygpath >/dev/null; then dir=$(cygpath -u "$dir"); fi
+bin="$dir/$asset$suffix"
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash=$(sha256sum < "$1") || return 1
+  else
+    hash=$(shasum -a 256 < "$1") || return 1
+  fi
+  echo "${hash%% *}"
+}
+valid() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  [ "$(sha256 "$1")" = "$expected" ]
+}
+
+# Give the cache the ACL Windows would: inherited from the profile folder.
+reset_acl() {
+  if [ "$os" = windows ] && command -v icacls >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset /T /Q >/dev/null 2>&1 || true
+  fi
+}
+
+install_native() (
+  mkdir -p "$dir" || exit 1
+  reset_acl "$dir"
+  if [ "$os" = windows ]; then
+    # mktemp -d always creates mode 700.
+    tmp="$dir/.install.$$"
+    rm -rf "$tmp" && mkdir "$tmp" || exit 1
+  else
+    tmp=$(mktemp -d "$dir/.install.XXXXXX") || exit 1
+  fi
+  lock="$dir/.lock"
+  cleanup() {
+    if [ -f "$lock" ] && [ "$(cat "$lock")" = "$$" ]; then rm -f "$lock"; fi
+    rm -f "$tmp/pid" "$tmp/download.gz" "$tmp/native$suffix"
+    rmdir "$tmp"
+  }
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  echo "$$" > "$tmp/pid"
+  n=0
+  until ln "$tmp/pid" "$lock" 2>/dev/null; do
+    if valid "$bin"; then exit 0; fi
+    owner=$(cat "$lock" 2>/dev/null || true)
+    case "$owner" in
+      ''|*[!0-9]*) ;;
+      *) if ! kill -0 "$owner" 2>/dev/null; then rm -f "$lock"; fi ;;
+    esac
+    n=$((n+1))
+    [ "$n" -lt 35 ] || exit 1
+    sleep 1
+  done
+  if valid "$bin"; then exit 0; fi
+  url="https://github.com/luutruongtadev/thegreenroom-orvex/releases/download/orvex-v$version/$asset.gz"
+  echo "Orvex: downloading $asset v$version" >&2
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 60 --retry 2 -o "$tmp/download.gz" "$url" || exit 1
+  gzip -dc "$tmp/download.gz" > "$tmp/native$suffix" || exit 1
+  valid "$tmp/native$suffix" || fail "SHA-256 mismatch for $asset. Refusing to execute."
+  mode=700
+  if [ "$os" = windows ]; then mode=755; fi
+  chmod "$mode" "$tmp/native$suffix" || exit 1
+  mv -f "$tmp/native$suffix" "$bin" || exit 1
+  reset_acl "$bin"
+)
+
+# Castwork for Node.js: castwork.mjs, sandbox.mjs and castwork.wasm, each
+# checked against NODE_SHA256SUMS before node runs them.
+node_dir="$dir/castwork-node"
+node_valid() {
+  [ -f "$root/NODE_SHA256SUMS" ] && [ -d "$1" ] || return 1
+  while read -r sum file; do
+    [ -n "$file" ] || continue
+    [ -f "$1/$file" ] && [ ! -L "$1/$file" ] || return 1
+    [ "$(sha256 "$1/$file")" = "$sum" ] || return 1
+  done < "$root/NODE_SHA256SUMS"
+}
+install_node() (
+  mkdir -p "$dir" || exit 1
+  reset_acl "$dir"
+  tmp="$dir/.node.$$"
+  rm -rf "$tmp" && mkdir "$tmp" || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 1' HUP INT TERM
+  url="https://github.com/luutruongtadev/thegreenroom-orvex/releases/download/orvex-v$version/castwork-node-$version.tgz"
+  echo "Orvex: downloading Castwork for Node.js v$version" >&2
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 120 --retry 2 -o "$tmp/node.tgz" "$url" || exit 1
+  (cd "$tmp" && gzip -dc node.tgz | tar -xf -) || exit 1
+  node_valid "$tmp/package/dist" || fail "SHA-256 mismatch for Castwork for Node.js. Refusing to run it."
+  if node_valid "$node_dir"; then exit 0; fi
+  rm -rf "$node_dir"
+  mv "$tmp/package/dist" "$node_dir" || exit 1
+  reset_acl "$node_dir"
+)
+run_node() {
+  command -v node >/dev/null 2>&1 || fail "Castwork for Node.js needs Node.js 22.16 or later on PATH."
+  nd="$root/scripts/castwork-node"
+  if ! node_valid "$nd"; then
+    nd=$node_dir
+    node_valid "$nd" || install_node || fail "Install of Castwork for Node.js failed. Check network, curl, tar and SHA-256 tools, then reconnect MCP."
+  fi
+  script="$nd/castwork.mjs"
+  if [ "$os" = windows ] && command -v cygpath >/dev/null; then script=$(cygpath -w "$script"); fi
+  exec node "$script" "$@"
+}
+if [ -n "$castnode" ]; then
+  if [ "$castnode" = node ]; then run_node "$@"; fi
+  native=$bundled
+  if [ -z "$native" ] && { valid "$bin" || install_native; }; then native=$bin; fi
+  # A binary that policy blocks fails to start: try it before serving MCP.
+  if [ -n "$native" ] && "$native" version >/dev/null 2>&1; then exec "$native" "$@"; fi
+  echo "Orvex: the native binary cannot run on this machine; using Castwork for Node.js." >&2
+  run_node "$@"
+fi
+
+if ! valid "$bin"; then
+  # Only MCP downloads. A failed first install must not block unrelated tools.
+  if [ "${1:-}" = dev ] && [ "${2:-}" = hook ]; then
+    for binding in "${ORVEX_HOME:-$HOME/.orvex}"/sessions/????????????????????????????????????????????????????????????????; do
+      if [ -e "$binding" ]; then fail "Unavailable during a claimed step. Reconnect MCP."; fi
+    done
+    printf '{}\n'
+    exit 0
+  fi
+  install_native || fail "Install failed. Check network, curl, gzip and SHA-256 tools, then reconnect MCP."
+fi
+[ -x "$bin" ] || fail "Cache is not executable. Check filesystem permissions."
+exec "$bin" "$@"
