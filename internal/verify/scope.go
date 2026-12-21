@@ -205,6 +205,12 @@ func merge(a, b []string) []string {
 // written mirrors Program.Output: explicit outputs write their targets and
 // otherwise every declared result is copied to the same process variable.
 func written(s *ir.Step, schema map[string]string) map[string]string {
+	if mi := s.MultiInstance; mi != nil {
+		if mi.OutputCollection == "" {
+			return nil
+		}
+		return map[string]string{mi.OutputCollection: "array"}
+	}
 	results := s.Results
 	if s.Form != nil {
 		results = s.Form

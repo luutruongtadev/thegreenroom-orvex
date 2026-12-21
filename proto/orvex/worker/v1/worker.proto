@@ -25,6 +25,10 @@ service Worker {
   // FailJob records a failure. The engine retries with backoff, then opens
   // an incident once the retries are spent.
   rpc FailJob(FailJobRequest) returns (JobResult);
+  // ThrowError ends the job with a BPMN error: a business outcome the model
+  // handles with an error event, such as a refused card. It is not retried.
+  // Without an event for the code the job becomes an incident.
+  rpc ThrowError(ThrowErrorRequest) returns (JobResult);
   // ReportActivity records what an agent did during the job: model calls,
   // tool calls, file and memory access, subagents. Report an activity when
   // it starts and again under the same id when it ends. It does not renew
@@ -112,6 +116,16 @@ message FailJobRequest {
   JobKey job = 1;
   // Shown to operators. Leave out secrets and personal data.
   string reason = 2;
+}
+
+message ThrowErrorRequest {
+  JobKey job = 1;
+  // The error code the model catches, up to 256 bytes.
+  string code = 2;
+  // Shown to operators and readable by the error event.
+  string message = 3;
+  // Variables the error event may keep.
+  google.protobuf.Struct output = 4;
 }
 
 message JobResult {

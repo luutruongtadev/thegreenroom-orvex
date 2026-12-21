@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
@@ -92,6 +93,7 @@ func (i *Instance) summary() {
 }
 func (i Instance) syncWaits(ctx context.Context, tx pgx.Tx, t string) error {
 	if i.Status == "cancelled" {
+		// Also when an error ended the instance, see abort.
 		_, err := tx.Exec(ctx, "DELETE FROM orvex_waits WHERE tenant=$1 AND id=$2", t, i.ID)
 		return err
 	}
@@ -171,8 +173,12 @@ func (i *Instance) reachable(p verify.Program, token string) bool {
 	target, suf := base(token), suffix(token)
 	var queue []string
 	for _, w := range i.Waits {
-		if w.Scope == "" && suffix(w.Step) == suf {
-			queue = append(queue, base(w.Step))
+		step := w.Step
+		if body, _, ok := repeated(step); ok {
+			step = body
+		}
+		if w.Scope == "" && suffix(step) == suf {
+			queue = append(queue, base(step))
 		}
 	}
 	for _, d := range i.Deferred {
@@ -225,6 +231,10 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 	// open subscribes to the events of a scope as it is entered.
 	open := func(scope, suf string, local map[string]any) error {
 		for _, e := range p.Events(scope) {
+			if e.Kind == "boundaryError" {
+				i.Catching = append(i.Catching, e.ID+suf)
+				continue
+			}
 			w, err := newWait(p, e, local, now, i.Revision+1)
 			if err != nil {
 				return err
@@ -241,12 +251,50 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 	// leave ends the subscriptions of one entry of a scope.
 	leave := func(scope string) {
 		i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool { return w.Scope == scope })
+		i.Catching = slices.DeleteFunc(i.Catching, func(c string) bool { return p.EventScope(base(c))+suffix(c) == scope })
 		// Entering the scope again, as a loop does, starts its events afresh.
 		for k := range i.Fired {
 			if under(k, suffix(scope)) && p.EventScope(base(k)) == base(scope) {
 				delete(i.Fired, k)
 			}
 		}
+	}
+	// interrupt ends everything still running in one entry of the scope an
+	// event is attached to. A boundary event ends the scope with its other
+	// events; an event subprocess runs inside the scope, whose boundary
+	// events still apply until it completes.
+	interrupt := func(event, suf string) {
+		scope, trigger := p.EventScope(event), p.Trigger(event)
+		inside := func(token string) bool { return within(token, scope, suf) }
+		i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool {
+			return inside(w.Step) || !trigger && w.Scope == scope+suf
+		})
+		i.Catching = slices.DeleteFunc(i.Catching, func(c string) bool {
+			return inside(c) || !trigger && p.EventScope(base(c)) == scope && suffix(c) == suf
+		})
+		i.Deferred = slices.DeleteFunc(i.Deferred, inside)
+		queue = slices.DeleteFunc(queue, inside)
+		maps.DeleteFunc(i.Arrivals, func(token string, _ int) bool { return inside(token) })
+		maps.DeleteFunc(i.Repeats, func(token string, _ *Repeat) bool { return inside(token) })
+	}
+	// raise hands an error thrown at token to the event that catches it.
+	raise := func(token string) error {
+		catcher := i.catcher(p, token, i.Raised.Code)
+		if catcher == "" {
+			return errUncaught
+		}
+		e, suf := p.Step(base(catcher)), suffix(catcher)
+		interrupt(e.ID, suf)
+		i.Path = append(i.Path, e.ID)
+		if i.Action != "replay" {
+			values := verify.ErrorValues(i.Raised.Code, i.Raised.Message, i.Raised.Output)
+			if i.Variables, err = p.Commit(e, i.Variables, p.Raised(e.ID, values), i.Branches); err != nil {
+				return fmt.Errorf("%s: %w", e.ID, err)
+			}
+		}
+		i.Raised.Output = nil
+		queue = append(queue, tokens(e.Next, suf)...)
+		return nil
 	}
 	if i.Revision == 0 {
 		i.Variables, err = verify.Values(output, p.Types)
@@ -267,7 +315,28 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 			i.Decisions = append(i.Decisions, p.Route(base(i.Race), s.ID))
 			i.Race = ""
 		}
-		if i.Action == "timeout" {
+		if i.Action == "throw" || i.Raised != nil {
+			queue = nil
+			if err := raise(i.Step); errors.Is(err, errUncaught) {
+				return i.uncaught()
+			} else if err != nil {
+				return err
+			}
+		} else if body, k, ok := repeated(i.Step); ok && s.MultiInstance != nil {
+			// One run of a repeated task ended: start the next, or go on.
+			queue = nil
+			done, err := i.repeatDone(ctx, p, s, body, k, output, now)
+			if err != nil {
+				return err
+			}
+			if done {
+				suf = suffix(body)
+				queue = tokens(s.Next, suf)
+				if ts := p.TaskScope(s.ID); ts != "" {
+					leave(ts + suf)
+				}
+			}
+		} else if i.Action == "timeout" {
 			// The boundary timer interrupts the step without its output.
 			b := p.Step(s.Boundary)
 			if b == nil {
@@ -286,20 +355,10 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 		} else if scope := p.EventScope(s.ID); scope != "" {
 			i.Path = append(i.Path, s.ID)
 			if !s.NonInterrupting {
-				// An interrupting event ends everything still running in this
-				// entry of the scope. A boundary event ends the scope with its
-				// other events; an event subprocess runs inside the scope, whose
-				// boundary events still apply until it completes.
-				trigger := p.Trigger(s.ID)
-				i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool {
-					return within(w.Step, scope, suf) || !trigger && w.Scope == scope+suf
-				})
-				i.Deferred = slices.DeleteFunc(i.Deferred, func(exit string) bool { return within(exit, scope, suf) })
-				for id := range i.Arrivals {
-					if within(id, scope, suf) {
-						delete(i.Arrivals, id)
-					}
-				}
+				next := queue
+				queue = nil
+				interrupt(s.ID, suf)
+				queue = next
 				if i.Status != "timer" && i.Action != "replay" {
 					i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
 				}
@@ -327,10 +386,13 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 				}
 			}
 		} else if i.Status != "timer" && i.Action != "replay" {
+			if s.Kind == "callActivity" {
+				output = p.ChildOutput(s, output)
+			}
 			i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
 		}
 		// A task that completes leaves the scope of its extra boundaries.
-		if ts := p.TaskScope(s.ID); ts != "" && i.Action != "timeout" {
+		if ts := p.TaskScope(s.ID); ts != "" && i.Action != "timeout" && i.Raised == nil && s.MultiInstance == nil {
 			leave(ts + suf)
 		}
 	}
@@ -413,6 +475,17 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 			continue
 		}
 		local := p.Enter(s, i.Variables, i.Branches)
+		if s.MultiInstance != nil {
+			// Nothing to repeat: the task is passed without being entered.
+			done, err := i.repeatEnter(p, s, token, local, now)
+			if err != nil {
+				return err
+			}
+			if done {
+				queue = append(queue, tokens(s.Next, suf)...)
+				continue
+			}
+		}
 		i.Path = append(i.Path, id)
 		if scope := p.Opens(id); scope != "" {
 			if err := open(scope, suf, local); err != nil {
@@ -424,14 +497,33 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 		}
 		switch s.Kind {
 		case "endEvent":
+			if s.Error != "" {
+				i.Raised = &Raised{Code: s.Error}
+				if err := raise(token); errors.Is(err, errUncaught) {
+					err := i.uncaught()
+					if !errors.Is(err, errUncaught) {
+						return err
+					}
+					// Keep the instance where people can see it stopped.
+					i.Waits = append(i.Waits, Wait{Step: token, Status: "incident", Halted: haltedError, Revision: i.Revision + 1,
+						Failure: "uncaught error " + i.Raised.String()})
+				} else if err != nil {
+					return err
+				}
+				continue
+			}
 			i.Status = "completed"
 			i.Step = token
-		case "userTask", "serviceTask", "timer", "message":
+		case "userTask", "serviceTask", "callActivity", "timer", "message":
+			if s.MultiInstance != nil {
+				continue // repeatEnter placed its waits
+			}
 			w, err := newWait(p, s, local, now, i.Revision+1)
 			if err != nil {
 				return err
 			}
 			w.Step = token
+			i.call(&w)
 			if slices.ContainsFunc(i.Waits, func(o Wait) bool { return o.Step == token }) {
 				return fmt.Errorf("%s: two paths reached it at once; join them with a parallel gateway first", id)
 			}
@@ -495,7 +587,7 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 	}
 	// Subscriptions alone do not keep an instance running.
 	if len(i.Arrivals) == 0 && !slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Scope == "" }) {
-		i.Waits = nil
+		i.Waits, i.Catching = nil, nil
 	}
 	if len(i.Waits) == 0 && (len(i.Arrivals) > 0 || i.Status != "completed") {
 		return fmt.Errorf("incomplete join or no reachable wait")
@@ -524,6 +616,9 @@ func newWait(p verify.Program, s *ir.Step, local map[string]any, now time.Time, 
 			return w, fmt.Errorf("%s: %w", s.ID, err)
 		}
 		w.CandidateGroups, w.CandidateUsers = s.CandidateGroups, s.CandidateUsers
+		if s.Kind == "callActivity" {
+			w.Status, w.Worker = "call", s.Worker
+		}
 		if s.Kind == "serviceTask" {
 			w.Status = "job"
 			w.Worker = s.Worker
@@ -548,6 +643,7 @@ func (i Instance) taskView(step string) (Instance, error) {
 		i.Waits = nil
 		i.Arrivals = nil
 		i.Branches = nil
+		i.Repeats, i.Catching, i.Raised = nil, nil, nil
 		return i, nil
 	}
 	return Instance{}, ErrConflict

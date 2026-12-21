@@ -56,6 +56,11 @@ class WorkerStub:
                 request_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.FailJobRequest.SerializeToString,
                 response_deserializer=orvex_dot_worker_dot_v1_dot_worker__pb2.JobResult.FromString,
                 _registered_method=True)
+        self.ThrowError = channel.unary_unary(
+                '/orvex.worker.v1.Worker/ThrowError',
+                request_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ThrowErrorRequest.SerializeToString,
+                response_deserializer=orvex_dot_worker_dot_v1_dot_worker__pb2.JobResult.FromString,
+                _registered_method=True)
         self.ReportActivity = channel.unary_unary(
                 '/orvex.worker.v1.Worker/ReportActivity',
                 request_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ReportActivityRequest.SerializeToString,
@@ -111,6 +116,15 @@ class WorkerServicer:
     def FailJob(self, request, context):
         """FailJob records a failure. The engine retries with backoff, then opens
         an incident once the retries are spent.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ThrowError(self, request, context):
+        """ThrowError ends the job with a BPMN error: a business outcome the model
+        handles with an error event, such as a refused card. It is not retried.
+        Without an event for the code the job becomes an incident.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -178,6 +192,11 @@ def add_WorkerServicer_to_server(servicer, server):
             'FailJob': grpc.unary_unary_rpc_method_handler(
                     servicer.FailJob,
                     request_deserializer=orvex_dot_worker_dot_v1_dot_worker__pb2.FailJobRequest.FromString,
+                    response_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.JobResult.SerializeToString,
+            ),
+            'ThrowError': grpc.unary_unary_rpc_method_handler(
+                    servicer.ThrowError,
+                    request_deserializer=orvex_dot_worker_dot_v1_dot_worker__pb2.ThrowErrorRequest.FromString,
                     response_serializer=orvex_dot_worker_dot_v1_dot_worker__pb2.JobResult.SerializeToString,
             ),
             'ReportActivity': grpc.unary_unary_rpc_method_handler(
@@ -310,6 +329,33 @@ class Worker:
             target,
             '/orvex.worker.v1.Worker/FailJob',
             orvex_dot_worker_dot_v1_dot_worker__pb2.FailJobRequest.SerializeToString,
+            orvex_dot_worker_dot_v1_dot_worker__pb2.JobResult.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ThrowError(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/orvex.worker.v1.Worker/ThrowError',
+            orvex_dot_worker_dot_v1_dot_worker__pb2.ThrowErrorRequest.SerializeToString,
             orvex_dot_worker_dot_v1_dot_worker__pb2.JobResult.FromString,
             options,
             channel_credentials,

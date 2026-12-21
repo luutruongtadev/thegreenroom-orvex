@@ -48,14 +48,20 @@ func newStep(t xml.StartElement, id string, warnings *[]string) (*ir.Step, error
 	if key == "exclusiveGateway" || key == "inclusiveGateway" {
 		current.Default = attr(t, "", "default")
 	}
+	if key == "callActivity" {
+		current.Worker = attr(t, "", "calledElement")
+	}
 	for _, a := range t.Attr {
 		ns := a.Name.Space
 		if ns != camunda && ns != flowable {
 			continue
 		}
+		if key == "callActivity" && ns == camunda && a.Name.Local == "calledElementBinding" && a.Value == "latest" {
+			continue
+		}
 		field, value := a.Name.Local, strings.TrimSpace(a.Value)
 		if ns == camunda && key == "userTask" && (field == "assignee" || field == "candidateGroups" || field == "candidateUsers") {
-			if warnings != nil && field == "assignee" && strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}") {
+			if field == "assignee" && strings.HasPrefix(value, "${") && strings.HasSuffix(value, "}") {
 				current.Assignee = value
 				continue
 			}
@@ -136,6 +142,7 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 	nonExecutable := false
 	type message struct{ name, key string }
 	messages := map[string]message{}
+	errorCodes := map[string]string{}
 	// Subprocesses are flattened. An embedded one's start and end become
 	// pass-through tasks that its flows attach to. An event subprocess's
 	// start becomes an event of the enclosing scope.
@@ -179,7 +186,7 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 				if len(subs) > 0 {
 					parent = subs[len(subs)-1].id
 				}
-				var starts, ends []string
+				var starts, ends, throws []string
 				for _, n := range g.Nodes[sub.nodes:] {
 					if n.Scope != sub.id {
 						continue
@@ -188,18 +195,23 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 					case "startEvent":
 						starts = append(starts, n.ID)
 					case "endEvent":
-						ends = append(ends, n.ID)
+						// An error end leaves the subprocess by its error event.
+						if n.Error != "" {
+							throws = append(throws, n.ID)
+						} else {
+							ends = append(ends, n.ID)
+						}
 					}
 				}
 				if sub.event {
 					start := index(sub.start)
-					if start == nil || len(starts) > 0 || len(ends) != 1 {
+					if start == nil || len(starts) > 0 || len(ends) > 1 || len(ends)+len(throws) == 0 {
 						return nil, fmt.Errorf("%s: an event subprocess needs one start and one end event", sub.id)
 					}
 					if start.Kind == "boundaryTimer" && start.Seconds == 0 {
-						return nil, fmt.Errorf("%s: an event subprocess starts with a timer or a message", sub.id)
+						return nil, fmt.Errorf("%s: an event subprocess starts with a timer, a message or an error", sub.id)
 					}
-					if sub.cuts && parent != "" {
+					if sub.cuts && parent != "" && len(ends) == 1 {
 						pending[parent] = append(pending[parent], ends[0])
 					}
 					g.Scopes = append(g.Scopes, ir.Scope{ID: sub.id, Parent: parent, Event: true})
@@ -270,7 +282,16 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 				}
 				messages[id] = message{strings.TrimSpace(m.Name), strings.TrimSpace(m.Ext.Subscription[0].Key)}
 				continue
-			} else if warnings != nil && depth == 1 && t.Name.Space == model && (key == "collaboration" || key == "error") {
+			} else if depth == 1 && t.Name == (xml.Name{Space: model, Local: "error"}) {
+				if id == "" {
+					return nil, fmt.Errorf("error without an id")
+				}
+				errorCodes[id] = attr(t, "", "errorCode")
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
+			} else if warnings != nil && depth == 1 && t.Name.Space == model && key == "collaboration" {
 				// A presentation-only pool does not add tokens. Message flows and
 				// executable error definitions still fail the supported profile.
 				if err := layoutOnly(d, key, &participantRefs, ids); err != nil {
@@ -371,6 +392,13 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 						if err := json.Unmarshal([]byte(x.Value), current.Budget); err != nil {
 							return nil, fmt.Errorf("%s: orvex.budget: %w", current.ID, err)
 						}
+					case depth == 4 && current != nil && current.Kind == "serviceTask" && x.Name == "orvex.ai" && current.AI == nil:
+						dec := json.NewDecoder(strings.NewReader(x.Value))
+						dec.DisallowUnknownFields()
+						current.AI = &ir.AI{}
+						if err := dec.Decode(current.AI); err != nil {
+							return nil, fmt.Errorf("%s: orvex.ai: %w", current.ID, err)
+						}
 					case depth == 4 && current != nil && x.Name == "orvex.results" && current.Results == nil:
 						if err := json.Unmarshal([]byte(x.Value), &current.Results); err != nil {
 							return nil, err
@@ -454,7 +482,7 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 					continue
 				case "sequenceFlow":
 					g.Edges = append(g.Edges, ir.Edge{ID: id, Name: attr(t, "", "name"), Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "inclusiveGateway", "eventBasedGateway", "businessRuleTask":
+				case "callActivity", "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "inclusiveGateway", "eventBasedGateway", "businessRuleTask":
 					current, err = newStep(t, id, warnings)
 					if err != nil {
 						return nil, err
@@ -490,6 +518,30 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 				// Resolved against definitions-level messages after parsing.
 				current.Kind = map[string]string{"timer": "message", "boundaryTimer": "boundaryMessage"}[current.Kind]
 				current.Message = "#" + attr(t, "", "messageRef")
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
+			} else if depth == 3 && current != nil && current.Seconds == 0 && (current.Kind == "boundaryTimer" || current.Kind == "endEvent" && current.Error == "") && t.Name == (xml.Name{Space: model, Local: "errorEventDefinition"}) {
+				// Resolved against definitions-level errors after parsing.
+				ref := attr(t, "", "errorRef")
+				if current.Kind == "endEvent" && ref == "" {
+					return nil, fmt.Errorf("%s: an error end event needs an error with a code", current.ID)
+				}
+				if ref != "" {
+					current.Error = "#" + ref
+				}
+				if current.Kind == "boundaryTimer" {
+					current.Kind = "boundaryError"
+					for name, source := range map[string]string{"errorCodeVariable": "errorCode", "errorMessageVariable": "errorMessage"} {
+						if target := attr(t, camunda, name); target != "" {
+							if current.Outputs == nil {
+								current.Results, current.Outputs = map[string]string{}, map[string]string{}
+							}
+							current.Results[source], current.Outputs[target] = "string", source
+						}
+					}
+				}
 				if err := d.Skip(); err != nil {
 					return nil, err
 				}
@@ -531,13 +583,54 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 				}
 				e.Condition = &expression.Expression{Language: l, Source: source, Line: line, Column: col}
 				continue
-			} else if warnings != nil && depth == 3 && current != nil && t.Name == (xml.Name{Space: model, Local: "multiInstanceLoopCharacteristics"}) && (current.Kind == "userTask" || current.Kind == "serviceTask") {
+			} else if depth == 3 && current != nil && t.Name == (xml.Name{Space: model, Local: "multiInstanceLoopCharacteristics"}) && current.Activity() {
 				if current.MultiInstance != nil {
 					return nil, fmt.Errorf("%s: duplicate multi-instance definition", current.ID)
 				}
-				current.MultiInstance, err = parseMultiInstance(d, t)
+				current.MultiInstance, err = parseMultiInstance(d, t, language)
 				if err != nil {
 					return nil, fmt.Errorf("%s: %w", current.ID, err)
+				}
+				continue
+			} else if depth == 4 && current != nil && current.Kind == "callActivity" && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "calledElement"}) {
+				process := attr(t, "", "processId")
+				if process == "" || current.Worker != "" {
+					return nil, fmt.Errorf("%s: missing or conflicting called process", current.ID)
+				}
+				if b := attr(t, "", "bindingType"); b != "" && b != "latest" {
+					return nil, fmt.Errorf("%s: unsupported bindingType %s, only latest", current.ID, b)
+				}
+				current.Worker = process
+				current.PropagateChild = attr(t, "", "propagateAllChildVariables") == "true"
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
+			} else if depth == 4 && current != nil && current.Kind == "callActivity" && stack[3].Local == "extensionElements" && t.Name.Space == camunda && (key == "in" || key == "out") {
+				source, target := attr(t, "", "source"), attr(t, "", "target")
+				all := attr(t, "", "variables") == "all"
+				switch {
+				case all && source == "" && target == "" && key == "in" && current.Inputs == nil:
+					// Without inputs the caller's variables already pass.
+				case all && source == "" && target == "" && current.Outputs == nil:
+					current.PropagateChild = true
+				case !all && source != "" && target != "":
+					dst := &current.Inputs
+					if key == "out" {
+						dst = &current.Outputs
+					}
+					if *dst == nil {
+						*dst = map[string]string{}
+					}
+					if (*dst)[target] != "" {
+						return nil, fmt.Errorf("%s: %s mapped twice", current.ID, target)
+					}
+					(*dst)[target] = source
+				default:
+					return nil, fmt.Errorf("%s: unsupported camunda:%s mapping", current.ID, key)
+				}
+				if err := d.Skip(); err != nil {
+					return nil, err
 				}
 				continue
 			} else if depth == 4 && stack[3].Local == "extensionElements" && t.Name == (xml.Name{Space: zeebe, Local: "taskDefinition"}) && current != nil && current.Kind == "serviceTask" {
@@ -578,6 +671,17 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 				return nil, fmt.Errorf("%s: unsupported dynamic assignee", n.ID)
 			}
 			n.Assignee = "= " + expr
+		}
+		if ref, ok := strings.CutPrefix(n.Error, "#"); ok {
+			if n.Error = errorCodes[ref]; n.Error == "" {
+				return nil, fmt.Errorf("%s: error reference needs an error with an errorCode", n.ID)
+			}
+		}
+		if n.AI != nil && n.Worker == "" {
+			n.Worker = ir.AIWorker
+		}
+		if n.Kind == "callActivity" && (n.Worker == "" || strings.HasPrefix(n.Worker, "=") || strings.ContainsAny(n.Worker, "{}")) {
+			return nil, fmt.Errorf("%s: a call activity needs the literal ID of the called process", n.ID)
 		}
 		if n.Kind != "message" && n.Kind != "boundaryMessage" {
 			continue

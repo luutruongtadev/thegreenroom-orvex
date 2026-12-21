@@ -108,7 +108,7 @@ func Analyze(source string, types map[string]string) (Report, error) {
 			}
 		}
 		if t.Name.Space == model {
-			if action := childAction(k); action != "" {
+			if action := childAction(k, parent.Local); action != "" {
 				r.note(owner, "needs-change", startLine, k, action)
 			}
 		}

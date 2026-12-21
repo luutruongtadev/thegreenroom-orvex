@@ -55,6 +55,10 @@ func (e *Engine) Tick(ctx context.Context) error {
 	if err := e.deliverAll(ctx, ""); err != nil {
 		failures = errors.Join(failures, err)
 	}
+	// Called instances whose start, return or cancellation was cut short.
+	if err := e.settleAll(ctx); err != nil {
+		failures = errors.Join(failures, err)
+	}
 	if _, err := e.db.Exec(ctx, "DELETE FROM orvex_messages WHERE expires<=now()"); err != nil {
 		failures = errors.Join(failures, err)
 	}
@@ -423,9 +427,10 @@ func truncate(s string, n int) string {
 }
 
 func (e *Engine) unparkDecided(ctx context.Context) error {
-	rows, err := e.db.Query(ctx, `SELECT i.tenant,i.id,i.snapshot->>'Step',i.revision FROM orvex_instances i
- WHERE i.status='retry' AND i.snapshot->>'Parked'<>'' AND i.tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked)
- AND EXISTS(SELECT 1 FROM orvex_actions a WHERE a.tenant=i.tenant AND a.id=i.id AND a.step=i.snapshot->>'Step' AND a.key=i.snapshot->>'Parked' AND a.status<>'pending') LIMIT 100`)
+	rows, err := e.db.Query(ctx, `SELECT w.tenant,w.id,w.step,w.revision FROM orvex_waits w JOIN orvex_instances i USING(tenant,id)
+ CROSS JOIN LATERAL jsonb_array_elements(CASE jsonb_typeof(i.snapshot->'Waits') WHEN 'array' THEN i.snapshot->'Waits' ELSE '[]' END) s
+ WHERE w.status='retry' AND s->>'Step'=w.step AND s->>'Parked'<>'' AND w.tenant IN (SELECT id FROM orvex_tenants WHERE NOT locked)
+ AND EXISTS(SELECT 1 FROM orvex_actions a WHERE a.tenant=w.tenant AND a.id=w.id AND a.step=w.step AND a.key=s->>'Parked' AND a.status<>'pending') LIMIT 100`)
 	if err != nil {
 		return err
 	}

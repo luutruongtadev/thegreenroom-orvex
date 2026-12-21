@@ -19,13 +19,22 @@ type Binding struct {
 	CandidateUsers  []string `json:"candidateUsers,omitempty"`
 }
 
-// MultiInstance is the bounded task-loop profile implemented by Verify.
+// MultiInstance runs a task or call activity once per item, one after the
+// other or all at once. The activity's results are those of each run; only
+// OutputCollection reaches the process.
 type MultiInstance struct {
 	Sequential  bool
 	Collection  string
 	Item        string
 	Cardinality string
 	Zeebe       bool
+	// OutputCollection is the array variable that gathers OutputElement, a
+	// path into the results of each run, in item order. Runs that never
+	// completed leave null.
+	OutputCollection string `json:",omitempty"`
+	OutputElement    string `json:",omitempty"`
+	// Until ends the activity early once it holds after a run completes.
+	Until *expression.Expression `json:",omitempty"`
 }
 
 type Step struct {
@@ -47,6 +56,14 @@ type Step struct {
 	// a variable path whose value must equal the published correlation key.
 	Message     string `json:",omitempty"`
 	Correlation string `json:",omitempty"`
+	// Error is the code a boundaryError catches, empty for every code, or
+	// the code an endEvent throws.
+	Error string `json:",omitempty"`
+	// PropagateChild copies every variable of a called process that the
+	// caller declares too, when the call has no output mapping.
+	PropagateChild bool `json:",omitempty"`
+	// AI configures a serviceTask the engine's own model worker runs.
+	AI *AI `json:",omitempty"`
 	// AttachedTo names the task an interrupting boundaryTimer belongs to.
 	// Compile sets Boundary on that task. Boundaries never appear in Next.
 	AttachedTo string `json:",omitempty"`
@@ -72,6 +89,61 @@ type Step struct {
 	Actions []ActionRule `json:",omitempty"`
 	// Budget limits what one attempt of an agent job may spend.
 	Budget *Budget `json:",omitempty"`
+}
+
+// AIWorker is the worker type of tasks the engine's model worker runs.
+const AIWorker = "orvex.ai"
+
+// AI declares a model call: its prompt, and through the step's results the
+// shape its answer must have.
+type AI struct {
+	// Model is an alias of the host's model configuration. Empty uses the
+	// first model the tenant may use.
+	Model string `json:"model,omitempty"`
+	// System and Prompt may read job inputs as {{path}}.
+	System string `json:"system,omitempty"`
+	Prompt string `json:"prompt"`
+	// Fields narrows each result beyond its type.
+	Fields      map[string]AIField `json:"fields,omitempty"`
+	Temperature *float64           `json:"temperature,omitempty"`
+	MaxTokens   int                `json:"maxTokens,omitempty"`
+	// Repairs is how many more times the model is asked when its answer
+	// does not fit, within one attempt. The default is 1.
+	Repairs *int   `json:"repairs,omitempty"`
+	Guard   *Guard `json:"guard,omitempty"`
+}
+
+// AIField describes one result of an AI task and limits its value.
+type AIField struct {
+	Description string `json:"description,omitempty"`
+	Enum        []any  `json:"enum,omitempty"`
+	Min         *int64 `json:"min,omitempty"`
+	Max         *int64 `json:"max,omitempty"`
+	MaxLength   int    `json:"maxLength,omitempty"`
+}
+
+// Guard checks the content that goes to and comes from the model. PII,
+// Injection and Topics take off, block or review; PII also takes redact,
+// and output checks retry.
+type Guard struct {
+	// PII looks for emails, phone, card and national ID numbers.
+	PII string `json:"pii,omitempty"`
+	// OutputPII is the same for the answer.
+	OutputPII string `json:"outputPii,omitempty"`
+	// Injection looks for text in the inputs that tries to change the
+	// task's instructions.
+	Injection string `json:"injection,omitempty"`
+	// Deny lists regular expressions the answer must not match, and
+	// OnDeny what to do when it does: block (default), retry or review.
+	Deny   []string `json:"deny,omitempty"`
+	OnDeny string   `json:"onDeny,omitempty"`
+	// MaxInputChars refuses longer prompts.
+	MaxInputChars int `json:"maxInputChars,omitempty"`
+	// Hook also asks the host's guardrail service.
+	Hook bool `json:"hook,omitempty"`
+	// ReviewGroups and ReviewUsers decide what review sends to people.
+	ReviewGroups []string `json:"reviewGroups,omitempty"`
+	ReviewUsers  []string `json:"reviewUsers,omitempty"`
 }
 
 // Budget caps one attempt of an agent job. A zero field is no limit. The
@@ -162,8 +234,17 @@ type Workflow struct {
 	Scopes    []Scope `json:",omitempty"`
 }
 
-// Event reports whether a step is a boundaryTimer or boundaryMessage.
-func (s *Step) Event() bool { return s.Kind == "boundaryTimer" || s.Kind == "boundaryMessage" }
+// Event reports whether a step is a boundary event or the trigger of an
+// event subprocess: a timer, a message or an error.
+func (s *Step) Event() bool {
+	return s.Kind == "boundaryTimer" || s.Kind == "boundaryMessage" || s.Kind == "boundaryError"
+}
+
+// Activity reports whether a step waits for work: a job, a person or a
+// called process. Only activities take boundary events and repeat per item.
+func (s *Step) Activity() bool {
+	return s.Kind == "userTask" || s.Kind == "serviceTask" || s.Kind == "callActivity"
+}
 
 // Within reports whether step id lies inside scope, following parents.
 // The process scope contains every step.
@@ -244,6 +325,12 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 		if n.Scope != "" && scopes[n.Scope].ID == "" {
 			return nil, fmt.Errorf("%s: unknown scope %q", n.ID, n.Scope)
 		}
+		if n.MultiInstance != nil && !n.Activity() {
+			return nil, fmt.Errorf("%s: only a job, human or call step repeats per item", n.ID)
+		}
+		if n.Error != "" && n.Kind != "endEvent" && n.Kind != "boundaryError" {
+			return nil, fmt.Errorf("%s: only error events and end events name an error", n.ID)
+		}
 	}
 	// A task keeps its first fixed boundary timer on the task itself. Its
 	// other boundaries, messages and repeating timers, are events of a
@@ -256,8 +343,8 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 			continue
 		}
 		// BPMN only attaches boundary events to activities, not to events.
-		if task.Kind != "userTask" && task.Kind != "serviceTask" {
-			return nil, fmt.Errorf("%s: a task boundary must attach to a job or human step", n.ID)
+		if !task.Activity() {
+			return nil, fmt.Errorf("%s: a task boundary must attach to a job, human or call step", n.ID)
 		}
 		parent := task.Scope
 		if sc := scopes[parent]; sc.Task {
@@ -266,7 +353,8 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 		if n.Scope != parent {
 			return nil, fmt.Errorf("%s: boundary and task must share a scope", n.ID)
 		}
-		if n.Kind == "boundaryTimer" && n.Repeat == 0 && task.Boundary == "" {
+		// A repeated task has one deadline for all its runs, not one each.
+		if n.Kind == "boundaryTimer" && n.Repeat == 0 && task.Boundary == "" && task.MultiInstance == nil {
 			task.Boundary = n.ID
 			continue
 		}
@@ -347,7 +435,7 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 			valid = in == 0 && out == 1
 		case "endEvent":
 			valid = in >= 1 && out == 0
-		case "task", "userTask", "serviceTask", "message", "businessRuleTask":
+		case "task", "userTask", "serviceTask", "callActivity", "message", "businessRuleTask":
 		case "timer":
 			valid = valid && n.Seconds > 0
 		case "boundaryTimer":
@@ -355,6 +443,11 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 			valid = in == 1 && out == 1 && n.Seconds > 0
 		case "boundaryMessage":
 			valid = in == 1 && out == 1 && n.Message != ""
+		case "boundaryError":
+			valid = in == 1 && out == 1
+			if n.NonInterrupting {
+				return nil, fmt.Errorf("%s: an error event always interrupts", n.ID)
+			}
 		case "inclusiveGateway":
 			valid = in > 0 && out > 0
 		case "exclusiveGateway":
@@ -639,7 +732,7 @@ func sidePath(b *Step, nodes map[string]*Step, edges []Edge) error {
 		}
 	}
 	for id := range side {
-		if n := nodes[id]; len(n.Outputs) > 0 || len(n.Results) > 0 || len(n.Form) > 0 {
+		if n := nodes[id]; n.MultiInstance != nil && n.MultiInstance.OutputCollection != "" || n.PropagateChild || len(n.Outputs) > 0 || len(n.Results) > 0 || len(n.Form) > 0 {
 			return fmt.Errorf("%s: steps after non-interrupting event %s cannot write variables", id, b.ID)
 		}
 	}

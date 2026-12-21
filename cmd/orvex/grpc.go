@@ -234,6 +234,23 @@ func (w *workerServer) FailJob(ctx context.Context, r *workerpb.FailJobRequest) 
 	return result(i, err)
 }
 
+func (w *workerServer) ThrowError(ctx context.Context, r *workerpb.ThrowErrorRequest) (*workerpb.JobResult, error) {
+	c, err := command(r.Job)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err = w.authorize(ctx, r.Job.Tenant)
+	if err != nil {
+		return nil, err
+	}
+	c.ErrorCode, c.ErrorMessage = r.Code, r.Message
+	if c.Output, err = fromStruct(r.Output); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	i, err := w.e.ThrowError(ctx, r.Job.Tenant, r.Job.InstanceId, c)
+	return result(i, err)
+}
+
 func (w *workerServer) ReportActivity(ctx context.Context, r *workerpb.ReportActivityRequest) (*workerpb.ReportActivityResponse, error) {
 	c, err := command(r.Job)
 	if err != nil {

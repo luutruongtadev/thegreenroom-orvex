@@ -148,10 +148,10 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "inclusive": "inclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "inclusive": "inclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask", "call": "callActivity"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions", "budget")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions", "budget", "process", "error", "catch", "forEach", "ai")
 	if err != nil {
 		return err
 	}
@@ -210,11 +210,41 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		}
 		step.Name = name.Value
 	}
-	if step.Kind == "serviceTask" {
-		if !isString(f["worker"]) {
-			return fmt.Errorf("worker required")
+	if v := f["ai"]; v != nil {
+		if step.Kind != "serviceTask" || f["worker"] != nil {
+			return fmt.Errorf("ai requires a job without a worker")
 		}
-		step.Worker = f["worker"].Value
+		if step.AI, err = aiTask(v); err != nil {
+			return err
+		}
+		step.Worker = ir.AIWorker
+	}
+	if step.Kind == "callActivity" {
+		if !isString(f["process"]) {
+			return fmt.Errorf("process required")
+		}
+		step.Worker = f["process"].Value
+	} else if f["process"] != nil {
+		return fmt.Errorf("process requires call")
+	}
+	if v := f["error"]; v != nil {
+		if step.Kind != "endEvent" || !isString(v) {
+			return fmt.Errorf("error is the code an end step throws")
+		}
+		step.Error = v.Value
+	}
+	if v := f["forEach"]; v != nil {
+		if step.MultiInstance, err = forEach(v, lang); err != nil {
+			return err
+		}
+	}
+	if step.Kind == "serviceTask" {
+		if step.AI == nil {
+			if !isString(f["worker"]) {
+				return fmt.Errorf("worker required")
+			}
+			step.Worker = f["worker"].Value
+		}
 		if v := f["retries"]; v != nil {
 			if _, err := strconv.ParseUint(v.Value, 10, 32); err != nil || v.Tag != "!!int" {
 				return fmt.Errorf("invalid retries")
@@ -301,8 +331,8 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 	g.Nodes = append(g.Nodes, step)
 	// timeout becomes an interrupting boundary timer named <step>.timeout.
 	if v := f["timeout"]; v != nil {
-		if step.Kind != "serviceTask" && step.Kind != "userTask" {
-			return fmt.Errorf("timeout requires job or human")
+		if !step.Activity() {
+			return fmt.Errorf("timeout requires job, human or call")
 		}
 		t, err := mapping(v, "timeout", "seconds", "next", "interrupting")
 		if err != nil {
@@ -325,6 +355,11 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		b := id + ".timeout"
 		g.Nodes = append(g.Nodes, ir.Step{ID: b, Kind: "boundaryTimer", AttachedTo: id, Seconds: seconds, NonInterrupting: !interrupting})
 		g.Edges = append(g.Edges, ir.Edge{ID: b + ".next", Source: b, Target: t["next"].Value})
+	}
+	if v := f["catch"]; v != nil {
+		if err := catches(g, step, v); err != nil {
+			return err
+		}
 	}
 	if routes := f["routes"]; routes != nil {
 		inclusive := step.Kind == "inclusiveGateway"

@@ -99,7 +99,7 @@ func (e *Engine) enforceBudget(ctx context.Context, t, id string, c Command) err
 	if err != nil {
 		return err
 	}
-	b := all[c.Step]
+	b := all[base(c.Step)]
 	if b == nil {
 		return nil
 	}
@@ -146,7 +146,7 @@ func (e *Engine) Budgets(ctx context.Context, t, id string) ([]BudgetStatus, err
 	}
 	out := []BudgetStatus{}
 	for _, l := range steps {
-		b := all[l.Step]
+		b := all[base(l.Step)]
 		if b == nil {
 			continue
 		}

@@ -156,7 +156,7 @@ func (m Program) place(t *Trace, c clock, b Branches, vars map[string]any, now i
 			b[k] = vars
 		}
 		for sc := s.Scope; sc != ""; sc = m.scopeMap[sc].Parent {
-			m.arm(sc, now, mocks, c.deadline)
+			m.arm(sc, now, mocks, c)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(m.joins)) {

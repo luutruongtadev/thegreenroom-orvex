@@ -96,7 +96,7 @@ func TestLocalDiagnostic(t *testing.T) {
 	for _, tc := range []struct{ task, reason string }{
 		{`<userTask id="T"></task>`, "INVALID_XML"},
 		{`<serviceTask id="T" c:class="UnsupportedExample"/>`, "NEEDS_MOCK"},
-		{`<callActivity id="T"/>`, "UNSUPPORTED_FEATURE"},
+		{`<scriptTask id="T"/>`, "UNSUPPORTED_FEATURE"},
 		{"", "NO_EXECUTABLE"},
 	} {
 		q := camundaModel(tc.task)

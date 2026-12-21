@@ -167,3 +167,11 @@ CREATE TABLE IF NOT EXISTS orvex_start_receipts (
  tenant text NOT NULL, request_key text NOT NULL, digest text NOT NULL,
  instance_id text NOT NULL, PRIMARY KEY(tenant,request_key)
 );
+
+-- Call activities. parent is the instance whose call activity started this
+-- one, empty for others. The caller's wait has status call, the called
+-- process in worker and the called instance's ID in correlation.
+ALTER TABLE orvex_instances ADD COLUMN IF NOT EXISTS parent text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS orvex_children ON orvex_instances(tenant,parent) WHERE parent<>'';
+CREATE INDEX IF NOT EXISTS orvex_open_children ON orvex_instances(tenant,parent) WHERE parent<>'' AND status NOT IN ('completed','cancelled');
+CREATE INDEX IF NOT EXISTS orvex_call_waits ON orvex_waits(tenant,id) WHERE status='call';

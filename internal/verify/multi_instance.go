@@ -1,15 +1,18 @@
 package verify
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 )
 
@@ -33,17 +36,133 @@ func loopExpression(loop *ir.MultiInstance, expr string) string {
 	return expr
 }
 
-func (m Program) validateMultiInstance(s *ir.Step) error {
-	loop := s.MultiInstance
-	if s.Scope != "" || s.Boundary != "" || len(m.events[m.plan.Process]) != 0 || len(m.events[s.ID]) != 0 ||
-		s.Outputs != nil || s.Results != nil || s.Form != nil {
-		return fmt.Errorf("unsupported multi-instance with subprocess scope, events or output bindings")
+// repeat splits a repeated step: inner keeps what each run does, and the
+// step in the plan writes only the collected results.
+func (m Program) repeat(s *ir.Step) {
+	inner := *s
+	inner.MultiInstance = nil
+	m.inner[s.ID] = &inner
+	s.Form, s.Results, s.Outputs = nil, nil, nil
+	if out := s.MultiInstance.OutputCollection; out != "" {
+		s.Results = map[string]string{out: "array"}
 	}
-	if loop.Item != "" && (!instancePath.MatchString(loop.Item) || strings.Contains(loop.Item, ".") || loop.Item == "now") {
+}
+
+// Body returns what one run of a step does: the step itself unless it
+// repeats per item.
+func (m Program) Body(s *ir.Step) *ir.Step {
+	if inner := m.inner[s.ID]; inner != nil {
+		return inner
+	}
+	return s
+}
+
+// Counters a completion condition may read, in Zeebe's and Camunda 7's names.
+var loopCounters = []string{"loopCounter", "numberOfInstances", "numberOfActiveInstances", "numberOfCompletedInstances", "numberOfTerminatedInstances",
+	"nrOfInstances", "nrOfActiveInstances", "nrOfCompletedInstances"}
+
+func (m Program) validateMultiInstance(s *ir.Step, types map[string]string) error {
+	loop, inner := s.MultiInstance, m.inner[s.ID]
+	if loop.Item != "" && (!instancePath.MatchString(loop.Item) || strings.Contains(loop.Item, ".") || loop.Item == "now" || slices.Contains(loopCounters, loop.Item)) {
 		return fmt.Errorf("unsupported multi-instance input element %q", loop.Item)
+	}
+	if out := loop.OutputCollection; out != "" && (!instancePath.MatchString(out) || !validPath(source(loop.OutputElement))) {
+		return fmt.Errorf("multi-instance output needs a variable name and a path to an element, got %q and %q", out, loop.OutputElement)
+	}
+	// The results of a run live only within it, so they need no process
+	// variable of the same name.
+	local := maps.Clone(types)
+	results := inner.Results
+	if inner.Form != nil {
+		results = inner.Form
+	}
+	for k, t := range results {
+		if inner.Outputs == nil {
+			local[k] = t
+		}
+	}
+	for target, x := range inner.Outputs {
+		if t := results[source(x)]; t != "" {
+			local[target] = t
+		}
+	}
+	check := *inner
+	check.MultiInstance = loop
+	if err := checkBinding(&check, local); err != nil {
+		return err
+	}
+	if loop.Until != nil {
+		for _, k := range loopCounters {
+			local[k] = "int"
+		}
+		test, err := (expression.Compiler{}).CompileCondition(*loop.Until, local)
+		if err != nil {
+			return fmt.Errorf("completion condition: %w", err)
+		}
+		m.until[s.ID] = test
 	}
 	_, err := loopItems(loop, nil)
 	return err
+}
+
+// Items lists what a repeated step runs for.
+func (m Program) Items(s *ir.Step, vars map[string]any) ([]any, error) {
+	items, err := loopItems(s.MultiInstance, vars)
+	if err == nil && len(items) > maxTaskInstances {
+		err = fmt.Errorf("%s: more than %d items", s.ID, maxTaskInstances)
+	}
+	return items, err
+}
+
+// Local is what run k of a repeated step reads: the variables with its
+// item, and its number when the step maps its inputs.
+func (m Program) Local(s *ir.Step, vars map[string]any, k int, item any) map[string]any {
+	local := maps.Clone(vars)
+	if local == nil {
+		local = map[string]any{}
+	}
+	if name := s.MultiInstance.Item; name != "" {
+		local[name] = item
+	}
+	if s.Inputs != nil {
+		local["loopCounter"] = loopCounter(s, k)
+	}
+	return local
+}
+
+// loopCounter counts from 1 as Zeebe does, or from 0 as Camunda 7 does.
+func loopCounter(s *ir.Step, k int) int64 {
+	if s.MultiInstance.Zeebe {
+		return int64(k) + 1
+	}
+	return int64(k)
+}
+
+// Finish checks what run k returned and picks the element it adds to the
+// output collection. It reports whether the step's condition now ends it.
+func (m Program) Finish(ctx context.Context, s *ir.Step, local, raw map[string]any, k, items, completed, active int) (element any, end bool, err error) {
+	normal, err := Normalize(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	out, _ := normal.(map[string]any)
+	vars, err := merged(m.inner[s.ID], local, out)
+	if err != nil {
+		return nil, false, err
+	}
+	if x := s.MultiInstance.OutputElement; x != "" {
+		element, _ = lookup(vars, source(x))
+	}
+	if test := m.until[s.ID]; test != nil {
+		n, done, running := int64(items), int64(completed), int64(active)
+		maps.Copy(vars, map[string]any{"loopCounter": loopCounter(s, k), "numberOfInstances": n, "nrOfInstances": n,
+			"numberOfCompletedInstances": done, "nrOfCompletedInstances": done, "numberOfActiveInstances": running, "nrOfActiveInstances": running,
+			"numberOfTerminatedInstances": int64(0)})
+		if end, err = test.Evaluate(ctx, vars); err != nil {
+			return nil, false, fmt.Errorf("%s: completion condition: %w", s.ID, err)
+		}
+	}
+	return element, end, nil
 }
 
 // A nil variable map checks the supported expression profile at compile time.
@@ -109,65 +228,162 @@ func loopItems(loop *ir.MultiInstance, vars map[string]any) ([]any, error) {
 	return nil, fmt.Errorf("unsupported multi-instance collection %q", loop.Collection)
 }
 
-func (m Program) runMultiInstance(ctx context.Context, trace *Trace, s *ir.Step, local map[string]any, at int64, mocks map[string]Mock, visits map[string]int, total *int) (int64, error) {
-	values, err := loopItems(s.MultiInstance, local)
+type repeated struct {
+	duration int64
+	output   map[string]any
+	incident bool
+	raised   *raisedError
+}
+
+func (m Program) runMultiInstance(ctx context.Context, trace *Trace, s *ir.Step, local map[string]any, at int64, mocks map[string]Mock, visits map[string]int, total *int) (repeated, error) {
+	var out repeated
+	values, err := m.Items(s, local)
 	if err != nil {
-		return 0, err
+		return out, err
 	}
-	if len(values) > maxTaskInstances || *total+len(values) > 10*maxTaskInstances {
-		return 0, fmt.Errorf("multi-instance execution limit exceeded")
+	if *total+len(values) > 10*maxTaskInstances {
+		return out, fmt.Errorf("multi-instance execution limit exceeded")
 	}
 	*total += len(values)
-	var duration int64
-	for _, value := range values {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		vars := maps.Clone(local)
-		if item := s.MultiInstance.Item; item != "" {
-			vars[item] = value
-		}
-		input, assignee, err := Input(s, vars)
+	inner := m.inner[s.ID]
+	type run struct {
+		k        int
+		vars     map[string]any
+		mock     Mock
+		incident bool
+		exec     Execution
+		input    map[string]any
+	}
+	results := make([]any, len(values))
+	begin := func(k int, started int64) (run, error) {
+		r := run{k: k, vars: m.Local(s, local, k, values[k])}
+		input, assignee, err := Input(inner, r.vars)
 		if err != nil {
-			return 0, err
+			return r, err
 		}
-		mock, err := m.taskMock(s, mocks, visits)
-		if err != nil {
-			return 0, err
+		if r.mock, err = m.taskMock(s, mocks, visits); err != nil {
+			return r, err
 		}
-		if len(mock.Output) > 0 || len(mock.Failures) > 0 {
-			return 0, fmt.Errorf("unsupported multi-instance mock outputs or retry failures")
-		}
-		started := at
-		if s.MultiInstance.Sequential {
-			if at > math.MaxInt64-duration {
-				return 0, fmt.Errorf("clock overflow")
-			}
-			started += duration
-		}
-		if started > math.MaxInt64-mock.Seconds || s.MultiInstance.Sequential && duration > math.MaxInt64-mock.Seconds {
-			return 0, fmt.Errorf("clock overflow")
-		}
-		attempts := 0
+		seconds, attempts := r.mock.Seconds, 0
 		if s.Kind == "serviceTask" {
-			attempts = 1
+			if seconds, attempts, r.incident, err = simulateAttempts(s, r.mock); err != nil {
+				return r, err
+			}
 		}
-		trace.Executions = append(trace.Executions, Execution{Step: s.ID, Kind: s.Kind, Worker: s.Worker, Assignee: assignee, Started: started, Finished: started + mock.Seconds, Attempts: attempts})
-		trace.Inputs[s.ID] = input
-		trace.TaskVisits = append(trace.TaskVisits, TaskVisit{Step: s.ID, Input: input})
-		if s.MultiInstance.Sequential {
-			duration += mock.Seconds
-		} else {
-			duration = max(duration, mock.Seconds)
+		if started > math.MaxInt64-seconds {
+			return r, fmt.Errorf("clock overflow")
+		}
+		r.input = input
+		r.exec = Execution{Step: s.ID, Kind: s.Kind, Worker: s.Worker, Assignee: assignee, Started: started, Finished: started + seconds, Attempts: attempts}
+		return r, nil
+	}
+	record := func(r run) {
+		trace.Executions = append(trace.Executions, r.exec)
+		trace.Inputs[s.ID] = r.input
+		trace.TaskVisits = append(trace.TaskVisits, TaskVisit{Step: s.ID, Input: r.input})
+	}
+	completed := 0
+	// settle applies the end of one run; true ends the whole step there.
+	settle := func(r *run, active int) (bool, error) {
+		out.duration = r.exec.Finished - at
+		if r.incident {
+			out.incident, r.exec.Interrupted = true, true
+			return true, nil
+		}
+		if r.mock.Error != "" {
+			out.raised = &raisedError{r.mock.Error, r.mock.ErrorMessage, r.mock.Output}
+			r.exec.Interrupted = true
+			return true, nil
+		}
+		completed++
+		raw := r.mock.Output
+		if s.Kind == "callActivity" {
+			raw = m.ChildOutput(s, raw)
+		}
+		element, end, err := m.Finish(ctx, s, r.vars, raw, r.k, len(values), completed, active)
+		results[r.k] = element
+		return end, err
+	}
+	if s.MultiInstance.Sequential {
+		clock := at
+		for k := range values {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			r, err := begin(k, clock)
+			if err != nil {
+				return out, err
+			}
+			end, err := settle(&r, 0)
+			if err != nil {
+				return out, err
+			}
+			clock = r.exec.Finished
+			record(r)
+			if end {
+				break
+			}
+		}
+	} else {
+		runs := make([]run, len(values))
+		for k := range values {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			if runs[k], err = begin(k, at); err != nil {
+				return out, err
+			}
+		}
+		order := make([]int, len(runs))
+		for k := range order {
+			order[k] = k
+		}
+		slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(runs[a].exec.Finished, runs[b].exec.Finished) })
+		for n, k := range order {
+			end, err := settle(&runs[k], len(runs)-n-1)
+			if err != nil {
+				return out, err
+			}
+			if end {
+				// The step ends here: what still runs is dropped.
+				for _, other := range order[n+1:] {
+					runs[other].exec.Finished = runs[k].exec.Finished
+					runs[other].exec.Interrupted = true
+				}
+				break
+			}
+		}
+		for _, r := range runs {
+			record(r)
 		}
 	}
-	return duration, nil
+	if name := s.MultiInstance.OutputCollection; name != "" {
+		out.output = map[string]any{name: results}
+	}
+	return out, nil
+}
+
+// cutRuns drops the runs that had not started when their step was cut and
+// interrupts those still running.
+func cutRuns(runs []Execution, at int64) []Execution {
+	var out []Execution
+	for _, r := range runs {
+		if r.Started >= at {
+			continue
+		}
+		if r.Finished > at {
+			r.Finished, r.Interrupted = at, true
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func (m Program) taskMock(s *ir.Step, mocks map[string]Mock, visits map[string]int) (Mock, error) {
 	key := s.ID
 	switch s.Kind {
-	case "serviceTask":
+	case "serviceTask", "callActivity":
+		// A called process is mocked by its ID, as a job is by its worker.
 		key = s.Worker
 		if _, ok := mocks[key]; !ok && !m.hasMock(s.ID) && !m.nodeDefault(s.ID, mocks) || key == "" {
 			return Mock{}, fmt.Errorf("%s: %w for %q", s.ID, ErrMissingMock, s.Worker)
@@ -180,7 +396,7 @@ func (m Program) taskMock(s *ir.Step, mocks map[string]Mock, visits map[string]i
 		}
 	}
 	mock := mocks[key]
-	if s.Kind == "serviceTask" && m.nodeDefault(s.ID, mocks) {
+	if (s.Kind == "serviceTask" || s.Kind == "callActivity") && m.nodeDefault(s.ID, mocks) {
 		mock = mocks[s.ID]
 	}
 	if override, ok := m.scenario.Mocks[s.ID]; ok {
@@ -190,7 +406,7 @@ func (m Program) taskMock(s *ir.Step, mocks map[string]Mock, visits map[string]i
 		n := visits[key]
 		visits[key]++
 		if n < len(mock.Visits) {
-			mock.Seconds, mock.Output = mock.Visits[n].Seconds, mock.Visits[n].Output
+			mock.Seconds, mock.Output, mock.Error = mock.Visits[n].Seconds, mock.Visits[n].Output, mock.Visits[n].Error
 		}
 	}
 	return mock, nil

@@ -115,6 +115,10 @@ public final class OrvexClient {
     ObjectNode body = json.createObjectNode();
     for (String k : new String[] {"Step", "Revision", "Lease"}) body.set(k, job.required(k));
     if (output != null) body.set("output", output);
+    if (action.equals("error")) {
+      body.remove("output");
+      body.setAll((ObjectNode) output);
+    }
     if (action.equals("fail")) body.put("reason", "Spring worker transaction failed");
     post("instances/" + id + "/" + action, body);
   }

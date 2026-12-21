@@ -26,6 +26,7 @@ const (
 	Worker_Heartbeat_FullMethodName      = "/orvex.worker.v1.Worker/Heartbeat"
 	Worker_CompleteJob_FullMethodName    = "/orvex.worker.v1.Worker/CompleteJob"
 	Worker_FailJob_FullMethodName        = "/orvex.worker.v1.Worker/FailJob"
+	Worker_ThrowError_FullMethodName     = "/orvex.worker.v1.Worker/ThrowError"
 	Worker_ReportActivity_FullMethodName = "/orvex.worker.v1.Worker/ReportActivity"
 	Worker_RequestAction_FullMethodName  = "/orvex.worker.v1.Worker/RequestAction"
 	Worker_WaitAction_FullMethodName     = "/orvex.worker.v1.Worker/WaitAction"
@@ -52,6 +53,10 @@ type WorkerClient interface {
 	// FailJob records a failure. The engine retries with backoff, then opens
 	// an incident once the retries are spent.
 	FailJob(ctx context.Context, in *FailJobRequest, opts ...grpc.CallOption) (*JobResult, error)
+	// ThrowError ends the job with a BPMN error: a business outcome the model
+	// handles with an error event, such as a refused card. It is not retried.
+	// Without an event for the code the job becomes an incident.
+	ThrowError(ctx context.Context, in *ThrowErrorRequest, opts ...grpc.CallOption) (*JobResult, error)
 	// ReportActivity records what an agent did during the job: model calls,
 	// tool calls, file and memory access, subagents. Report an activity when
 	// it starts and again under the same id when it ends. It does not renew
@@ -123,6 +128,16 @@ func (c *workerClient) FailJob(ctx context.Context, in *FailJobRequest, opts ...
 	return out, nil
 }
 
+func (c *workerClient) ThrowError(ctx context.Context, in *ThrowErrorRequest, opts ...grpc.CallOption) (*JobResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JobResult)
+	err := c.cc.Invoke(ctx, Worker_ThrowError_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *workerClient) ReportActivity(ctx context.Context, in *ReportActivityRequest, opts ...grpc.CallOption) (*ReportActivityResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ReportActivityResponse)
@@ -183,6 +198,10 @@ type WorkerServer interface {
 	// FailJob records a failure. The engine retries with backoff, then opens
 	// an incident once the retries are spent.
 	FailJob(context.Context, *FailJobRequest) (*JobResult, error)
+	// ThrowError ends the job with a BPMN error: a business outcome the model
+	// handles with an error event, such as a refused card. It is not retried.
+	// Without an event for the code the job becomes an incident.
+	ThrowError(context.Context, *ThrowErrorRequest) (*JobResult, error)
 	// ReportActivity records what an agent did during the job: model calls,
 	// tool calls, file and memory access, subagents. Report an activity when
 	// it starts and again under the same id when it ends. It does not renew
@@ -225,6 +244,9 @@ func (UnimplementedWorkerServer) CompleteJob(context.Context, *CompleteJobReques
 }
 func (UnimplementedWorkerServer) FailJob(context.Context, *FailJobRequest) (*JobResult, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method FailJob not implemented")
+}
+func (UnimplementedWorkerServer) ThrowError(context.Context, *ThrowErrorRequest) (*JobResult, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ThrowError not implemented")
 }
 func (UnimplementedWorkerServer) ReportActivity(context.Context, *ReportActivityRequest) (*ReportActivityResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReportActivity not implemented")
@@ -331,6 +353,24 @@ func _Worker_FailJob_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Worker_ThrowError_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ThrowErrorRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServer).ThrowError(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Worker_ThrowError_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServer).ThrowError(ctx, req.(*ThrowErrorRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Worker_ReportActivity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ReportActivityRequest)
 	if err := dec(in); err != nil {
@@ -425,6 +465,10 @@ var Worker_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FailJob",
 			Handler:    _Worker_FailJob_Handler,
+		},
+		{
+			MethodName: "ThrowError",
+			Handler:    _Worker_ThrowError_Handler,
 		},
 		{
 			MethodName: "ReportActivity",

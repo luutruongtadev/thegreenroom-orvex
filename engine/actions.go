@@ -188,7 +188,7 @@ func (e *Engine) RequestAction(ctx context.Context, t, id string, c Command, r A
 		if err := dec.Decode(&decoded); err != nil {
 			return err
 		}
-		v, err := p.Action(ctx, c.Step, r.Tool, decoded, vars)
+		v, err := p.Action(ctx, base(c.Step), r.Tool, decoded, vars)
 		if err != nil {
 			return err
 		}
@@ -305,9 +305,13 @@ func (e *Engine) DecideAction(ctx context.Context, t, id, step, key string, d Ac
 		return out, err
 	}
 	// A job parked on this action goes back to the workers.
-	if i, err := e.Get(ctx, t, id); err == nil && i.Status == "retry" && i.Parked == key {
-		if err := e.unpark(ctx, t, id, step, i.Revision); err != nil {
-			return out, err
+	if i, err := e.Get(ctx, t, id); err == nil {
+		for _, w := range i.Waits {
+			if w.Step == step && w.Status == "retry" && w.Parked == key {
+				if err := e.unpark(ctx, t, id, step, w.Revision); err != nil {
+					return out, err
+				}
+			}
 		}
 	}
 	return out, nil

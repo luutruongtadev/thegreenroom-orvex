@@ -62,6 +62,12 @@ class Fake(pb_grpc.WorkerServicer):
         return pb.JobResult(status="retry")
 
 
+    def ThrowError(self, req, ctx):
+        self.thrown = req
+        self.finished.set()
+        return pb.JobResult(status="human")
+
+
 def job(**vars):
     j = pb.Job(instance_id="i1", step="S", revision=1, lease="L", process="P", version=3, business_key="k",
                idempotency_key="t/i1/S")
@@ -128,6 +134,17 @@ def test_denied_fails_the_job_when_unhandled():
 
     run_one(fake, handler)
     assert fake.failed and "Denied" in fake.failed[0] and "delete_all" in fake.failed[0]
+
+
+def test_bpmn_error_is_thrown_not_failed():
+    fake = Fake([])
+
+    def handler(j):
+        raise ow.BpmnError("CARD_REFUSED", "expired", {"tries": 2})
+
+    run_one(fake, handler)
+    assert not fake.failed and fake.thrown.code == "CARD_REFUSED" and fake.thrown.message == "expired"
+    assert fake.thrown.output.fields["tries"].number_value == 2
 
 
 def test_same_action_same_key():

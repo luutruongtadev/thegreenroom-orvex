@@ -23,7 +23,7 @@ func TestVerdictAndImpact(t *testing.T) {
 	if r, e = Compare(context.Background(), q); e == nil || r.Status != Inconclusive {
 		t.Fatal(r.Status, e)
 	}
-	q.Before = Source{Format: ".bpmn", Source: `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"><process id="X"><callActivity id="Other"/></process></definitions>`}
+	q.Before = Source{Format: ".bpmn", Source: `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"><process id="X"><scriptTask id="Other"/></process></definitions>`}
 	if r, e = Compare(context.Background(), q); e == nil || r.Status != Unsupported {
 		t.Fatal(r.Status, e)
 	}

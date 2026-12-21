@@ -107,7 +107,15 @@ async function run(job) {
       await call("CompleteJob", { job: key, output: toStruct(output) });
   } catch (err) {
     if (!lost)
-      await call("FailJob", { job: key, reason: String(err.message || err) });
+      // An error with a bpmnCode leaves by the model's error event.
+      if (err.bpmnCode)
+        await call("ThrowError", {
+          job: key,
+          code: err.bpmnCode,
+          message: String(err.message || ""),
+        });
+      else
+        await call("FailJob", { job: key, reason: String(err.message || err) });
   } finally {
     clearInterval(beat);
   }

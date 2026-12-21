@@ -59,7 +59,8 @@ func (p Policy) check(program verify.Program) error {
 		if n.Kind == "userTask" && n.ID == p.Approval {
 			continue
 		}
-		if n.Kind == "serviceTask" || n.Kind == "endEvent" {
+		// A called process could do anything a job can.
+		if n.Kind == "serviceTask" || n.Kind == "callActivity" || n.Kind == "endEvent" {
 			return fmt.Errorf("%s: every path must first visit human step %q", n.ID, p.Approval)
 		}
 		for _, id := range n.Next {

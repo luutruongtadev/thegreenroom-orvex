@@ -56,8 +56,8 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			}
 		}
 	}
-	writes := s.Kind == "message" || s.Kind == "businessRuleTask" || s.Kind == "boundaryMessage"
-	if s.Kind != "serviceTask" && s.Kind != "userTask" && (s.Inputs != nil || (!writes && (s.Outputs != nil || s.Results != nil))) {
+	writes := s.Kind == "message" || s.Kind == "businessRuleTask" || s.Kind == "boundaryMessage" || s.Kind == "boundaryError"
+	if !s.Activity() && (s.Inputs != nil || (!writes && (s.Outputs != nil || s.Results != nil))) {
 		return fmt.Errorf("mapping requires a service or user task")
 	}
 	if s.Kind == "businessRuleTask" {
@@ -82,6 +82,9 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 		}
 	} else if s.Rules != nil {
 		return fmt.Errorf("rules require a decision")
+	}
+	if len(s.Error) > 256 || strings.TrimSpace(s.Error) != s.Error {
+		return fmt.Errorf("invalid error code")
 	}
 	if s.Kind == "message" || s.Kind == "boundaryMessage" {
 		if s.Message == "" || len(s.Message) > 256 || strings.TrimSpace(s.Message) != s.Message {
@@ -119,6 +122,10 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 		}
 	}
 	for k, x := range s.Inputs {
+		root, _, _ := strings.Cut(source(x), ".")
+		if s.MultiInstance != nil && (root == s.MultiInstance.Item || root == "loopCounter") {
+			continue
+		}
 		if types[source(x)] == "" {
 			return fmt.Errorf("input %s: undeclared %s", k, x)
 		}
@@ -273,6 +280,16 @@ func Input(s *ir.Step, vars map[string]any) (map[string]any, string, error) {
 	return out, a, e
 }
 func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
+	next, err := merged(s, vars, raw)
+	if err != nil {
+		return nil, err
+	}
+	return Values(next, p.Types)
+}
+
+// merged checks raw against the step's declared results and lays its
+// outputs over vars.
+func merged(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
 	results := s.Results
 	// Message payloads come from outside callers, so only declared results pass.
 	if (s.Kind == "message" || s.Kind == "boundaryMessage") && results == nil && len(raw) > 0 {
@@ -304,6 +321,9 @@ func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, e
 		}
 	}
 	next := maps.Clone(vars)
+	if next == nil {
+		next = map[string]any{}
+	}
 	if s.Outputs == nil {
 		maps.Copy(next, raw)
 	} else {
@@ -315,7 +335,7 @@ func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, e
 			put(next, target, v)
 		}
 	}
-	return Values(next, p.Types)
+	return next, nil
 }
 func (p Program) Step(id string) *ir.Step { return p.nodes[id] }
 
@@ -409,7 +429,7 @@ func (p *Program) scopes() error {
 			}
 		}
 		entered[s.ID] = path
-		if len(path) > 0 && s.Kind == "endEvent" && !side[s.ID] {
+		if len(path) > 0 && s.Kind == "endEvent" && s.Error == "" && !side[s.ID] {
 			return fmt.Errorf("%s: parallel branches require a join", s.ID)
 		}
 		for _, f := range path {

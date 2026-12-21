@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/verify"
 )
 
 type Event struct {
@@ -58,15 +60,43 @@ func (e *Engine) Replay(ctx context.Context, t, id string) (int, error) {
 		if i.Revision != prev.Revision+1 {
 			return count, fmt.Errorf("history gap at %d", i.Revision)
 		}
-		if i.Action == "complete" || i.Action == "wake" || i.Action == "correlate" || i.Action == "timeout" {
+		if i.Action == "complete" || i.Action == "wake" || i.Action == "correlate" || i.Action == "timeout" || i.Action == "return" || i.Action == "throw" {
 			if err := prev.focus(i.Handled, prev.Revision); err != nil {
 				return count, err
 			}
 		}
-		if i.Action == "start" || i.Action == "complete" || i.Action == "correlate" || i.Action == "timeout" || (i.Action == "wake" && prev.Status == "timer") {
+		// An error nothing caught left the wait in place as an incident.
+		moved := i.Action == "throw" && (i.Status == "cancelled" || !slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Step == i.Handled }))
+		if moved || i.Action == "return" || i.Action == "start" || i.Action == "complete" || i.Action == "correlate" || i.Action == "timeout" || (i.Action == "wake" && prev.Status == "timer") {
+			branches := maps.Clone(i.Branches)
+			if branches == nil {
+				branches = verify.Branches{}
+			}
+			for key, view := range prev.Branches {
+				if _, ok := branches[key]; ok {
+					continue
+				}
+				// A join in this transition dropped the branch. Conditions
+				// before it still read its view with what changed now.
+				view = maps.Clone(view)
+				for k, v := range i.Variables {
+					if !reflect.DeepEqual(prev.Variables[k], v) {
+						if view == nil {
+							view = map[string]any{}
+						}
+						view[k] = v
+					}
+				}
+				branches[key] = view
+			}
 			prev.Variables = maps.Clone(i.Variables)
-			prev.Branches = maps.Clone(i.Branches)
+			prev.Branches = branches
 			prev.Action = "replay"
+			prev.Raised, prev.Finished, prev.recorded = nil, false, &i
+			if i.Action == "throw" {
+				prev.Raised = &Raised{Code: i.Thrown}
+			}
+			prev.outside = func(string) (bool, error) { return i.Status == "cancelled", nil }
 			if i.Action == "timeout" {
 				prev.Action = "timeout"
 			}

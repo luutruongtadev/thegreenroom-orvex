@@ -23,8 +23,8 @@ func TestMultiInstance(t *testing.T) {
 	if r = compareV2(t, q); r.Changed != 1 || len(r.Differences) == 0 {
 		t.Fatal(r)
 	}
-	if _, err := Compile(q.After, q.Suite.Types); err == nil {
-		t.Fatal("runtime accepted multi-instance")
+	if _, err := Compile(q.After, q.Suite.Types); err != nil {
+		t.Fatal("runtime refused multi-instance", err)
 	}
 }
 

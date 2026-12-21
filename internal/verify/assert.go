@@ -60,7 +60,7 @@ type observations struct {
 }
 
 var functions = map[string]int{
-	"isNodeExecuted": 1, "isNodeSkipped": 1, "isNodeNotReached": 1, "nodeExecCount": 1, "isFlowTaken": 1, "pathContains": 1, "executedBefore": 2, "endedAt": 1, "isCompleted": 0, "isWaitingAt": 1, "varAt": 2, "input": 1, "output": 1, "decisionResult": 1, "decisionRule": 1, "tokenLiveTime": 1, "elapsed": 2, "totalDuration": 0, "timerFired": 1, "messageCorrelated": 1,
+	"isNodeExecuted": 1, "isNodeSkipped": 1, "isNodeNotReached": 1, "nodeExecCount": 1, "isFlowTaken": 1, "pathContains": 1, "executedBefore": 2, "endedAt": 1, "isCompleted": 0, "isWaitingAt": 1, "varAt": 2, "input": 1, "output": 1, "decisionResult": 1, "decisionRule": 1, "tokenLiveTime": 1, "elapsed": 2, "totalDuration": 0, "timerFired": 1, "messageCorrelated": 1, "errorCaught": 1,
 }
 
 func (x observations) environment() (*cel.Env, error) {
@@ -268,13 +268,13 @@ func (x observations) call(name string, args []ref.Val) ref.Val {
 			}
 		}
 		return types.Int(n)
-	case "timerFired", "messageCorrelated":
+	case "timerFired", "messageCorrelated", "errorCaught":
 		s := x.m.nodes[a]
 		if s == nil {
 			return types.False
 		}
 		fired := slices.ContainsFunc(t.Executions, func(e Execution) bool { return e.Step == a && !e.Interrupted })
-		return types.Bool(fired && ((name == "timerFired" && (s.Kind == "timer" || s.Kind == "boundaryTimer")) || (name == "messageCorrelated" && (s.Kind == "message" || s.Kind == "boundaryMessage"))))
+		return types.Bool(fired && ((name == "timerFired" && (s.Kind == "timer" || s.Kind == "boundaryTimer")) || (name == "messageCorrelated" && (s.Kind == "message" || s.Kind == "boundaryMessage")) || (name == "errorCaught" && s.Kind == "boundaryError")))
 	case "input":
 		if v, ok := t.Inputs[a]; ok {
 			return val(v)

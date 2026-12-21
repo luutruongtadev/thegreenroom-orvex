@@ -77,6 +77,25 @@ type Instance struct {
 	Deferred []string       `json:",omitempty"`
 	Fired    map[string]int `json:",omitempty"`
 	Spawned  int            `json:",omitempty"`
+	// Catching lists the error events of the scopes now open. They wait for
+	// nothing, so they have no Wait.
+	Catching []string `json:",omitempty"`
+	// Repeats holds the progress of each task repeating per item.
+	Repeats map[string]*Repeat `json:",omitempty"`
+	// Finished marks the transition that ended a repeated task, for replay.
+	Finished bool `json:",omitempty"`
+	// Raised is the BPMN error this transition threw. On a cancelled
+	// instance it is the error that ended it, for its caller to catch.
+	Raised *Raised `json:",omitempty"`
+	// Thrown is the code a worker or called instance threw in this
+	// transition. Raised may move on to the code of an error end event.
+	Thrown string `json:",omitempty"`
+	// Parent is the call activity that started this instance.
+	Parent *Parent `json:",omitempty"`
+	// outside reports whether a caller of the instance catches an error.
+	outside func(code string) (bool, error)
+	// recorded is the snapshot a replayed transition must reproduce.
+	recorded *Instance
 	// focused is the wait the current transition acts on. kept names a
 	// wait a non-interrupting timer left running.
 	focused               Wait
@@ -106,6 +125,18 @@ type Command struct {
 	// Buffered consumes a buffered message for a correlate transition.
 	Buffered int64 `json:"-"`
 	Output   map[string]any
+	// ErrorCode and ErrorMessage describe the BPMN error of ThrowError.
+	ErrorCode    string `json:",omitempty"`
+	ErrorMessage string `json:",omitempty"`
+}
+
+// Raised is a BPMN error: an expected business outcome the model handles
+// with an error event, unlike a technical failure, which is retried.
+type Raised struct {
+	Code    string
+	Message string `json:",omitempty"`
+	// Output holds the thrown variables until the caller has read them.
+	Output map[string]any `json:",omitempty"`
 }
 
 func Open(ctx context.Context, url string) (*Engine, error) {
@@ -242,6 +273,22 @@ func decodeInstance(raw []byte) (Instance, error) {
 			return i, err
 		}
 	}
+	for _, r := range i.Repeats {
+		for _, list := range [][]any{r.Items, r.Results} {
+			for k, v := range list {
+				x, err := verify.Normalize(v)
+				if err != nil {
+					return i, err
+				}
+				list[k] = x
+			}
+		}
+	}
+	if i.Raised != nil {
+		if err := restore(i.Raised.Output); err != nil {
+			return i, err
+		}
+	}
 	if i.Waits == nil && i.Status != "cancelled" && i.Status != "completed" {
 		w := i.wait()
 		w.Revision = i.Revision
@@ -309,6 +356,17 @@ func (e *Engine) ReleaseTask(ctx context.Context, tenant, id string, c Command) 
 func (e *Engine) AssignTask(ctx context.Context, tenant, id string, c Command) (Instance, error) {
 	return e.change(ctx, tenant, Instance{ID: id}, "assign", c)
 }
+
+// ThrowError ends a job with a BPMN error the model expects, such as a
+// refused card. The innermost error event for c.ErrorCode around the step
+// takes over and may keep c.Output, errorCode and errorMessage. Without
+// one, here or in a calling process, the job becomes an incident.
+func (e *Engine) ThrowError(ctx context.Context, tenant, id string, c Command) (Instance, error) {
+	if c.Lease == "" || c.ErrorCode == "" || len(c.ErrorCode) > 256 || len(c.ErrorMessage) > 4096 {
+		return Instance{}, fmt.Errorf("lease and errorCode (1–256 bytes) required, errorMessage up to 4096 bytes")
+	}
+	return e.change(ctx, tenant, Instance{ID: id}, "throw", c)
+}
 func (e *Engine) Cancel(ctx context.Context, tenant, id string, revision int64) (Instance, error) {
 	return e.change(ctx, tenant, Instance{ID: id}, "cancel", Command{Revision: revision})
 }
@@ -320,6 +378,7 @@ func (e *Engine) change(ctx context.Context, tenant string, i Instance, action s
 func (e *Engine) transition(ctx context.Context, tenant string, i Instance, action string, c Command, requestKey, digest string) (Instance, error) {
 	ctx, span := otel.Tracer("orvex").Start(ctx, "engine."+action)
 	defer span.End()
+	called := false
 	err := pgx.BeginFunc(ctx, e.db, func(tx pgx.Tx) error {
 		if requestKey != "" {
 			inserted, err := tx.Exec(ctx, "INSERT INTO orvex_start_receipts(tenant,request_key,digest,instance_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", tenant, requestKey, digest, i.ID)
@@ -346,6 +405,7 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 				return err
 			}
 			i = current
+			called = i.calls()
 			if i.Status == "completed" || i.Status == "cancelled" {
 				return ErrConflict
 			}
@@ -363,6 +423,9 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 			if action == "complete" && i.Status != "human" && i.Status != "job" {
 				return ErrConflict
 			}
+			if action == "return" && i.Status != "call" || action == "throw" && (i.Status == "call") != (c.Lease == "") {
+				return ErrConflict
+			}
 			if (action == "correlate") != (i.Status == "message") && (action == "correlate" || action == "complete") {
 				return ErrConflict
 			}
@@ -374,7 +437,7 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 		i.Actor, _ = ctx.Value(actorKey{}).(string)
 		i.Action = action
 		i.At = now
-		if action == "expire" || action == "fail" || action == "park" || (action == "complete" && i.Status == "job") {
+		if action == "expire" || action == "fail" || action == "park" || action == "throw" && i.Status != "call" || (action == "complete" && i.Status == "job") {
 			if i.Status != "job" {
 				return ErrConflict
 			}
@@ -407,6 +470,8 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 		}
 
 		moved := false
+		i.Raised, i.Thrown, i.Finished = nil, "", false
+		i.outside = func(code string) (bool, error) { return e.caughtOutside(ctx, tx, tenant, i.ID, i.Parent, code) }
 		switch action {
 		case "fail", "expire":
 			i.Failures++
@@ -458,8 +523,22 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 				return ErrConflict
 			}
 			i.Status = "job"
+			if i.Halted == haltedError {
+				return fmt.Errorf("%w: nothing catches the error thrown at %s; cancel the instance", ErrConflict, i.Step)
+			}
 			if i.Halted != "" {
 				i.Status, i.Halted = i.Halted, ""
+			}
+			if i.Status == "call" {
+				// Call again unless the called instance is still there to
+				// return from.
+				var status string
+				err := tx.QueryRow(ctx, "SELECT status FROM orvex_instances WHERE tenant=$1 AND id=$2", tenant, i.Correlation).Scan(&status)
+				if errors.Is(err, pgx.ErrNoRows) || status == "cancelled" {
+					i.Correlation = childID(i.ID, i.Step, i.Revision+1)
+				} else if err != nil {
+					return err
+				}
 			}
 			i.Failures = 0
 			i.Failure = ""
@@ -467,6 +546,7 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 			i.Waits = nil
 			i.Deferred = nil
 			i.Arrivals = nil
+			i.Catching, i.Repeats = nil, nil
 			i.Branches = nil
 			i.Form = nil
 			i.Assignee = ""
@@ -503,8 +583,18 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 					return err
 				}
 			}
+			if action == "throw" {
+				i.Raised, i.Thrown = &Raised{c.ErrorCode, c.ErrorMessage, c.Output}, c.ErrorCode
+			}
 			moved = true
-			if err := i.advanceProgram(ctx, p, c.Output, now); err != nil {
+			if err := i.advanceProgram(ctx, p, c.Output, now); errors.Is(err, errUncaught) {
+				// Someone must look: nothing in the model expects this.
+				moved = false
+				if i.Status == "call" {
+					i.Halted = "call"
+				}
+				i.Status, i.Failure = "incident", "uncaught error "+i.Raised.String()
+			} else if err != nil {
 				return err
 			}
 		}
@@ -514,8 +604,12 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 		}
 		i.Revision++
 		if action == "start" {
-			_, err := tx.Exec(ctx, `INSERT INTO orvex_instances(tenant,id,process,version,business_key,revision,status,worker,due,snapshot)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, tenant, i.ID, i.Process, i.Version, i.BusinessKey, i.Revision, i.Status, i.Worker, i.Due, i)
+			parent := ""
+			if i.Parent != nil {
+				parent = i.Parent.ID
+			}
+			_, err := tx.Exec(ctx, `INSERT INTO orvex_instances(tenant,id,process,version,business_key,revision,status,worker,due,snapshot,parent)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, tenant, i.ID, i.Process, i.Version, i.BusinessKey, i.Revision, i.Status, i.Worker, i.Due, i, parent)
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "23505" {
 				return ErrConflict
@@ -558,8 +652,12 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 	}
 	for _, w := range i.Waits {
 		if w.Status == "message" && w.Revision == i.Revision {
-			return e.deliver(ctx, tenant, i), nil
+			i = e.deliver(ctx, tenant, i)
+			break
 		}
+	}
+	if called || i.calls() || i.Parent != nil && (i.Status == "completed" || i.Status == "cancelled") {
+		return e.settle(ctx, tenant, i), nil
 	}
 	return i, nil
 }

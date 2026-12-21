@@ -24,6 +24,22 @@ import (
 // the job again.
 type Handler func(ctx context.Context, job *workerpb.Job) (map[string]any, error)
 
+// Error is a BPMN error: an outcome the model handles with an error event,
+// such as a refused card. Return it from a Handler, or wrap it, to leave the
+// step by that event at once. Any other error is a failure and is retried.
+type Error struct {
+	Code, Message string
+	// Output holds variables the error event may keep.
+	Output map[string]any
+}
+
+func (e *Error) Error() string {
+	if e.Message == "" {
+		return e.Code
+	}
+	return e.Code + ": " + e.Message
+}
+
 type Options struct {
 	Tenant, Worker string
 	// Concurrency is the most jobs handled at once. Default 1, at most 32.
@@ -172,7 +188,13 @@ func handle(ctx context.Context, c workerpb.WorkerClient, o Options, h Handler, 
 	}
 	report, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stop()
-	if err != nil {
+	var business *Error
+	if errors.As(err, &business) {
+		var s *structpb.Struct
+		if s, err = structpb.NewStruct(business.Output); err == nil {
+			_, err = c.ThrowError(report, &workerpb.ThrowErrorRequest{Job: key, Code: business.Code, Message: business.Message, Output: s})
+		}
+	} else if err != nil {
 		_, err = c.FailJob(report, &workerpb.FailJobRequest{Job: key, Reason: err.Error()})
 	} else {
 		var s *structpb.Struct

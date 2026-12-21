@@ -32,6 +32,7 @@ func (e *Engine) Fork(ctx context.Context, t, id string, r ForkRequest) (Instanc
 	}
 	now := i.At
 	i.Action = "sandbox"
+	i.Raised, i.Thrown, i.Finished = nil, "", false
 	if r.Revision == 1 && r.Step == "" {
 		if r.Timeout {
 			return Instance{}, ErrConflict
@@ -138,7 +139,8 @@ func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
 			if key == "" {
 				key = base(w.Step)
 			}
-			if _, exists := f.Suite.Mocks[key]; exists {
+			_, run, repeats := repeated(w.Step)
+			if _, exists := f.Suite.Mocks[key]; exists && !repeats {
 				f.Warnings = append(f.Warnings, "Shared mock key: "+key)
 				continue
 			}
@@ -151,6 +153,20 @@ func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
 				if next.Action == "timeout" && w.Deadline != nil {
 					mock.Seconds = int64(w.Deadline.Sub(s.At)/time.Second) + 1
 					found = true
+					break
+				}
+				if next.Action == "throw" {
+					mock.Error, found = next.Thrown, true
+					mock.Seconds = int64(next.At.Sub(s.At) / time.Second)
+					break
+				}
+				if next.Action == "return" {
+					child, err := e.Get(ctx, t, w.Correlation)
+					if err != nil {
+						return f, err
+					}
+					mock.Output, found = child.Variables, true
+					mock.Seconds = int64(next.At.Sub(s.At) / time.Second)
 					break
 				}
 				if next.Action == "complete" || next.Action == "correlate" {
@@ -168,6 +184,25 @@ func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
 					}
 					break
 				}
+			}
+			if repeats {
+				// Each run of a repeated task is one visit, in item order. A
+				// run its task ended without waits past every other.
+				all := f.Suite.Mocks[key]
+				for len(all.Visits) <= run {
+					all.Visits = append(all.Visits, verify.VisitMock{Seconds: 1 << 30})
+				}
+				if found {
+					all.Visits[run] = verify.VisitMock{Seconds: mock.Seconds, Output: mock.Output, Error: mock.Error}
+				}
+				f.Suite.Mocks[key] = all
+				dropped := slices.ContainsFunc(h[n+1:], func(next Instance) bool {
+					return !slices.ContainsFunc(next.Waits, func(o Wait) bool { return o.Step == w.Step && o.Revision == w.Revision }) && next.Handled != w.Step
+				})
+				if !found && !dropped {
+					f.Missing = append(f.Missing, fmt.Sprintf("%s (%s)", w.Step, key))
+				}
+				continue
 			}
 			if !found {
 				f.Missing = append(f.Missing, fmt.Sprintf("%s (%s)", w.Step, key))

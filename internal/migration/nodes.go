@@ -44,11 +44,9 @@ func elementAction(kind string) string {
 	switch kind {
 	case "process", "message", "subProcess", "sequenceFlow", "intermediateCatchEvent", "boundaryEvent",
 		"startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway",
-		"eventBasedGateway", "businessRuleTask":
+		"inclusiveGateway", "eventBasedGateway", "businessRuleTask", "callActivity", "error":
 		return ""
-	case "callActivity":
-		return "Inventory the called process and its bindings. Inline a compatible subprocess and test variable scope."
-	case "inclusiveGateway", "complexGateway":
+	case "complexGateway":
 		return "Model supported branch combinations explicitly and test activation and join behavior."
 	case "scriptTask", "sendTask", "manualTask":
 		return "Replace with a service or user task as appropriate. Port side effects and verify the results."
@@ -61,13 +59,16 @@ func elementAction(kind string) string {
 	}
 }
 
-func childAction(kind string) string {
+func childAction(kind, parent string) string {
+	if kind == "multiInstanceLoopCharacteristics" && (parent == "userTask" || parent == "serviceTask" || parent == "callActivity") {
+		return ""
+	}
 	switch kind {
 	case "multiInstanceLoopCharacteristics", "standardLoopCharacteristics":
-		return "Move iteration into an idempotent worker or remodel the flow. Test empty collections, ordering and partial failures."
+		return "Move the repeated steps into their own process and repeat a call activity instead. Test empty collections, ordering and partial failures."
 	case "timeDate":
 		return "Model the absolute deadline with an external scheduler or a supported duration. Test timezone and overdue cases."
-	case "errorEventDefinition", "signalEventDefinition", "escalationEventDefinition", "conditionalEventDefinition", "terminateEventDefinition", "compensateEventDefinition":
+	case "signalEventDefinition", "escalationEventDefinition", "conditionalEventDefinition", "terminateEventDefinition", "compensateEventDefinition":
 		return "Replace the event with explicit routing or an adapter that preserves its scope and delivery semantics. Compare on staging."
 	}
 	return ""
@@ -106,7 +107,7 @@ func camunda7Action(kind, feature, value string, element bool) (status, action s
 	case "decisionRef":
 		return "needs-change", "Supply the DMN and use a supported decision binding. Check version selection, hit policy and result shape."
 	case "collection", "elementVariable":
-		return "needs-change", "Replace the unsupported iteration construct and test how element variables are scoped."
+		return "needs-review", "Repeated tasks and call activities are supported. Test how element variables are scoped."
 	default:
 		return "needs-change", "Review this Camunda extension. Replace its behavior or confirm it is safe to remove from a migration copy."
 	}
@@ -114,7 +115,7 @@ func camunda7Action(kind, feature, value string, element bool) (status, action s
 
 func isNode(parent, kind string) bool {
 	if parent == "definitions" {
-		return kind == "process" || kind == "message"
+		return kind == "process" || kind == "message" || kind == "error"
 	}
 	if parent != "process" && parent != "subProcess" {
 		return false

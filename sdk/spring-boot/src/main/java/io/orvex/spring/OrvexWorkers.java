@@ -135,6 +135,10 @@ public final class OrvexWorkers implements SmartInitializingSingleton, AutoClose
                   if (lost.get()) throw new IllegalStateException("Lease renewal failed");
                   return response;
                 });
+      } catch (OrvexError ex) {
+        // The handler's database work was rolled back with its transaction.
+        if (!lost.get()) client.finish(job, "error", ex.body(client.json));
+        return true;
       } catch (RuntimeException ex) {
         log.warn("Orvex worker {} failed ({})", type, ex.getClass().getSimpleName());
         if (!lost.get()) client.finish(job, "fail", null);

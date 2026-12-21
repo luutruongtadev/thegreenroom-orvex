@@ -58,6 +58,7 @@ type Case struct {
 	Now       int64
 }
 type VisitMock struct {
+	Error   string `json:",omitempty"`
 	Seconds int64
 	Output  map[string]any
 }
@@ -66,7 +67,11 @@ type Failure struct {
 	Seconds int64
 }
 type Mock struct {
-	Failures []Failure `json:",omitempty"`
+	// Error makes the job, or the called process, end with this BPMN error
+	// code instead of its output. ErrorMessage goes with it.
+	Error        string    `json:",omitempty"`
+	ErrorMessage string    `json:",omitempty"`
+	Failures     []Failure `json:",omitempty"`
 	// Visits overrides Seconds and Output for successive user or service tasks using this mock.
 	// After the listed visits, the base mock applies.
 	Visits []VisitMock `json:",omitempty"`
@@ -88,7 +93,9 @@ type Trace struct {
 	Snapshots map[string]map[string]any `json:"-"`
 
 	Executions []Execution
-	Incident   string      `json:",omitempty"`
+	Incident   string `json:",omitempty"`
+	// Error is the code of a BPMN error nothing caught.
+	Error      string      `json:",omitempty"`
 	TaskVisits []TaskVisit `json:",omitempty"`
 	Outputs    map[string]map[string]any
 	Inputs     map[string]map[string]any
@@ -148,9 +155,13 @@ type Program struct {
 	paths         map[string][]string
 	joins         map[string][]string
 	nodes         map[string]*ir.Step
-	Degree        map[string]int
-	plan          *ir.Plan
-	routes        map[string][]route
+	// inner holds what one run of a repeated task does; the plan's step
+	// writes only the output collection. until holds its end condition.
+	inner  map[string]*ir.Step
+	until  map[string]expression.Condition
+	Degree map[string]int
+	plan   *ir.Plan
+	routes map[string][]route
 	// rules holds the compiled rows of each decision table.
 	rules map[string][]route
 	// actions holds the compiled action rules of each job.
@@ -212,6 +223,13 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 			m.closes[sc.Exit] = sc.ID
 		}
 	}
+	m.inner, m.until = map[string]*ir.Step{}, map[string]expression.Condition{}
+	for _, s := range p.Steps {
+		callResults(s, types)
+		if s.MultiInstance != nil {
+			m.repeat(s)
+		}
+	}
 	if err := m.scopes(); err != nil {
 		return Program{}, err
 	}
@@ -225,6 +243,13 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 				key := [2]string{s.AttachedTo, s.Message}
 				if seenBoundary[key] {
 					return Program{}, fmt.Errorf("%s: duplicate boundary message %q", s.AttachedTo, s.Message)
+				}
+				seenBoundary[key] = true
+			}
+			if s.Kind == "boundaryError" {
+				key := [2]string{s.AttachedTo + "\x00error", s.Error}
+				if seenBoundary[key] {
+					return Program{}, fmt.Errorf("%s: two events catch the same error %q", s.AttachedTo, s.Error)
 				}
 				seenBoundary[key] = true
 			}
@@ -245,11 +270,14 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 			return Program{}, fmt.Errorf("%s: repeating timers unsupported in Verify", s.ID)
 		}
 		if s.MultiInstance != nil {
-			if err := m.validateMultiInstance(s); err != nil {
+			if err := m.validateMultiInstance(s, types); err != nil {
 				return Program{}, fmt.Errorf("%s: %w", s.ID, err)
 			}
 		}
 		if err := checkBinding(s, types); err != nil {
+			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
+		}
+		if err := checkAI(m.Body(s), types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
 		}
 		if err := checkBudget(s); err != nil {
@@ -375,6 +403,15 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 const cyclicStepLimit = 1000
 
 func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
+	return m.runThrown(ctx, vars, now, mocks, map[string]int64{})
+}
+
+// runThrown runs once knowing when errors are thrown. A step sweep cannot
+// tell that a later step throws while an earlier one still runs, so the
+// first error found restarts the run with its time known, which then cuts
+// short what it interrupts. Each restart finds an earlier error or none.
+func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock, thrown map[string]int64) (Trace, error) {
+	initial := vars
 	t := Trace{Warnings: slices.Clone(m.previewWarnings), Now: now, Outputs: map[string]map[string]any{}, Inputs: map[string]map[string]any{}}
 	vars = maps.Clone(vars)
 	delete(vars, "now")
@@ -387,8 +424,9 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 	// event fired. Compile keeps them from writing variables.
 	side := map[string]map[string]any{}
 	// Scope events fire at a deadline set when their scope is entered.
-	c := clock{deadline: map[string]int64{}, fired: map[string]bool{}, ready: ready, clocks: clocks, side: side}
-	m.arm(m.plan.Process, now, mocks, c.deadline)
+	c := clock{deadline: map[string]int64{}, fired: map[string]bool{}, ready: ready, clocks: clocks, side: side,
+		thrown: thrown, entries: map[string]int{}, raised: map[string]map[string]any{}}
+	m.arm(m.plan.Process, now, mocks, c)
 	if err := m.place(&t, c, branches, vars, now, mocks); err != nil {
 		return t, err
 	}
@@ -428,7 +466,7 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 		}
 		at := clocks[s.ID]
 		if sc := m.opens[s.ID]; sc != "" {
-			m.arm(sc, at, mocks, c.deadline)
+			m.arm(sc, at, mocks, c)
 		}
 		for _, policy := range m.checkpoints[s.ID] {
 			t.checkVariables(s.ID, local, policy.Variables)
@@ -441,24 +479,35 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 		var output map[string]any
 		var remind *ir.Step
 		writes := false
+		var raised *raisedError
+		if s.Kind == "endEvent" && s.Error != "" {
+			raised = &raisedError{code: s.Error}
+		}
+		runs := len(t.Executions)
 		if s.Event() {
 			// The wait was counted on the task or scope it interrupts.
 			duration = 0
+			if s.Kind == "boundaryError" && !onSide {
+				output, writes = declared(s, c.raised[s.ID]), true
+			}
 			if s.Kind == "boundaryMessage" && !onSide {
 				output, writes = mocks[s.Message].Output, true
 			}
 		}
 		if s.MultiInstance != nil {
 			previous := instances
-			var err error
-			duration, err = m.runMultiInstance(ctx, &t, s, local, at, mocks, visits, &instances)
+			r, err := m.runMultiInstance(ctx, &t, s, local, at, mocks, visits, &instances)
 			if err != nil {
 				return t, fmt.Errorf("%s: %w", s.ID, err)
+			}
+			duration, incident, raised = r.duration, r.incident, r.raised
+			if !onSide {
+				output, writes = r.output, s.Results != nil
 			}
 			if instances == previous {
 				t.Path = t.Path[:len(t.Path)-1]
 			}
-		} else if s.Kind == "serviceTask" || s.Kind == "userTask" || s.Kind == "message" {
+		} else if s.Activity() || s.Kind == "message" {
 			var err error
 			if s.Kind == "message" {
 				if _, err = Correlation(s, local); err != nil {
@@ -483,6 +532,9 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 					return t, err
 				}
 			}
+			if s.Kind != "message" && mock.Error != "" && !incident {
+				raised = &raisedError{mock.Error, mock.ErrorMessage, mock.Output}
+			}
 			// A task still running when its boundary timer fires is
 			// interrupted: its output is discarded and the timer path runs.
 			b := m.nodes[s.Boundary]
@@ -494,12 +546,15 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			}
 			if b != nil && duration > b.Seconds {
 				duration = b.Seconds
-				incident = false
+				incident, raised = false, nil
 				exec.Interrupted = true
 				targets = []string{b.ID}
-			} else if !onSide {
+			} else if !onSide && raised == nil {
 				// Side steps never write variables.
 				output, writes = mock.Output, true
+				if s.Kind == "callActivity" {
+					output = m.ChildOutput(s, mock.Output)
+				}
 			}
 		}
 		if at > math.MaxInt64-duration {
@@ -522,7 +577,12 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			exec.Interrupted = true
 		}
 		if s.MultiInstance == nil {
+			if raised != nil {
+				exec.Interrupted = true
+			}
 			t.Executions = append(t.Executions, exec)
+		} else if cut {
+			t.Executions = append(t.Executions[:runs], cutRuns(t.Executions[runs:], cutAt)...)
 		}
 		if cut {
 			continue
@@ -532,6 +592,30 @@ func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mo
 			t.Now = max(t.Now, exec.Finished)
 			t.Variables = vars
 			return t, nil
+		}
+		if raised != nil {
+			at += duration
+			t.Now = max(t.Now, at)
+			e := m.catcher(s, raised.code)
+			if e == nil {
+				t.Incident, t.Error, t.Variables = s.ID, raised.code, vars
+				return t, nil
+			}
+			key := c.entry(e)
+			if known, ok := thrown[key]; !ok || at < known {
+				thrown[key] = at
+				return m.runThrown(ctx, initial, now, mocks, thrown)
+			}
+			if !m.Trigger(e.ID) {
+				delete(ready, m.scopeMap[e.AttachedTo].Exit)
+			}
+			c.raised[e.ID] = raised.values()
+			if !c.fired[e.ID] {
+				c.fired[e.ID] = true
+				ready[e.ID]++
+				clocks[e.ID] = at
+			}
+			continue
 		}
 		if s.Kind == "businessRuleTask" {
 			out, rule, err := m.Decide(ctx, s.ID, local, at)
@@ -659,12 +743,26 @@ type clock struct {
 	ready    map[string]int
 	clocks   map[string]int64
 	side     map[string]map[string]any
+	// thrown holds when each error event catches, by entry of its scope;
+	// raised holds what the error carried.
+	thrown  map[string]int64
+	entries map[string]int
+	raised  map[string]map[string]any
 }
+
+func (c clock) entry(e *ir.Step) string { return fmt.Sprintf("%s@%d", e.ID, c.entries[e.AttachedTo]) }
 
 // arm sets when the events of a scope fire: a timer after its seconds and
 // a message after its mock's seconds. A message without a mock never comes.
-func (m Program) arm(scope string, at int64, mocks map[string]Mock, deadline map[string]int64) {
+func (m Program) arm(scope string, at int64, mocks map[string]Mock, c clock) {
+	c.entries[scope]++
 	for _, e := range m.events[scope] {
+		if e.Kind == "boundaryError" {
+			if at, ok := c.thrown[c.entry(e)]; ok {
+				c.deadline[e.ID] = at
+			}
+			continue
+		}
 		delay := e.Seconds
 		if e.Kind == "boundaryMessage" {
 			mock, ok := mocks[e.Message]
@@ -674,7 +772,7 @@ func (m Program) arm(scope string, at int64, mocks map[string]Mock, deadline map
 			delay = mock.Seconds
 		}
 		if at <= math.MaxInt64-delay {
-			deadline[e.ID] = at + delay
+			c.deadline[e.ID] = at + delay
 		}
 	}
 }

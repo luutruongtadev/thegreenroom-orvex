@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 )
 
-func parseMultiInstance(d *xml.Decoder, start xml.StartElement) (*ir.MultiInstance, error) {
+func parseMultiInstance(d *xml.Decoder, start xml.StartElement, language string) (*ir.MultiInstance, error) {
 	loop := &ir.MultiInstance{}
 	for _, a := range start.Attr {
 		switch {
@@ -35,6 +36,11 @@ func parseMultiInstance(d *xml.Decoder, start xml.StartElement) (*ir.MultiInstan
 			Text  string     `xml:",chardata"`
 			Other []struct{} `xml:",any"`
 		} `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL loopCardinality"`
+		Until []struct {
+			Text     string     `xml:",chardata"`
+			Language string     `xml:"language,attr"`
+			Other    []struct{} `xml:",any"`
+		} `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL completionCondition"`
 		Extensions []struct {
 			Loops []struct {
 				Attrs    []xml.Attr `xml:",any,attr"`
@@ -47,8 +53,17 @@ func parseMultiInstance(d *xml.Decoder, start xml.StartElement) (*ir.MultiInstan
 	if err := d.DecodeElement(&body, &start); err != nil {
 		return nil, err
 	}
-	if len(body.Other) > 0 || len(body.Cardinality) > 1 || len(body.Extensions) > 1 {
+	if len(body.Other) > 0 || len(body.Cardinality) > 1 || len(body.Extensions) > 1 || len(body.Until) > 1 {
 		return nil, fmt.Errorf("unsupported multi-instance body")
+	}
+	if len(body.Until) == 1 && strings.TrimSpace(body.Until[0].Text) != "" {
+		if len(body.Until[0].Other) > 0 {
+			return nil, fmt.Errorf("unsupported multi-instance completion condition")
+		}
+		loop.Until = &expression.Expression{Language: language, Source: strings.TrimSpace(body.Until[0].Text)}
+		if l := body.Until[0].Language; l != "" {
+			loop.Until.Language = l
+		}
 	}
 	if len(body.Cardinality) == 1 {
 		if len(body.Cardinality[0].Other) > 0 {
@@ -74,6 +89,10 @@ func parseMultiInstance(d *xml.Decoder, start xml.StartElement) (*ir.MultiInstan
 				loop.Collection = strings.TrimSpace(a.Value)
 			case "inputElement":
 				loop.Item = strings.TrimSpace(a.Value)
+			case "outputCollection":
+				loop.OutputCollection = strings.TrimSpace(a.Value)
+			case "outputElement":
+				loop.OutputElement = strings.TrimSpace(a.Value)
 			default:
 				return nil, fmt.Errorf("unsupported multi-instance attribute %s", a.Name.Local)
 			}
@@ -81,6 +100,9 @@ func parseMultiInstance(d *xml.Decoder, start xml.StartElement) (*ir.MultiInstan
 	}
 	if (loop.Collection == "") == (loop.Cardinality == "") || loop.Cardinality != "" && loop.Item != "" {
 		return nil, fmt.Errorf("unsupported multi-instance collection/cardinality binding")
+	}
+	if (loop.OutputCollection == "") != (loop.OutputElement == "") {
+		return nil, fmt.Errorf("multi-instance output needs outputCollection and outputElement")
 	}
 	return loop, nil
 }

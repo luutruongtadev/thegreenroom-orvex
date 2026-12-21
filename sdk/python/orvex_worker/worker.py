@@ -10,7 +10,7 @@ from google.protobuf import json_format, struct_pb2
 
 from . import _context
 from ._pb import worker_pb2 as pb, worker_pb2_grpc as pb_grpc
-from ._errors import Parked
+from ._errors import BpmnError, Parked
 from .activity import Reporter
 
 _TRANSIENT = {grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED, grpc.StatusCode.RESOURCE_EXHAUSTED,
@@ -175,7 +175,11 @@ def _handle(stub, o, handler, j, slots):
         if job.lost.is_set() or isinstance(err, Parked):
             return
         try:
-            if err is not None:
+            if isinstance(err, BpmnError):
+                s = struct_pb2.Struct()
+                json_format.ParseDict(err.output, s)
+                stub.ThrowError(pb.ThrowErrorRequest(job=key, code=err.code, message=err.message[:4096], output=s), timeout=10)
+            elif err is not None:
                 stub.FailJob(pb.FailJobRequest(job=key, reason=("%s: %s" % (type(err).__name__, err))[:1000]), timeout=10)
             else:
                 s = struct_pb2.Struct()
