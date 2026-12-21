@@ -8,7 +8,7 @@
   </parent>
   <groupId>io.github.luutruongtadev</groupId>
   <artifactId>orvex-spring-boot-starter</artifactId>
-  <version>0.3.0-SNAPSHOT</version>
+  <version>1.3.0</version>
   <name>Orvex Spring Boot Starter</name>
   <description>Orvex client, transactional outbox and workers for Spring Boot</description>
   <url>https://github.com/luutruongtadev/thegreenroom-orvex</url>

@@ -15,21 +15,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/gatewire"
 	"github.com/luutruongtadev/thegreenroom-orvex/worker"
 )
 
 // GateRequest is what the hook sends for one tool call of an agent.
-type GateRequest struct {
-	Event     string         `json:"event,omitempty"`
-	Tool      string         `json:"tool"`
-	Args      map[string]any `json:"args"`
-	ToolUseID string         `json:"toolUseId,omitempty"`
-	// Mode is Claude Code's permission_mode. Some modes show no dialog.
-	Mode string `json:"mode,omitempty"`
-	// Parent is the tool_use_id of the agent's call that made this one:
-	// Castwork's codemode asks for each tool call its code makes.
-	Parent string `json:"parent,omitempty"`
-}
+type GateRequest = gatewire.Request
+
+// GateAnswer is the gate's decision about one tool call.
+type GateAnswer = gatewire.Answer
 
 // Unattended reports whether Claude Code answers "ask" without a person in
 // this permission mode, so a hook asking for approval reaches nobody.
@@ -39,13 +33,6 @@ func Unattended(mode string) bool {
 		return true
 	}
 	return false
-}
-
-// GateAnswer is the decision returned to the hook.
-type GateAnswer struct {
-	Ask    bool   `json:"ask,omitempty"`
-	Allow  bool   `json:"allow"`
-	Reason string `json:"reason"`
 }
 
 // gateServer answers the agent's hook for the duration of one step. It listens

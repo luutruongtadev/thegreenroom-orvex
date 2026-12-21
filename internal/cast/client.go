@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"sync"
 	"time"
 )
@@ -35,7 +33,7 @@ type Tool struct {
 // a time.
 type Client struct {
 	mu     sync.Mutex
-	cmd    *exec.Cmd
+	kill   func()
 	in     io.WriteCloser
 	out    *bufio.Reader
 	stderr *tail
@@ -70,27 +68,12 @@ func Start(ctx context.Context, s Server) (*Client, error) {
 	if s.Command == "" {
 		return nil, errors.New("server has no command")
 	}
-	cmd := exec.Command(s.Command, s.Args...)
-	cmd.Dir = s.Cwd
-	cmd.Env = os.Environ()
-	for k, v := range s.Env {
-		cmd.Env = append(cmd.Env, k+"="+os.ExpandEnv(v))
-	}
-	c := &Client{cmd: cmd, stderr: &tail{}, done: make(chan struct{})}
-	cmd.Stderr = c.stderr
-	var err error
-	if c.in, err = cmd.StdinPipe(); err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
+	c := &Client{stderr: &tail{}}
+	p, err := startServer(s, c.stderr)
 	if err != nil {
 		return nil, err
 	}
-	c.out = bufio.NewReaderSize(stdout, 1<<16)
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	go func() { _ = cmd.Wait(); close(c.done) }()
+	c.in, c.out, c.kill, c.done = p.in, bufio.NewReaderSize(p.out, 1<<16), p.kill, p.done
 	var init struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
@@ -157,7 +140,7 @@ func (c *Client) Close() {
 	select {
 	case <-c.done:
 	case <-time.After(2 * time.Second):
-		_ = c.cmd.Process.Kill()
+		c.kill()
 		<-c.done
 	}
 }
@@ -198,7 +181,7 @@ func (c *Client) request(ctx context.Context, method string, params any, out any
 		case a = <-got:
 		case <-ctx.Done():
 			// The reader is left blocked; the server is now out of step.
-			_ = c.cmd.Process.Kill()
+			c.kill()
 			return ctx.Err()
 		}
 		if a.err != nil {

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/cast"
-	"github.com/luutruongtadev/thegreenroom-orvex/internal/devkit"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/gatewire"
 )
 
 // Castwork inside a Dev Kit step. The step's gate decides about each tool
@@ -114,26 +114,26 @@ func freshCastTickets() bool {
 	return fresh
 }
 
-func (g *httpFlowGate) post(ctx context.Context, r devkit.GateRequest) (devkit.GateAnswer, bool) {
+func (g *httpFlowGate) post(ctx context.Context, r gatewire.Request) (gatewire.Answer, bool) {
 	if g.refusal != "" || g.url == "" {
-		return devkit.GateAnswer{Reason: g.refusal}, false
+		return gatewire.Answer{Reason: g.refusal}, false
 	}
 	body, _ := json.Marshal(r)
 	req, err := http.NewRequestWithContext(ctx, "POST", g.url, bytes.NewReader(body))
 	if err != nil {
-		return devkit.GateAnswer{Reason: err.Error()}, false
+		return gatewire.Answer{Reason: err.Error()}, false
 	}
 	req.Header.Set("Authorization", "Bearer "+g.token)
 	req.Header.Set("Content-Type", "application/json")
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
-		return devkit.GateAnswer{Reason: "Orvex gate unreachable: " + err.Error()}, false
+		return gatewire.Answer{Reason: "Orvex gate unreachable: " + err.Error()}, false
 	}
 	defer res.Body.Close()
-	var a devkit.GateAnswer
+	var a gatewire.Answer
 	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&a) != nil {
-		return devkit.GateAnswer{Reason: "Orvex gate answered " + res.Status}, false
+		return gatewire.Answer{Reason: "Orvex gate answered " + res.Status}, false
 	}
 	return a, true
 }
@@ -141,7 +141,7 @@ func (g *httpFlowGate) post(ctx context.Context, r devkit.GateRequest) (devkit.G
 func (g *httpFlowGate) Check(ctx context.Context, id, tool string, args json.RawMessage) (string, string) {
 	var a map[string]any
 	_ = json.Unmarshal(args, &a)
-	r := devkit.GateRequest{Event: "PreToolUse", Tool: tool, Args: a, ToolUseID: id, Mode: g.mode}
+	r := gatewire.Request{Event: "PreToolUse", Tool: tool, Args: a, ToolUseID: id, Mode: g.mode}
 	if !g.session {
 		r.Event, r.Parent = "", g.parent
 	}
@@ -167,5 +167,5 @@ func (g *httpFlowGate) Settle(ctx context.Context, id, tool string, approved boo
 	if approved {
 		event = "PostToolUse"
 	}
-	g.post(ctx, devkit.GateRequest{Event: event, Tool: tool, ToolUseID: id})
+	g.post(ctx, gatewire.Request{Event: event, Tool: tool, ToolUseID: id})
 }

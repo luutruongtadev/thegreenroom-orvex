@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,11 @@ import (
 func TestAskDuringRun(t *testing.T) {
 	c, log := fakeLogged(t, nil)
 	c.Limits.Timeout = 300 * time.Millisecond
+	if runtime.GOOS == "js" {
+		// On Node the fake server is this test binary in WebAssembly, which
+		// takes longer than that to start.
+		c.Limits.Timeout = 5 * time.Second
+	}
 	var asked []string
 	answers := []struct {
 		action  string
@@ -28,7 +34,7 @@ func TestAskDuringRun(t *testing.T) {
 	}
 	ctx := WithAsker(context.Background(), func(ctx context.Context, msg string, schema map[string]any) (string, map[string]any, error) {
 		asked = append(asked, msg)
-		time.Sleep(400 * time.Millisecond) // longer than the deadline
+		time.Sleep(c.Limits.Timeout + 100*time.Millisecond) // longer than the deadline
 		a := answers[0]
 		answers = answers[1:]
 		return a.action, a.content, a.err

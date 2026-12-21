@@ -4,7 +4,6 @@ on:
     paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**", "scripts/spring/**"]
   push:
     branches: [main, codex/spring-starter, codex/spring-roadmap, codex/performance-lab]
-    tags: ["spring-boot-starter-v*"]
     paths: ["sdk/spring-boot/**", "engine/**", "cmd/orvex/**", ".github/workflows/spring-starter.yml", "go.*", "internal/**", "scripts/spring/**"]
   workflow_dispatch:
     inputs:
@@ -94,23 +93,6 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           curl --fail --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18788/api/v1/tenants/spring/definitions
           mvn -B -ntp -Dmaven.repo.local="$RUNNER_TEMP/m2" clean verify
-  release:
-    if: startsWith(github.ref, 'refs/tags/spring-boot-starter-v')
-    needs: consumer
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: spring-maven
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=${GITHUB_REF_NAME#spring-boot-starter-v}
-          file="orvex-spring-boot-starter-$version.zip"
-          sha256sum -c "$file.sha256"
-          gh release create "$GITHUB_REF_NAME" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "Orvex Spring Boot Starter $version" --notes "Maven repository with JAR, POM, sources and Javadoc. See https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/spring-boot.md for installation and required engine version."
   central:
     needs: consumer
     if: github.event_name == 'workflow_dispatch' && inputs.stage_central && github.ref == 'refs/heads/main'

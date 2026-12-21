@@ -126,6 +126,6 @@ SELECT orvex.enqueue_start('order-created/7','Order',17,'7','{"amount":42}'::jso
 
 [Workflow](../.github/workflows/spring-starter.yml) chạy unit test, tạo gói, chuyển ZIP sang hai runner mới, kiểm tra checksum, chạy Orvex Verify trên model mẫu và chạy Maven độc lập với engine thật. Verify dùng cùng model ở hai đầu để kiểm tra khả năng mô phỏng. Kiểm tra thay đổi nghiệp vụ cần thêm baseline riêng.
 
-Tag `spring-boot-starter-v<version>` phải khớp POM. Chỉ khi cả hai runner qua, CI mới tạo GitHub Release riêng và giữ nguyên latest của Dev Kit. Phiên bản Starter và engine được quản lý độc lập.
+Từ bản 1.3.0, Starter phát hành cùng tag `orvex-vX.Y.Z` và cùng phiên bản với mọi sản phẩm Orvex, trong release chung có cả engine. Xem [sản phẩm và phát hành](products.md). Tag `spring-boot-starter-v0.1.0` và `spring-boot-starter-v0.2.0` là các bản phát hành riêng trước đó.
 
 Muốn đưa lên Maven Central, xác minh namespace `io.github.luutruongtadev` và tạo environment `central` có bảo vệ nhánh main cùng các secret `CENTRAL_USERNAME`, `CENTRAL_PASSWORD` (token Portal), `MAVEN_GPG_PRIVATE_KEY` (ASCII armored), `MAVEN_GPG_PASSPHRASE`. Công bố public key của người ký. Chạy workflow thủ công trên main với `stage_central`. Job ký đúng các file đã test và tải lên theo chế độ USER_MANAGED. Kiểm tra kết quả validation và duyệt phát hành trên Portal.

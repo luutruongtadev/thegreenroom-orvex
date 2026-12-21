@@ -532,9 +532,51 @@ Context ban đầu với 5 tool (`codemode`, `approve`, `reject`, `snippets`, `a
 
 ### Phát hành
 
-Plugin `castwork` cần bản phát hành có `orvex cast`. Bản 1.2.0 được chuẩn bị theo cách của 1.1.0:
+Bản 1.2.0 không phát hành được. Tag `orvex-v1.2.0` trỏ vào commit trước commit cập nhật checksum, nên binary build từ tag không khớp `SHA256SUMS` và workflow dừng. Main lại đã đặt `BINARY_VERSION` 1.2.0, nên plugin tải binary bị lỗi 404. Castwork phát hành lần đầu ở bản 1.3.0, cùng mọi sản phẩm khác, theo [quy trình phát hành chung](products.md).
 
-1. `plugin/` và `castwork-plugin/` cùng có `version` và `BINARY_VERSION` 1.2.0.
-2. `SHA256SUMS` là checksum của 6 binary build bằng Go 1.24.6 với `-trimpath -buildvcs=false -ldflags="-s -w -X main.buildVersion=1.2.0"`. Build tái lập được: build lại 1.1.0 theo cách này ra đúng checksum đã phát hành.
-3. `marketplace.json` có lại mục `castwork`.
-4. Người có quyền tạo tag `orvex-v1.2.0` trên commit đó. Workflow `devkit-release.yml` build, đối chiếu checksum với cả hai plugin và đăng release. Sau khi release có đủ file mới đưa commit vào main, vì marketplace trên main đọc `BINARY_VERSION` ngay.
+## Castwork cho Node.js
+
+Ở nhiều công ty, máy dev chỉ cho chạy exe đã ký hoặc exe nằm trong `Program Files`. Nguyên nhân là AppLocker, WDAC, Smart App Control hoặc luật ASR của Defender. Binary `orvex` mà plugin tải về `~/.orvex/plugin` hay `${CLAUDE_PLUGIN_DATA}` vì vậy có thể bị chặn. Castwork cho Node.js là cùng mã Castwork, biên dịch sang WebAssembly. Node.js là chương trình đã ký và thường đã được phép trên máy dev, nên chạy được bản này. File `.wasm` không phải exe hay DLL nên các policy trên không kiểm.
+
+Đây là cách chạy thứ hai, không thay binary. Nó cần Node.js 22.16 trở lên, mà người cài Claude Code bản native có thể chưa có. Cần nói rõ với đội IT là Castwork chạy mã WebAssembly trên Node.js, không giới thiệu nó như một cách lách policy.
+
+### Cách chạy
+
+| Phần          | Binary `orvex`       | Node.js (`castwork-node/`)                                                  |
+| ------------- | -------------------- | --------------------------------------------------------------------------- |
+| Mã Castwork   | Go                   | Cùng mã Go, `GOOS=js GOARCH=wasm` (`castwork.wasm`)                         |
+| Sandbox       | QuickJS trong wazero | QuickJS (`quickjs-emscripten`) trong một worker thread của Node             |
+| Execution log | `modernc.org/sqlite` | `node:sqlite`, qua driver `database/sql` nhỏ (`internal/cast/sqlite_js.go`) |
+| MCP server    | `os/exec`            | `child_process`                                                             |
+| MCP với agent | stdin, stdout        | `process.stdin`, `process.stdout`                                           |
+
+- Go chạy wazero trong WebAssembly chỉ ở chế độ interpreter, chậm khoảng 400 lần (55 giây thay vì 0,14 giây cho cùng một đoạn JS). Vì vậy bản Node để Node chạy QuickJS.
+- Lệnh gọi tool trong QuickJS vẫn đồng bộ như bản native. Worker gửi lệnh gọi sang luồng chính rồi chờ bằng `Atomics.wait`. Luồng chính chạy Go, gọi tool và trả lời qua `MessagePort`.
+- Khi hết hạn hoặc bị dừng, luồng chính kết thúc worker. Code lặp vô hạn cũng dừng được. Giới hạn bộ nhớ dùng `setMemoryLimit` của QuickJS.
+- Go chỉ nhận vài biến môi trường (`HOME`, `ORVEX_*`, `CASTWORK_*`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`), vì WebAssembly chỉ có vài KB cho môi trường. MCP server vẫn nhận toàn bộ môi trường. `$VAR` trong `env` của server được thay bằng biến của tiến trình Node.
+- Mã riêng cho từng bản nằm trong các file có build tag `js` và `!js`: `executor_*.go`, `server_*.go`, `sqlite_*.go` trong `internal/cast`, `castexe.go` và `castnode_js.go` trong `cmd/orvex`. `castwork-node/build.mjs` build `castwork.wasm` từ đúng các file `cast*.go`, `mcpwire.go`, `hookfile.go` và `version.go` của `cmd/orvex`, nên bản Node không kéo theo engine hay Dev Kit.
+
+### Dùng
+
+- **Plugin `castwork`:** launcher chạy binary nếu chạy được. Trước khi phục vụ MCP, nó chạy thử `orvex version`. Nếu binary bị chặn, tải hỏng hay không chạy, launcher tải `castwork-node-<version>.tgz` từ cùng release, kiểm tra SHA-256 từng file với `castwork-plugin/NODE_SHA256SUMS` rồi chạy `node castwork.mjs cast mcp`. `CASTWORK_RUNTIME=native` hoặc `node` buộc một cách chạy. Plugin `orvex` (Dev Kit) không dùng bản Node.
+- **Gói zip không có exe:** `castwork-plugin-node-<version>.zip` có sẵn ba file của bản Node và luôn chạy bằng Node. Gói này dùng cho máy không được có file exe nào trong thư mục người dùng, hoặc không vào được GitHub.
+- **Ngoài plugin:** `npm install -g ./castwork-node-<version>.tgz` rồi `castwork cast init`. Lệnh `init` ghi `node …/castwork.mjs cast mcp` vào cấu hình của Claude Code hoặc Codex.
+
+### Số đo
+
+Đo trên Linux, Node 22, cùng máy, cùng đoạn code (vòng lặp 1 triệu lần và `JSON.stringify` 20.000 object) gọi qua MCP:
+
+|                        | Binary        | Node.js                                                     |
+| ---------------------- | ------------- | ----------------------------------------------------------- |
+| Trả lời `initialize`   | 7 ms          | 358 ms (nạp `castwork.wasm`)                                |
+| `codemode` lần đầu     | 1.367 ms      | 558 ms                                                      |
+| `codemode` các lần sau | khoảng 810 ms | khoảng 150 ms                                               |
+| Kích thước             | binary 47 MB  | `castwork.wasm` 31 MB (gzip 6,7 MB) và `sandbox.mjs` 0,9 MB |
+
+Bản Node khởi động chậm hơn nhưng chạy code nhanh hơn, vì V8 biên dịch QuickJS sang mã máy còn wazero thì không.
+
+### Kiểm tra
+
+- `cd castwork-node && npm ci && node build.mjs && npm test`: test đầu-cuối qua MCP với một MCP server giả. Test gồm: gọi tool, ghi log vào SQLite, giới hạn thời gian và bộ nhớ, sandbox không chạm được Node và file, hỏi người dùng qua elicitation, `init`.
+- `GOOS=js GOARCH=wasm go test -exec "node $PWD/castwork-node/test/go-test-exec.mjs" ./internal/cast`: chạy chính các test Go của `internal/cast` trên Node. Server giả là file test wasm, chạy lại qua runner.
+- CI (`claude-plugin.yml`) chạy test đầu-cuối trên Linux, macOS và Windows. Workflow phát hành chạy lại trước khi đăng.

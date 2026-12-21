@@ -9,3 +9,5 @@ node_modules/
 /.playground/
 __pycache__/
 *.pyc
+/castwork-node/dist/
+/castwork-node/src/wasm_exec.js

@@ -1,0 +1,322 @@
+name: Orvex release
+# One tag, orvex-vX.Y.Z, releases every Orvex product at version X.Y.Z, whether
+# or not it changed: scripts/release/assets.sh lists the files. The release is
+# published only when every file is built and checked. Run by hand
+# (workflow_dispatch) to build and check everything without publishing.
+on:
+  push:
+    tags: ["orvex-v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GO_VERSION: "1.24.6"
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: v
+        name: Every product carries the tag's version
+        run: |
+          version=$(cat VERSION)
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "orvex-v$version"; fi
+          scripts/release/version.sh check "$version"
+          for f in BINARY_VERSION SHA256SUMS scripts/orvex; do cmp "plugin/$f" "castwork-plugin/$f"; done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  native:
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, darwin, windows]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - name: Build the orvex binary the plugins pin
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir dist
+          bin="orvex-$GOOS-$GOARCH"
+          go build -trimpath -buildvcs=false -ldflags="-s -w -X main.buildVersion=$VERSION" -o "$bin" ./cmd/orvex
+          sha256sum "$bin" > "dist/$bin.sha256"
+          if ! grep -Fx -f "dist/$bin.sha256" plugin/SHA256SUMS; then
+            echo "::error::$bin does not match plugin/SHA256SUMS: run scripts/release/checksums.sh on the tagged commit"
+            exit 1
+          fi
+          gzip -n -c "$bin" > "dist/$bin.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  castwork-node:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build Castwork for Node.js
+        working-directory: castwork-node
+        run: |
+          npm ci --no-audit --no-fund
+          node build.mjs
+          (cd dist && sha256sum -c ../../castwork-plugin/NODE_SHA256SUMS)
+      - name: Test it end to end, and run the Go tests of internal/cast on it
+        run: |
+          (cd castwork-node && npm test)
+          GOOS=js GOARCH=wasm go test -exec "node $PWD/castwork-node/test/go-test-exec.mjs" ./internal/cast
+      - name: Package the npm tarball and the plugin without a binary
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p out
+          (cd castwork-node && npm pack --pack-destination ../out)
+          mv "out/orvex-castwork-$VERSION.tgz" "out/castwork-node-$VERSION.tgz"
+          PLUGIN=castwork GOOS=node GOARCH=any CASTWORK_NODE_DIST=castwork-node/dist ORVEX_VERSION="$VERSION" scripts/package-claude-plugin.sh plugin-dist
+          mv plugin-dist/*.zip out/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: castwork-node
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: castwork-node-dist
+          path: castwork-node/dist/*
+          if-no-files-found: error
+
+  castwork-node-platforms:
+    # Castwork for Node.js is for machines that block the native binary,
+    # Windows above all: test the built files where they will run.
+    needs: castwork-node
+    strategy:
+      matrix:
+        runner: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: castwork-node-dist
+          path: castwork-node/dist
+      - run: node --test castwork-node/test/castwork.test.mjs
+
+  plugins:
+    needs: [version, castwork-node]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [linux, darwin, windows]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: castwork-node-dist
+          path: castwork-node/dist
+      - name: Package the Orvex and Castwork plugins with the binary
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          ORVEX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          scripts/package-claude-plugin.sh plugin-dist
+          PLUGIN=castwork CASTWORK_NODE_DIST=castwork-node/dist scripts/package-claude-plugin.sh plugin-dist
+          rm plugin-dist/*.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: plugins-${{ matrix.os }}-${{ matrix.arch }}
+          path: plugin-dist/*
+          if-no-files-found: error
+
+  engine-image:
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the engine image as a file for docker load
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker buildx create --use --name orvex
+          mkdir out
+          docker buildx build --platform "linux/$ARCH" --build-arg "VERSION=$VERSION" \
+            --tag "orvex-engine:$VERSION" --output "type=docker,dest=orvex-engine.tar" .
+          gzip -n -c orvex-engine.tar > "out/orvex-engine-linux-$ARCH-$VERSION.tar.gz"
+          if [ "$ARCH" = amd64 ]; then
+            docker load -i orvex-engine.tar
+            docker run --rm --entrypoint /orvex "orvex-engine:$VERSION" version
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: engine-image-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  spring:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build and test the starter, test kit and enterprise modules
+        run: |
+          mvn -B -ntp -f sdk/spring-boot/pom.xml clean install
+          mvn -B -ntp -f sdk/spring-boot/test-kit/pom.xml clean verify
+          mvn -B -ntp -f sdk/spring-boot/enterprise/pom.xml clean verify
+          sdk/spring-boot/bundle.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: spring
+          path: sdk/spring-boot/target/orvex-spring-boot-starter-*.zip
+          if-no-files-found: error
+
+  js-and-sdk:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: React embed
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build && npm test
+          npm pack ./sdk/react
+          node --test sdk/react/sdk.test.mjs
+          mkdir out
+          mv orvex-react-*.tgz out/
+      - name: Application and worker SDKs
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 -m py_compile sdk/python/orvex.py sdk/python/orvex_worker/*.py
+          stage="$RUNNER_TEMP/orvex-sdk-$VERSION"
+          mkdir -p "$stage"
+          cp -R sdk/README.md sdk/typescript sdk/python sdk/java LICENSE "$stage/"
+          echo "$VERSION" > "$stage/VERSION"
+          find "$stage" -name __pycache__ -prune -exec rm -rf {} +
+          (cd "$RUNNER_TEMP" && zip -qrX "$GITHUB_WORKSPACE/out/orvex-sdk-$VERSION.zip" "orvex-sdk-$VERSION")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: js-and-sdk
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs:
+      [
+        version,
+        native,
+        castwork-node,
+        castwork-node-platforms,
+        plugins,
+        engine-image,
+        spring,
+        js-and-sdk,
+      ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+      - name: Gather every product and check the set
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir release
+          find artifacts -type f \( -name '*.gz' -o -name '*.zip' -o -name '*.tgz' \) \
+            -not -path 'artifacts/castwork-node-dist/*' -exec mv {} release/ \;
+          cat artifacts/native-*/orvex-*.sha256 > release/SHA256SUMS
+          cd release
+          for f in orvex-*.gz; do gzip -dc "$f" > "${f%.gz}"; done
+          sha256sum -c SHA256SUMS
+          cmp SHA256SUMS ../plugin/SHA256SUMS
+          rm orvex-linux-amd64 orvex-linux-arm64 orvex-darwin-amd64 orvex-darwin-arm64 orvex-windows-amd64 orvex-windows-arm64
+          ls | sort > ../got
+          sha256sum $(cat ../got) > RELEASE-SHA256SUMS
+          ls | sort > ../got
+          ../scripts/release/assets.sh "$VERSION" | sort > ../want
+          if ! diff -u ../want ../got; then
+            echo "::error::The release must hold exactly the files of scripts/release/assets.sh"
+            exit 1
+          fi
+          ../scripts/release/notes.sh "$VERSION" "$GITHUB_REPOSITORY" > ../notes.md
+          cat ../notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: release
+          path: release/*
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/orvex-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd release
+          # A release made by hand from the tag (or an earlier attempt of
+          # this job) keeps its notes; the files are uploaded over it.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber $(../scripts/release/assets.sh "$VERSION")
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+              --title "Orvex $VERSION" --notes-file ../notes.md $(../scripts/release/assets.sh "$VERSION")
+          fi
+          want=$(../scripts/release/assets.sh "$VERSION" | wc -l)
+          test "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')" -ge "$want"

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/luutruongtadev/thegreenroom-orvex/engine"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/devkit"
-	"github.com/luutruongtadev/thegreenroom-orvex/internal/devstore"
 )
 
 type hookInput struct {
@@ -36,33 +34,6 @@ type hookTicket struct {
 	Who     sessionIdentity
 	Hash    string
 	Created time.Time
-}
-
-func digest(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
-func hookPath(name string) (string, error) {
-	h, err := devstore.Home()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(h, "sessions", name), nil
-}
-func saveHookFile(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	data, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	return err
 }
 
 // useTicket names the receipt of a call that Claude Code identifies by its

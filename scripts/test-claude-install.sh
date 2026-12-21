@@ -78,4 +78,54 @@ echo corrupt >> "$tmp/native"
 for bin in "$CLAUDE_PLUGIN_DATA"/bin/*/orvex-linux-amd64; do echo corrupt >> "$bin"; done
 if "$launcher" mcp 2>"$tmp/failure"; then exit 1; fi
 grep -q 'SHA-256 mismatch' "$tmp/failure"
+
+# Castwork for Node.js: the castwork plugin downloads it, checks each file
+# and runs it with node when the native binary cannot run, or when asked.
+cast="$tmp/castwork root"
+mkdir -p "$cast/scripts" "$tmp/pkg/package/dist"
+cp castwork-plugin/scripts/orvex "$cast/scripts/"
+cp plugin/BINARY_VERSION "$cast/"
+for f in castwork.mjs sandbox.mjs castwork.wasm; do echo "fake $f" > "$tmp/pkg/package/dist/$f"; done
+(cd "$tmp/pkg/package/dist" && if command -v sha256sum >/dev/null; then sha256sum castwork.mjs sandbox.mjs castwork.wasm; else shasum -a 256 castwork.mjs sandbox.mjs castwork.wasm; fi) > "$cast/NODE_SHA256SUMS"
+(cd "$tmp/pkg" && tar -cf - package | gzip -c > "$tmp/castwork-node.tgz")
+# A native binary that policy blocks: it fails to start.
+printf '#!/bin/sh\necho "blocked by group policy" >&2\nexit 126\n' > "$tmp/blocked"
+if command -v sha256sum >/dev/null; then sha=$(sha256sum < "$tmp/blocked"); else sha=$(shasum -a 256 < "$tmp/blocked"); fi
+for os in linux darwin windows; do
+ for arch in amd64 arm64; do echo "${sha%% *}  orvex-$os-$arch"; done
+done > "$cast/SHA256SUMS"
+cat > "$tmp/tools/curl" <<'SH'
+#!/bin/sh
+set -eu
+while [ "$1" != -o ]; do shift; done
+echo "$3" >> "$TEST_DIR/requests"
+case "$3" in
+  */castwork-node-*.tgz) cp "$TEST_DIR/castwork-node.tgz" "$2" ;;
+  *) gzip -c "$TEST_DIR/blocked" > "$2" ;;
+esac
+SH
+cat > "$tmp/tools/node" <<'SH'
+#!/bin/sh
+echo "node $*"
+SH
+chmod +x "$tmp/tools/curl" "$tmp/tools/node"
+export CLAUDE_PLUGIN_ROOT="$cast" SYSTEM=Linux CPU=x86_64 EXPECTED_DB= ORVEX_PLUGIN_DATABASE_URL=
+unset PROCESSOR_ARCHITECTURE
+version=$(cat plugin/BINARY_VERSION)
+out=$("$cast/scripts/orvex" cast mcp 2>"$tmp/err")
+test "$out" = "node $CLAUDE_PLUGIN_DATA/bin/$version/castwork-node/castwork.mjs cast mcp"
+grep -q 'cannot run on this machine' "$tmp/err"
+grep -Fq "/download/orvex-v$version/castwork-node-$version.tgz" "$TEST_DIR/requests"
+# Asked for node: no native download. Other commands never use node.
+n=$(wc -l < "$TEST_DIR/requests")
+test "$(CASTWORK_RUNTIME=node "$cast/scripts/orvex" cast log)" = "node $CLAUDE_PLUGIN_DATA/bin/$version/castwork-node/castwork.mjs cast log"
+test "$(wc -l < "$TEST_DIR/requests")" -eq "$n"
+if CASTWORK_RUNTIME=native "$cast/scripts/orvex" cast mcp 2>/dev/null; then exit 1; fi
+# A changed file is refused, and downloaded again only to be checked.
+echo changed >> "$CLAUDE_PLUGIN_DATA/bin/$version/castwork-node/sandbox.mjs"
+echo changed >> "$tmp/pkg/package/dist/sandbox.mjs"
+(cd "$tmp/pkg" && tar -cf - package | gzip -c > "$tmp/castwork-node.tgz")
+if CASTWORK_RUNTIME=node "$cast/scripts/orvex" cast mcp 2>"$tmp/err"; then exit 1; fi
+grep -q 'SHA-256 mismatch for Castwork for Node.js' "$tmp/err"
 echo 'Installer checks passed'
+

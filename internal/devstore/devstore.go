@@ -15,6 +15,7 @@ import (
 	"time"
 
 	embedded "github.com/fergusstrange/embedded-postgres"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/orvexhome"
 )
 
 const (
@@ -32,16 +33,7 @@ type Store struct {
 }
 
 // Home is where the developer kit keeps its state: ORVEX_HOME or ~/.orvex.
-func Home() (string, error) {
-	if h := os.Getenv("ORVEX_HOME"); h != "" {
-		return h, nil
-	}
-	u, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(u, ".orvex"), nil
-}
+func Home() (string, error) { return orvexhome.Home() }
 
 // Port is the TCP port of the embedded database: ORVEX_DEV_PG_PORT or 54320.
 func Port() (int, error) {

@@ -12,13 +12,10 @@ import (
 // gets in the returned file.
 func fakeLogged(t *testing.T, rules []Rule) (*Castwork, string) {
 	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	srv := fakeCommand(t)
 	log := filepath.Join(t.TempDir(), "calls.txt")
 	c := New(Config{
-		MCPServers: map[string]Server{"fs": {Command: exe, Env: map[string]string{"CASTWORK_FAKE_SERVER": "1", "CASTWORK_FAKE_LOG": log}}},
+		MCPServers: map[string]Server{"fs": {Command: srv.Command, Args: srv.Args, Env: map[string]string{"CASTWORK_FAKE_SERVER": "1", "CASTWORK_FAKE_LOG": log}}},
 		Rules:      rules,
 	})
 	c.Store = store(t)

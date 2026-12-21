@@ -21,4 +21,5 @@ Khi thiết kế hoặc review một tính năng của Dev Kit, hỏi:
 
 - Phát triển trên nhánh được giao; chỉ push main khi được yêu cầu.
 - Kiểm tra: `gofmt -l .`, `go vet ./...`, `ORVEX_TEST_DB=... go test ./...`, `npx prettier --check` cho docs và frontend.
+- Castwork cho Node.js: `cd castwork-node && npm ci && node build.mjs && npm test`. Mọi sản phẩm phát hành cùng tag `orvex-vX.Y.Z`, xem [docs/products.md](docs/products.md).
 - Tài liệu viết tiếng Việt, trong `docs/`.

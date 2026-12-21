@@ -55,12 +55,9 @@ func castInit(args []string, out io.Writer) error {
 	default:
 		return fmt.Errorf("--client is claude, codex or all, not %q", *client)
 	}
-	exe, err := os.Executable()
+	exe, err := castCommand()
 	if err != nil {
 		return err
-	}
-	if p, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = p
 	}
 	say := func(format string, a ...any) {
 		if *dry {
@@ -197,13 +194,13 @@ func connectorName(n string) string {
 
 // castClaude registers the server with Claude Code's own command, so
 // Claude Code keeps its config the way it wants.
-func castClaude(exe, scope string, dry bool, out io.Writer, say func(string, ...any)) error {
+func castClaude(exe []string, scope string, dry bool, out io.Writer, say func(string, ...any)) error {
 	switch scope {
 	case "user", "project", "local":
 	default:
 		return fmt.Errorf("--scope is user, project or local, not %q", scope)
 	}
-	args := []string{"mcp", "add", "--scope", scope, "castwork", "--", exe, "cast", "mcp"}
+	args := append(append([]string{"mcp", "add", "--scope", scope, "castwork", "--"}, exe...), "cast", "mcp")
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		fmt.Fprintf(out, "Claude Code is not on PATH; to add Castwork run:\n  claude %s\n", shellJoin(args))
@@ -293,7 +290,7 @@ func castClaudeAsk(scope string, dry bool, say func(string, ...any)) error {
 }
 
 // castCodex adds an [mcp_servers.castwork] table to Codex's config.toml.
-func castCodex(exe string, dry bool, say func(string, ...any)) error {
+func castCodex(exe []string, dry bool, say func(string, ...any)) error {
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		u, err := os.UserHomeDir()
@@ -314,7 +311,11 @@ func castCodex(exe string, dry bool, say func(string, ...any)) error {
 		}
 	}
 	quote := func(s string) string { b, _ := json.Marshal(s); return string(b) }
-	block := fmt.Sprintf("[mcp_servers.castwork]\ncommand = %s\nargs = [\"cast\", \"mcp\"]\n", quote(exe))
+	args := ""
+	for _, a := range append(exe[1:], "cast", "mcp") {
+		args += quote(a) + ", "
+	}
+	block := fmt.Sprintf("[mcp_servers.castwork]\ncommand = %s\nargs = [%s]\n", quote(exe[0]), strings.TrimSuffix(args, ", "))
 	if len(data) > 0 {
 		sep := "\n"
 		if !bytes.HasSuffix(data, []byte("\n")) {

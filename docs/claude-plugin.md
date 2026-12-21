@@ -20,17 +20,17 @@ claude plugin marketplace add luutruongtadev/thegreenroom-orvex
 claude plugin install orvex@orvex-dev-kit
 ```
 
-Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#orvex-v1.2.0`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
+Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#orvex-v1.3.0`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
 
 Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Dùng Claude Code CLI hiện hành và Git. Trên Windows, chỉ cần Git for Windows với `git.exe` trong PATH. MCP và hook dùng shell đi kèm Git qua một alias tạm thời, không sửa cấu hình Git và không gọi bash của WSL. Không cần thêm Git Bash vào PATH, cài Node.js hoặc tải ZIP. Trên Linux và macOS, launcher dùng /bin/sh, curl, gzip và sha256sum hoặc shasum. Với Linux tối giản, các tiện ích này có thể chưa có sẵn.
 
-Plugin 1.2.0 tự tải [Dev Kit 1.2.0](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/orvex-v1.2.0). `/orvex:init autonomous` chọn lệnh test của bước Check theo stack của dự án (Maven, Gradle, npm, Go, pytest).
+Plugin 1.3.0 tự tải [Orvex 1.3.0](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/orvex-v1.3.0). `/orvex:init autonomous` chọn lệnh test của bước Check theo stack của dự án (Maven, Gradle, npm, Go, pytest).
 
 Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), đối chiếu SHA-256 của binary giải nén với plugin/SHA256SUMS rồi mới đưa vào `${CLAUDE_PLUGIN_DATA}/bin/<version>`. MCP và hook dùng cùng cache. Chỉ MCP tải file. Nếu có lỗi checksum, kiểm tra mạng, phiên bản marketplace và kết nối lại MCP. Không bỏ qua kiểm tra. Gói cài trực tiếp không cần Go, GitHub CLI hay Docker.
 
 ## Castwork, plugin thứ hai
 
-Từ bản 1.2.0, cùng marketplace có plugin `castwork` ([docs/castwork.md](castwork.md)). Plugin này không cần Orvex Dev Kit:
+Từ bản 1.3.0, cùng marketplace có plugin `castwork` ([docs/castwork.md](castwork.md)). Plugin này không cần Orvex Dev Kit:
 
 ```text
 /plugin install castwork@orvex-dev-kit
@@ -41,7 +41,8 @@ Từ bản 1.2.0, cùng marketplace có plugin `castwork` ([docs/castwork.md](ca
 - `/castwork:snippets` dùng để xem và duyệt snippet.
 - Skill `castwork` dặn Claude khi nào dùng `codemode`, cách lấy phần kết quả lớn và cách xử lý lần chạy bị dừng.
 - Hook `PreToolUse` của plugin buộc Claude Code hỏi người dùng trước `approve` và `approve_snippet`, kể cả khi các tool Castwork đã được allow.
-- Gói zip của bản phát hành chưa có Castwork; Castwork tải binary khi MCP mở lần đầu.
+- Nếu binary không chạy được trên máy, ví dụ bị AppLocker, WDAC hay Smart App Control chặn, launcher chuyển sang [Castwork cho Node.js](castwork.md#castwork-cho-nodejs) (cần Node.js 22.16 trở lên). `CASTWORK_RUNTIME=native` hoặc `node` buộc một cách chạy.
+- Mỗi bản phát hành có `castwork-plugin-<os>-<arch>-<version>.zip` (có binary và bản Node) và `castwork-plugin-node-<version>.zip` (không có file exe). Xem [sản phẩm và phát hành](products.md).
 
 Launcher bỏ qua DATABASE_URL của ứng dụng. Mặc định PostgreSQL được tạo riêng dưới ~/.orvex/pg. Nếu máy không có PostgreSQL, lần đầu sẽ tải thêm bản nhúng từ Maven Central. Maven Central không có bản nhúng cho Windows trên ARM, nên trên máy này cần cài PostgreSQL (hoặc đặt PG_BIN tới thư mục bin của nó) hay dùng ORVEX_PLUGIN_DATABASE_URL. Chạy bằng tài khoản thường. Nếu muốn tự quản lý database, đặt ORVEX_PLUGIN_DATABASE_URL cho database riêng của Orvex trước khi mở Claude Code. Không trỏ tới production. Engine chạy migration và xử lý timer. Một cluster nhúng chỉ dành cho một tiến trình MCP tại một thời điểm. Khi nâng cấp từ cấu hình dùng DATABASE_URL, chuyển kết nối riêng của Dev Kit sang ORVEX_PLUGIN_DATABASE_URL để giữ lịch sử cũ.
 

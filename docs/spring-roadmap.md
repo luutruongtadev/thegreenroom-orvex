@@ -14,7 +14,7 @@
 
 ## Cài từ source
 
-Để build đúng 0.2.0, dùng tag `spring-boot-starter-v0.2.0`. Nhánh main hiện dùng 0.3.0-SNAPSHOT cho [tích hợp mới](engine-lab.md). Chạy tại gốc repo với Go, Maven và JDK. Có thể dùng một Orvex CLI tương thích đã cài đặt bằng cách đặt `ORVEX_CLI`.
+Để build đúng 0.2.0, dùng tag `spring-boot-starter-v0.2.0`. Nhánh main hiện ở 1.3.0 với [tích hợp mới](engine-lab.md), phát hành cùng tag `orvex-v1.3.0` với mọi sản phẩm khác ([sản phẩm và phát hành](products.md)). Chạy tại gốc repo với Go, Maven và JDK. Có thể dùng một Orvex CLI tương thích đã cài đặt bằng cách đặt `ORVEX_CLI`.
 
 ```bash
 go build -o orvex ./cmd/orvex

@@ -106,6 +106,42 @@ try {
     JSON.parse(decision.stdout).hookSpecificOutput.permissionDecision,
     "ask",
   );
+  // Castwork for Node.js, downloaded from the same release and checked
+  // against NODE_SHA256SUMS, answers MCP as the native binary does.
+  const castMcp = JSON.parse(
+    readFileSync(join(castRoot, ".mcp.json"), "utf8"),
+  ).castwork;
+  const initialize = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {} },
+  });
+  for (const runtime of ["node", "native"]) {
+    const served = spawnSync(
+      castMcp.command,
+      castMcp.args.map((a) =>
+        a.replace("${CLAUDE_PLUGIN_ROOT}", () => castRoot),
+      ),
+      {
+        cwd,
+        env: {
+          ...env,
+          CASTWORK_RUNTIME: runtime,
+          CASTWORK_HOME: join(temp, "castwork"),
+        },
+        input: initialize + "\n",
+        encoding: "utf8",
+        timeout: 120000,
+      },
+    );
+    assert.equal(served.status, 0, String(served.error || served.stderr));
+    assert.equal(
+      JSON.parse(served.stdout.split("\n")[0]).result.serverInfo.version,
+      readFileSync("castwork-plugin/BINARY_VERSION", "utf8").trim(),
+      runtime,
+    );
+  }
   console.log(
     "Release, cwd, cached launch and hook verified",
     process.platform,

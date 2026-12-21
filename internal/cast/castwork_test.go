@@ -92,11 +92,8 @@ func fakeServer() {
 
 func fake(t *testing.T) *Castwork {
 	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := New(Config{MCPServers: map[string]Server{"fs": {Command: exe, Env: map[string]string{"CASTWORK_FAKE_SERVER": "1"}}}})
+	srv := fakeCommand(t)
+	c := New(Config{MCPServers: map[string]Server{"fs": {Command: srv.Command, Args: srv.Args, Env: map[string]string{"CASTWORK_FAKE_SERVER": "1"}}}})
 	t.Cleanup(c.Close)
 	return c
 }
