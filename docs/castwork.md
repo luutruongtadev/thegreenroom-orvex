@@ -558,7 +558,11 @@ Bản 1.2.0 không phát hành được. Tag `orvex-v1.2.0` trỏ vào commit tr
 
 ### Dùng
 
-- **Plugin `castwork`:** launcher chạy binary nếu chạy được. Trước khi phục vụ MCP, nó chạy thử `orvex version`. Nếu binary bị chặn, tải hỏng hay không chạy, launcher tải `castwork-node-<version>.tgz` từ cùng release, kiểm tra SHA-256 từng file với `castwork-plugin/NODE_SHA256SUMS` rồi chạy `node castwork.mjs cast mcp`. `CASTWORK_RUNTIME=native` hoặc `node` buộc một cách chạy. Plugin `orvex` (Dev Kit) không dùng bản Node.
+- **Plugin `castwork`:** launcher chọn cách chạy như sau.
+  - `CASTWORK_NODE` có giá trị: luôn chạy bằng Node đó, không tải và không chạy binary. Biến này là đường dẫn tới `node` hoặc `node.exe`, hoặc thư mục chứa nó, ví dụ `C:\Users\<bạn>\code\node-v26.15.1-win-x64`. Node đó không có, không chạy được hoặc cũ hơn 22.16 thì launcher báo lỗi rõ và dừng, không quay sang binary.
+  - Trên Windows, nếu `node` trong `PATH` là bản 22.16 trở lên: chạy bằng Node luôn. Máy chặn exe thường ghi lại, có khi báo về IT, mỗi lần một exe bị chặn, nên launcher không tải và không chạy thử binary khi đã có Node dùng được.
+  - Các trường hợp còn lại: launcher chạy thử `orvex version` trước khi phục vụ MCP. Nếu tải binary lỗi, hoặc binary bị chặn hay không chạy, launcher báo đúng lý do, tải `castwork-node-<version>.tgz` từ cùng release, kiểm tra SHA-256 từng file với `castwork-plugin/NODE_SHA256SUMS` rồi chạy `castwork.mjs` bằng Node.
+  - `CASTWORK_RUNTIME=native` hoặc `node` buộc một cách chạy; `native` bỏ qua `CASTWORK_NODE`. Plugin `orvex` (Dev Kit) không dùng bản Node.
 - **Gói zip không có exe:** `castwork-plugin-node-<version>.zip` có sẵn ba file của bản Node và luôn chạy bằng Node. Gói này dùng cho máy không được có file exe nào trong thư mục người dùng, hoặc không vào được GitHub.
 - **Ngoài plugin:** `npm install -g ./castwork-node-<version>.tgz` rồi `castwork cast init`. Lệnh `init` ghi `node …/castwork.mjs cast mcp` vào cấu hình của Claude Code hoặc Codex.
 

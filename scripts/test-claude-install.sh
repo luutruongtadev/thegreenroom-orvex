@@ -106,6 +106,7 @@ esac
 SH
 cat > "$tmp/tools/node" <<'SH'
 #!/bin/sh
+if [ "$1" = -p ]; then echo "${NODE_VERSION:-22.16.0}"; exit 0; fi
 echo "node $*"
 SH
 chmod +x "$tmp/tools/curl" "$tmp/tools/node"
@@ -114,13 +115,29 @@ unset PROCESSOR_ARCHITECTURE
 version=$(cat plugin/BINARY_VERSION)
 out=$("$cast/scripts/orvex" cast mcp 2>"$tmp/err")
 test "$out" = "node $CLAUDE_PLUGIN_DATA/bin/$version/castwork-node/castwork.mjs cast mcp"
-grep -q 'cannot run on this machine' "$tmp/err"
+grep -q 'native binary does not run on this machine' "$tmp/err"
 grep -Fq "/download/orvex-v$version/castwork-node-$version.tgz" "$TEST_DIR/requests"
 # Asked for node: no native download. Other commands never use node.
 n=$(wc -l < "$TEST_DIR/requests")
 test "$(CASTWORK_RUNTIME=node "$cast/scripts/orvex" cast log)" = "node $CLAUDE_PLUGIN_DATA/bin/$version/castwork-node/castwork.mjs cast log"
 test "$(wc -l < "$TEST_DIR/requests")" -eq "$n"
 if CASTWORK_RUNTIME=native "$cast/scripts/orvex" cast mcp 2>/dev/null; then exit 1; fi
+# CASTWORK_NODE picks the node, as a file or a folder, and is never
+# replaced by the native binary: a missing or old one is an error.
+n=$(wc -l < "$TEST_DIR/requests")
+test "$(CASTWORK_NODE="$tmp/tools" "$cast/scripts/orvex" cast log)" = "node $CLAUDE_PLUGIN_DATA/bin/$version/castwork-node/castwork.mjs cast log"
+if CASTWORK_NODE="$tmp/none/node" "$cast/scripts/orvex" cast mcp 2>"$tmp/err"; then exit 1; fi
+grep -q 'CASTWORK_NODE is .*/none/node' "$tmp/err"
+if NODE_VERSION=19.9.0 CASTWORK_NODE="$tmp/tools/node" "$cast/scripts/orvex" cast mcp 2>"$tmp/err"; then exit 1; fi
+grep -q 'needs Node.js 22.16 or later; .* is 19.9.0' "$tmp/err"
+test "$(wc -l < "$TEST_DIR/requests")" -eq "$n"
+# Windows, auto: a recent node on PATH runs, and nothing native is fetched.
+test "$(SYSTEM=MINGW64_NT PROCESSOR_ARCHITECTURE=AMD64 "$cast/scripts/orvex" cast mcp 2>/dev/null)" = "node $CLAUDE_PLUGIN_DATA/bin/$version/castwork-node/castwork.mjs cast mcp"
+test "$(wc -l < "$TEST_DIR/requests")" -eq "$n"
+# An old node on PATH: the native binary is tried, then the old node refused.
+if NODE_VERSION=19.9.0 SYSTEM=MINGW64_NT PROCESSOR_ARCHITECTURE=AMD64 "$cast/scripts/orvex" cast mcp 2>"$tmp/err"; then exit 1; fi
+grep -q 'native binary does not run on this machine' "$tmp/err"
+grep -q 'needs Node.js 22.16 or later; .* is 19.9.0' "$tmp/err"
 # A changed file is refused, and downloaded again only to be checked.
 echo changed >> "$CLAUDE_PLUGIN_DATA/bin/$version/castwork-node/sandbox.mjs"
 echo changed >> "$tmp/pkg/package/dist/sandbox.mjs"

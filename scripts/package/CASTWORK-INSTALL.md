@@ -27,4 +27,14 @@ Bản cho Node.js là cùng mã Castwork, biên dịch sang WebAssembly. Node.js
 
 Đặt `CASTWORK_RUNTIME` trước khi mở Claude Code: `auto` (mặc định với gói có binary), `native` (chỉ dùng binary) hoặc `node` (chỉ dùng Node.js).
 
+Muốn dùng một Node riêng mà không đổi `PATH`, ví dụ bản zip giải nén vào thư mục người dùng, đặt `CASTWORK_NODE` là đường dẫn tới `node.exe` hoặc thư mục chứa nó:
+
+```powershell
+setx CASTWORK_NODE "C:\Users\<bạn>\code\node-v26.15.1-win-x64"
+```
+
+Mở lại Claude Code sau khi đặt. Khi có `CASTWORK_NODE`, plugin luôn chạy bằng Node đó và không bao giờ chạy binary. Trên Windows, ở chế độ `auto`, plugin cũng dùng Node luôn nếu `node` trong `PATH` là bản 22.16 trở lên.
+
+Lưu ý: policy chặn exe theo thư mục (chỉ cho chạy trong `Program Files`) cũng chặn `node.exe` giải nén trong thư mục người dùng. Thử `node.exe --version` trước; nếu bị chặn, nhờ IT cài Node bằng MSI.
+
 Tài liệu đầy đủ: https://github.com/luutruongtadev/thegreenroom-orvex/blob/main/docs/castwork.md

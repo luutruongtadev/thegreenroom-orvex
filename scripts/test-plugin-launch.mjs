@@ -1,9 +1,17 @@
 // Exercise the actual Claude exec configuration, without an interactive shell.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 const temp = mkdtempSync(join(tmpdir(), "orvex plugin "));
 try {
@@ -127,6 +135,8 @@ try {
         cwd,
         env: {
           ...env,
+          CLAUDE_PLUGIN_ROOT: castRoot,
+          PATH: env.PATH + delimiter + dirname(process.execPath),
           CASTWORK_RUNTIME: runtime,
           CASTWORK_HOME: join(temp, "castwork"),
         },
@@ -141,6 +151,61 @@ try {
       readFileSync("castwork-plugin/BINARY_VERSION", "utf8").trim(),
       runtime,
     );
+  }
+  // CASTWORK_NODE picks the node, which may not be the one on PATH, and
+  // never lets the native binary start instead. A fresh cache shows that
+  // nothing native was downloaded.
+  const slash = (p) => p.replaceAll("\\", "/");
+  const fresh = join(temp, "fresh data");
+  const serve = (extra) =>
+    spawnSync(
+      castMcp.command,
+      castMcp.args.map((a) =>
+        a.replace("${CLAUDE_PLUGIN_ROOT}", () => castRoot),
+      ),
+      {
+        cwd,
+        env: {
+          ...env,
+          CLAUDE_PLUGIN_ROOT: castRoot,
+          CLAUDE_PLUGIN_DATA: fresh,
+          CASTWORK_HOME: join(temp, "castwork"),
+          ...extra,
+        },
+        input: initialize + "\n",
+        encoding: "utf8",
+        timeout: 120000,
+      },
+    );
+  const nodes = join(temp, "chosen node");
+  mkdirSync(nodes);
+  const marker = join(temp, "chosen node ran");
+  const chosen = join(nodes, "node");
+  writeFileSync(
+    chosen,
+    `#!/bin/sh\necho ran > "${slash(marker)}"\nexec "${slash(process.execPath)}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const picked = serve({ CASTWORK_NODE: chosen });
+  assert.equal(picked.status, 0, String(picked.error || picked.stderr));
+  assert.ok(existsSync(marker), "CASTWORK_NODE was not the node that ran");
+  assert.doesNotMatch(picked.stderr, /downloading orvex-/);
+  const old = join(nodes, "old");
+  writeFileSync(old, "#!/bin/sh\necho 19.9.0\n", { mode: 0o755 });
+  const tooOld = serve({ CASTWORK_NODE: old });
+  assert.equal(tooOld.status, 2, tooOld.stderr);
+  assert.match(tooOld.stderr, /needs Node\.js 22\.16 or later; .* is 19\.9\.0/);
+  assert.doesNotMatch(tooOld.stderr, /downloading orvex-/);
+  const missing = serve({ CASTWORK_NODE: join(nodes, "missing") });
+  assert.equal(missing.status, 2, missing.stderr);
+  assert.match(missing.stderr, /CASTWORK_NODE is .*missing/);
+  if (process.platform === "win32") {
+    // On Windows, auto prefers a recent node on PATH to the native binary.
+    const auto = serve({
+      PATH: env.PATH + delimiter + dirname(process.execPath),
+    });
+    assert.equal(auto.status, 0, String(auto.error || auto.stderr));
+    assert.doesNotMatch(auto.stderr, /downloading orvex-/);
   }
   console.log(
     "Release, cwd, cached launch and hook verified",

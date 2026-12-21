@@ -30,7 +30,10 @@ fi
 # Castwork also runs on Node.js, for machines whose policy blocks the native
 # binary: the castwork plugin carries NODE_SHA256SUMS (or, unzipped, the
 # files themselves). CASTWORK_RUNTIME, or the plugin's RUNTIME file, says
-# which: auto (the native binary when it runs here), native or node.
+# which: auto, native or node. auto runs Node.js when CASTWORK_NODE names it
+# or, on Windows, when a recent enough node is on PATH, so that a machine
+# blocking executables never starts one; otherwise the native binary when it
+# runs here. CASTWORK_NODE is the node (or its folder) to run.
 castnode=
 if [ "${1:-}" = cast ] && { [ -f "$root/NODE_SHA256SUMS" ] || [ -d "$root/scripts/castwork-node" ]; }; then
   castnode=${CASTWORK_RUNTIME:-}
@@ -168,8 +171,43 @@ install_node() (
   mv "$tmp/package/dist" "$node_dir" || exit 1
   reset_acl "$node_dir"
 )
+# find_node sets node to a Node.js of 22.16 or later, or nodewhy to why not.
+# A CASTWORK_NODE that is missing or will not run is an error: the person
+# chose it, so Castwork never falls back to the native binary instead.
+find_node() {
+  node= nodewhy=
+  if [ -n "${CASTWORK_NODE:-}" ]; then
+    node=$CASTWORK_NODE
+    if [ "$os" = windows ] && command -v cygpath >/dev/null; then node=$(cygpath -u "$node"); fi
+    if [ -d "$node" ]; then node="${node%/}/node$suffix"; fi
+    [ -f "$node" ] || fail "CASTWORK_NODE is $CASTWORK_NODE, where there is no node$suffix."
+  else
+    node=$(command -v node 2>/dev/null) || node=
+    if [ -z "$node" ]; then
+      nodewhy="Castwork for Node.js needs Node.js 22.16 or later on PATH, or CASTWORK_NODE set to it."
+      return 1
+    fi
+  fi
+  if ! nodever=$("$node" -p process.versions.node 2>/dev/null); then
+    nodewhy="$node does not run here; a policy may block it. Set CASTWORK_NODE to a node that runs."
+    [ -z "${CASTWORK_NODE:-}" ] || fail "$nodewhy"
+    node=
+    return 1
+  fi
+  major=${nodever%%.*}
+  minor=${nodever#*.}
+  minor=${minor%%.*}
+  case "$major$minor" in
+    ''|*[!0-9]*) major=0 minor=0 ;;
+  esac
+  if [ "$major" -gt 22 ] || { [ "$major" -eq 22 ] && [ "$minor" -ge 16 ]; }; then return 0; fi
+  nodewhy="Castwork for Node.js needs Node.js 22.16 or later; $node is $nodever. Set CASTWORK_NODE to a newer node."
+  [ -z "${CASTWORK_NODE:-}" ] || fail "$nodewhy"
+  node=
+  return 1
+}
 run_node() {
-  command -v node >/dev/null 2>&1 || fail "Castwork for Node.js needs Node.js 22.16 or later on PATH."
+  [ -n "$node" ] || find_node || fail "$nodewhy"
   nd="$root/scripts/castwork-node"
   if ! node_valid "$nd"; then
     nd=$node_dir
@@ -177,15 +215,25 @@ run_node() {
   fi
   script="$nd/castwork.mjs"
   if [ "$os" = windows ] && command -v cygpath >/dev/null; then script=$(cygpath -w "$script"); fi
-  exec node "$script" "$@"
+  exec "$node" "$script" "$@"
 }
+node=
 if [ -n "$castnode" ]; then
-  if [ "$castnode" = node ]; then run_node "$@"; fi
+  if [ "$castnode" = node ] || [ -n "${CASTWORK_NODE:-}" ]; then run_node "$@"; fi
+  # Windows policies log, and may report, every blocked start: with a
+  # usable node, do not download or try the native binary at all.
+  if [ "$os" = windows ] && find_node; then run_node "$@"; fi
   native=$bundled
-  if [ -z "$native" ] && { valid "$bin" || install_native; }; then native=$bin; fi
+  why=
+  if [ -z "$native" ]; then
+    if valid "$bin" || install_native; then native=$bin; else why="the download of $asset v$version failed"; fi
+  fi
   # A binary that policy blocks fails to start: try it before serving MCP.
-  if [ -n "$native" ] && "$native" version >/dev/null 2>&1; then exec "$native" "$@"; fi
-  echo "Orvex: the native binary cannot run on this machine; using Castwork for Node.js." >&2
+  if [ -n "$native" ]; then
+    if "$native" version >/dev/null 2>&1; then exec "$native" "$@"; fi
+    why="the native binary does not run on this machine; a policy may block it"
+  fi
+  echo "Orvex: $why; using Castwork for Node.js." >&2
   run_node "$@"
 fi
 
