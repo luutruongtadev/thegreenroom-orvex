@@ -63,7 +63,7 @@ func checkAI(s *ir.Step, types map[string]string) error {
 		if t == "" {
 			return fmt.Errorf("ai: field %s is not a result", k)
 		}
-		if (f.Min != nil || f.Max != nil) && t != "int" || f.MaxLength != 0 && t != "string" || f.MaxLength < 0 {
+		if (f.Min != nil || f.Max != nil) && t != "int" && t != "number" || f.MaxLength != 0 && t != "string" || f.MaxLength < 0 {
 			return fmt.Errorf("ai: field %s: min and max are for int, maxLength for string", k)
 		}
 		for _, e := range f.Enum {

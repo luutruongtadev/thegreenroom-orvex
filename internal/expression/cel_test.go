@@ -54,7 +54,7 @@ func TestCombinedFEEL(t *testing.T) {
 			t.Fatal(tc.src, got, err)
 		}
 	}
-	for _, src := range []string{`status > "ready"`, "amount = true", "unknown", "approved && true", "approved()", "false and", "approved or (false", "amount = 1and true", "amount = 1.5", "amount = 1 or date(now)"} {
+	for _, src := range []string{"amount = true", "unknown", "approved && true", "approved()", "false and", "approved or (false", "amount = 1and true", "amount = 1 or date(now)"} {
 		if _, err := (Compiler{}).CompileCondition(Expression{Language: "feel", Source: src}, schema); err == nil {
 			t.Fatalf("accepted %q", src)
 		}

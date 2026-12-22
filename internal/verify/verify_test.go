@@ -45,7 +45,7 @@ func TestFEELAndClock(t *testing.T) {
 		t.Fatal(report)
 	}
 	src.Source = strings.Replace(src.Source, "=now", "=date(now)", 1)
-	if _, err := Compare(context.Background(), Request{src, src, suite}); err == nil || !strings.Contains(err.Error(), "unsupported FEEL") {
+	if _, err := Compare(context.Background(), Request{src, src, suite}); err == nil || !strings.Contains(err.Error(), "compares date with number") {
 		t.Fatal(err)
 	}
 }

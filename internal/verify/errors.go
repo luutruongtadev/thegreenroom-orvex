@@ -88,6 +88,11 @@ func callResults(s *ir.Step, types map[string]string) {
 	s.Results = map[string]string{}
 	for target, x := range s.Outputs {
 		path := source(x)
+		if !validPath(path) {
+			// The types an expression reads must be declared as results.
+			s.Results = nil
+			return
+		}
 		for i, r := range path {
 			if r == '.' {
 				s.Results[path[:i]] = "object"

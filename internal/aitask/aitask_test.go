@@ -34,7 +34,7 @@ func TestParse(t *testing.T) {
 		`{"kind":"a","n":2,"ok":true,"tags":[]} thanks`: "text after",
 		`{"kind":"c","n":2,"ok":true,"tags":[]}`:        "must be one of",
 		`{"kind":"a","n":0,"ok":true,"tags":[]}`:        "out of range",
-		`{"kind":"a","n":1.5,"ok":true,"tags":[]}`:      "whole number",
+		`{"kind":"a","n":1.5,"ok":true,"tags":[]}`:      "must be a integer",
 		`{"kind":"a","n":2,"ok":"yes","tags":[]}`:       "must be a boolean",
 		`{"kind":"a","n":2,"ok":true}`:                  `missing field "tags"`,
 		`{"kind":"a","n":2,"ok":true,"tags":[],"x":1}`:  "unexpected field",

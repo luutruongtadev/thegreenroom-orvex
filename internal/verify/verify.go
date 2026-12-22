@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/feel"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
 )
@@ -163,7 +164,11 @@ type Program struct {
 	nodes         map[string]*ir.Step
 	// inner holds what one run of a repeated task does; the plan's step
 	// writes only the output collection. until holds its end condition.
-	inner  map[string]*ir.Step
+	inner map[string]*ir.Step
+	// exprs holds the compiled FEEL of mappings, by source. now is the
+	// clock they read.
+	exprs  map[string]*feel.Expr
+	now    int64
 	until  map[string]expression.Condition
 	Degree map[string]int
 	plan   *ir.Plan
@@ -240,6 +245,7 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 			m.closes[sc.Exit] = sc.ID
 		}
 	}
+	m.exprs = map[string]*feel.Expr{}
 	m.inner, m.until = map[string]*ir.Step{}, map[string]expression.Condition{}
 	for _, s := range p.Steps {
 		callResults(s, types)
@@ -293,6 +299,11 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 		}
 		if err := checkBinding(s, types); err != nil {
 			return Program{}, fmt.Errorf("%s: %w", s.ID, err)
+		}
+		if s.MultiInstance == nil {
+			if err := m.compute(s, types); err != nil {
+				return Program{}, fmt.Errorf("%s: %w", s.ID, err)
+			}
 		}
 		job := *m.Body(s)
 		job.MultiInstance = s.MultiInstance
@@ -484,6 +495,7 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 			local = snapshot
 		}
 		at := clocks[s.ID]
+		m.now = at
 		if sc := m.opens[s.ID]; sc != "" {
 			m.arm(sc, at, mocks, c)
 		}
@@ -530,11 +542,11 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 		} else if s.Activity() || s.Kind == "message" {
 			var err error
 			if s.Kind == "message" {
-				if _, err = Correlation(s, local); err != nil {
+				if _, err = m.Correlation(s, local); err != nil {
 					return t, err
 				}
 			} else {
-				input, assignee, err := Input(s, local)
+				input, assignee, err := m.Input(s, local)
 				exec.Assignee = assignee
 				if err != nil {
 					return t, fmt.Errorf("%s: %w", s.ID, err)

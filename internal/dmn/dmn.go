@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/feel"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 )
 
@@ -91,8 +92,8 @@ func Parse(r io.Reader) (map[string]Decision, error) {
 		}
 		for i, in := range t.Inputs {
 			p := strings.TrimSpace(in.Expression.Text)
-			if !path.MatchString(p) {
-				return nil, fmt.Errorf("%s: input %d must be a variable path, got %q", d.ID, i+1, p)
+			if p == "" || len(p) > 1000 {
+				return nil, fmt.Errorf("%s: input %d needs a variable or an expression", d.ID, i+1)
 			}
 			dec.Inputs = append(dec.Inputs, Input{p, in.Expression.Type})
 		}
@@ -123,6 +124,21 @@ func Parse(r io.Reader) (map[string]Decision, error) {
 			}
 			dec.Rules = append(dec.Rules, row)
 		}
+		// DMN has one number type. An output is whole unless a rule says
+		// otherwise.
+		for i, o := range t.Outputs {
+			kind := strings.ToLower(strings.TrimSpace(o.Type))
+			fraction := kind == "double" || kind == "decimal"
+			for _, r := range dec.Rules {
+				if v, err := literal(r.Values[i]); err == nil && kind == "number" {
+					_, whole := v.(int64)
+					fraction = fraction || !whole
+				}
+			}
+			if fraction {
+				dec.Outputs[i].Type = "number"
+			}
+		}
 		if len(dec.Rules) == 0 {
 			return nil, fmt.Errorf("%s: a decision table needs a rule", d.ID)
 		}
@@ -135,12 +151,14 @@ func typeOf(t string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(t)) {
 	case "string":
 		return "string", nil
-	case "integer", "int", "long", "number":
+	case "integer", "int", "long", "number", "double", "decimal":
 		return "int", nil
+	case "date", "datetime", "dateandtime":
+		return "string", nil
 	case "boolean":
 		return "bool", nil
 	}
-	return "", fmt.Errorf("type %q is not supported, use string, integer or boolean", t)
+	return "", fmt.Errorf("type %q is not supported, use string, number, date or boolean", t)
 }
 
 // Table translates the rows into conditions and literal results. Input
@@ -149,11 +167,14 @@ func typeOf(t string) (string, error) {
 func (d Decision) Table(types map[string]string) ([]ir.Rule, error) {
 	for i, in := range d.Inputs {
 		t := types[in.Path]
+		if t == "" && !path.MatchString(in.Path) {
+			continue // an expression, checked with the rules
+		}
 		if t == "" {
 			return nil, fmt.Errorf("%s input %d: undeclared variable %s", d.ID, i+1, in.Path)
 		}
 		if in.Type != "" {
-			if want, err := typeOf(in.Type); err != nil || want != t {
+			if want, err := typeOf(in.Type); err != nil || want != t && !(want == "int" && t == "number") {
 				return nil, fmt.Errorf("%s input %d: %s is %s, the table expects %s", d.ID, i+1, in.Path, t, in.Type)
 			}
 		}
@@ -161,10 +182,20 @@ func (d Decision) Table(types map[string]string) ([]ir.Rule, error) {
 	rules := []ir.Rule{}
 	for i, r := range d.Rules {
 		var parts []string
+		language := "cel"
 		for j, entry := range r.Entries {
 			test, err := unary(d.Inputs[j].Path, types[d.Inputs[j].Path], entry)
 			if err != nil {
-				return nil, fmt.Errorf("%s rule %d input %d: %w", d.ID, i+1, j+1, err)
+				// Beyond the simple tests, the whole rule runs as FEEL.
+				if language, parts, err = "feel", nil, d.feel(r, types); err != nil {
+					return nil, fmt.Errorf("%s rule %d: %w", d.ID, i+1, err)
+				}
+				for k, e := range r.Entries {
+					if t := inFEEL(d.Inputs[k], e); t != "" {
+						parts = append(parts, t)
+					}
+				}
+				break
 			}
 			if test != "" {
 				parts = append(parts, "("+test+")")
@@ -172,7 +203,7 @@ func (d Decision) Table(types map[string]string) ([]ir.Rule, error) {
 		}
 		rule := ir.Rule{ID: r.ID, Then: map[string]any{}}
 		if len(parts) > 0 {
-			rule.When = &expression.Expression{Language: "cel", Source: strings.Join(parts, " && ")}
+			rule.When = &expression.Expression{Language: language, Source: strings.Join(parts, map[string]string{"cel": " && ", "feel": " and "}[language])}
 		}
 		for j, raw := range r.Values {
 			v, err := literal(raw)
@@ -186,6 +217,36 @@ func (d Decision) Table(types map[string]string) ([]ir.Rule, error) {
 	return rules, nil
 }
 
+// inFEEL writes one entry as a FEEL condition on its input.
+func inFEEL(in Input, entry string) string {
+	if entry == "" || entry == "-" {
+		return ""
+	}
+	value := in.Path
+	if strings.HasPrefix(strings.ToLower(in.Type), "date") {
+		// Dates are stored as text.
+		if value = "date(" + in.Path + ")"; strings.ToLower(in.Type) != "date" {
+			value = "date and time(" + in.Path + ")"
+		}
+	}
+	if inner, ok := strings.CutPrefix(entry, "not("); ok && strings.HasSuffix(inner, ")") {
+		return "not((" + value + ") in (" + strings.TrimSuffix(inner, ")") + "))"
+	}
+	return "((" + value + ") in (" + entry + "))"
+}
+
+// feel checks the entries of a rule one by one, to say which is wrong.
+func (d Decision) feel(r Row, types map[string]string) error {
+	for j, e := range r.Entries {
+		if t := inFEEL(d.Inputs[j], e); t != "" {
+			if _, err := feel.Compile(t, types); err != nil {
+				return fmt.Errorf("input %d: %q: %w", j+1, e, err)
+			}
+		}
+	}
+	return nil
+}
+
 // Key names the result field; a single unnamed output is "result".
 func (o Output) Key() string {
 	if o.Name == "" {
@@ -195,6 +256,7 @@ func (o Output) Key() string {
 }
 
 var (
+	decimal = regexp.MustCompile(`^-?[0-9]*\.[0-9]+$`)
 	compare = regexp.MustCompile(`^(<=|>=|<|>|=|!=)?\s*(.+)$`)
 	span    = regexp.MustCompile(`^([\[\(\]])\s*(.+?)\s*\.\.\s*(.+?)\s*([\]\)\[])$`)
 )
@@ -294,6 +356,9 @@ func literal(raw string) (any, error) {
 	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
 		return n, nil
 	}
+	if decimal.MatchString(raw) {
+		return strconv.ParseFloat(raw, 64)
+	}
 	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
 		s, err := strconv.Unquote(raw)
 		if err != nil {
@@ -301,7 +366,7 @@ func literal(raw string) (any, error) {
 		}
 		return s, nil
 	}
-	return nil, fmt.Errorf("only string, integer and boolean literals are supported, got %q", raw)
+	return nil, fmt.Errorf("only string, number and boolean literals are supported, got %q", raw)
 }
 
 // cel renders a literal of the input's type as CEL source.

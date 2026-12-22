@@ -66,7 +66,7 @@ func (m Program) validateMultiInstance(s *ir.Step, types map[string]string) erro
 	if loop.Item != "" && (!instancePath.MatchString(loop.Item) || strings.Contains(loop.Item, ".") || loop.Item == "now" || slices.Contains(loopCounters, loop.Item)) {
 		return fmt.Errorf("unsupported multi-instance input element %q", loop.Item)
 	}
-	if out := loop.OutputCollection; out != "" && (!instancePath.MatchString(out) || !validPath(source(loop.OutputElement))) {
+	if out := loop.OutputCollection; out != "" && (!instancePath.MatchString(out) || !validPath(source(loop.OutputElement)) && !computed(loop.OutputElement)) {
 		return fmt.Errorf("multi-instance output needs a variable name and a path to an element, got %q and %q", out, loop.OutputElement)
 	}
 	// The results of a run live only within it, so they need no process
@@ -91,6 +91,20 @@ func (m Program) validateMultiInstance(s *ir.Step, types map[string]string) erro
 	if err := checkBinding(&check, local); err != nil {
 		return err
 	}
+	if loop.Item != "" && local[loop.Item] == "" {
+		local[loop.Item] = "any"
+	}
+	if err := m.compute(inner, local); err != nil {
+		return err
+	}
+	if computed(loop.OutputElement) {
+		if _, err := m.compile(loop.OutputElement, local); err != nil {
+			return fmt.Errorf("output element: %w", err)
+		}
+	}
+	if loop.Item != "" && local[loop.Item] == "any" {
+		delete(local, loop.Item)
+	}
 	if loop.Until != nil {
 		for _, k := range loopCounters {
 			local[k] = "int"
@@ -101,12 +115,35 @@ func (m Program) validateMultiInstance(s *ir.Step, types map[string]string) erro
 		}
 		m.until[s.ID] = test
 	}
-	_, err := loopItems(loop, nil)
-	return err
+	if _, err := loopItems(loop, nil); err != nil {
+		// Not one of the simple forms: any FEEL expression giving a list.
+		if !loop.Zeebe || !computed(loop.Collection) {
+			return err
+		}
+		x, e := m.compile(loop.Collection, types)
+		if e != nil {
+			return fmt.Errorf("multi-instance collection: %w", e)
+		}
+		if t := x.Type(); t != "array" && t != "any" {
+			return fmt.Errorf("multi-instance collection is %s, not a list", t)
+		}
+	}
+	return nil
 }
 
 // Items lists what a repeated step runs for.
 func (m Program) Items(s *ir.Step, vars map[string]any) ([]any, error) {
+	if m.exprs[s.MultiInstance.Collection] != nil {
+		v, _, err := m.value(s.MultiInstance.Collection, vars)
+		items, ok := v.([]any)
+		if err == nil && !ok {
+			err = fmt.Errorf("multi-instance collection is not a list")
+		}
+		if err == nil && len(items) > maxTaskInstances {
+			err = fmt.Errorf("%s: more than %d items", s.ID, maxTaskInstances)
+		}
+		return items, err
+	}
 	items, err := loopItems(s.MultiInstance, vars)
 	if err == nil && len(items) > maxTaskInstances {
 		err = fmt.Errorf("%s: more than %d items", s.ID, maxTaskInstances)
@@ -146,18 +183,20 @@ func (m Program) Finish(ctx context.Context, s *ir.Step, local, raw map[string]a
 		return nil, false, err
 	}
 	out, _ := normal.(map[string]any)
-	vars, err := merged(m.inner[s.ID], local, out)
+	vars, err := m.merged(m.inner[s.ID], local, out)
 	if err != nil {
 		return nil, false, err
 	}
 	if x := s.MultiInstance.OutputElement; x != "" {
-		element, _ = lookup(vars, source(x))
+		if element, _, err = m.value(x, vars); err != nil {
+			return nil, false, fmt.Errorf("%s: output element: %w", s.ID, err)
+		}
 	}
 	if test := m.until[s.ID]; test != nil {
 		n, done, running := int64(items), int64(completed), int64(active)
 		maps.Copy(vars, map[string]any{"loopCounter": loopCounter(s, k), "numberOfInstances": n, "nrOfInstances": n,
 			"numberOfCompletedInstances": done, "nrOfCompletedInstances": done, "numberOfActiveInstances": running, "nrOfActiveInstances": running,
-			"numberOfTerminatedInstances": int64(0)})
+			"numberOfTerminatedInstances": int64(0), "now": m.now})
 		if end, err = test.Evaluate(ctx, vars); err != nil {
 			return nil, false, fmt.Errorf("%s: completion condition: %w", s.ID, err)
 		}
@@ -260,7 +299,7 @@ func (m Program) runMultiInstance(ctx context.Context, trace *Trace, s *ir.Step,
 	results := make([]any, len(values))
 	begin := func(k int, started int64) (run, error) {
 		r := run{k: k, vars: m.Local(s, local, k, values[k])}
-		input, assignee, err := Input(inner, r.vars)
+		input, assignee, err := m.Input(inner, r.vars)
 		if err != nil {
 			return r, err
 		}

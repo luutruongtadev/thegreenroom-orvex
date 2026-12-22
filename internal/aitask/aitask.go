@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -60,7 +61,7 @@ func Render(template string, vars map[string]any) (string, error) {
 	return out, failed
 }
 
-var jsonTypes = map[string]string{"string": "string", "int": "integer", "bool": "boolean", "array": "array", "object": "object"}
+var jsonTypes = map[string]string{"string": "string", "int": "integer", "number": "number", "bool": "boolean", "array": "array", "object": "object"}
 
 // Schema is the JSON schema of the answer. strict reports whether it fits
 // the strict mode of OpenAI-compatible servers, which wants every nested
@@ -147,9 +148,14 @@ func CheckField(name string, v any, kind string, f ir.AIField) error {
 			return fmt.Errorf("field %q is longer than %d characters", name, f.MaxLength)
 		}
 	case int64:
-		ok = kind == "int"
+		ok = kind == "int" || kind == "number"
 		if ok && (f.Min != nil && x < *f.Min || f.Max != nil && x > *f.Max) {
 			return fmt.Errorf("field %q: %d is out of range", name, x)
+		}
+	case float64:
+		ok = kind == "number"
+		if ok && (f.Min != nil && x < float64(*f.Min) || f.Max != nil && x > float64(*f.Max)) {
+			return fmt.Errorf("field %q: %v is out of range", name, x)
 		}
 	case bool:
 		ok = kind == "bool"
@@ -173,7 +179,7 @@ func same(a, b any) bool {
 	return err == nil && x == b
 }
 
-// whole turns JSON numbers into int64, the only number the engine keeps.
+// whole turns JSON numbers into the engine's: int64 when whole, or float64.
 func whole(v any) (any, error) {
 	switch x := v.(type) {
 	case json.Number:
@@ -181,15 +187,15 @@ func whole(v any) (any, error) {
 			return n, nil
 		}
 		f, err := x.Float64()
-		if err != nil || f != float64(int64(f)) {
-			return nil, fmt.Errorf("%s is not a whole number", x)
+		if err != nil {
+			return nil, fmt.Errorf("%s is out of range", x)
 		}
-		return int64(f), nil
+		return whole(f)
 	case float64:
-		if x != float64(int64(x)) {
-			return nil, fmt.Errorf("%v is not a whole number", x)
+		if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+			return int64(x), nil
 		}
-		return int64(x), nil
+		return x, nil
 	case int:
 		return int64(x), nil
 	case []any:

@@ -44,7 +44,7 @@ func TestActionRules(t *testing.T) {
 		{"delete_invoice", nil, ActionDeny, 0},
 		{"transfer_money", map[string]any{"amount": int64(25_000_000)}, ActionApprove, 1},
 		{"transfer_money", map[string]any{"amount": int64(5_000_000)}, ActionAllow, 2},
-		{"transfer_money", map[string]any{"amount": 1.5}, ActionDeny, -1},
+		{"transfer_money", map[string]any{"amount": 1.5}, ActionDeny, 1},
 		// A string amount fails closed instead of skipping the approval rule.
 		{"transfer_money", map[string]any{"amount": "25000000"}, ActionDeny, 1},
 		{"transfer_money", nil, ActionDeny, 1},

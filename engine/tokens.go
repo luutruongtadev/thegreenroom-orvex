@@ -224,6 +224,7 @@ func (i *Instance) advance(ctx context.Context, d Definition, output map[string]
 }
 func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output map[string]any, now time.Time) error {
 	var err error
+	p = p.At(now.Unix())
 	if i.Branches == nil {
 		i.Branches = verify.Branches{}
 	}
@@ -605,13 +606,13 @@ func newWait(p verify.Program, s *ir.Step, local map[string]any, now time.Time, 
 	switch s.Kind {
 	case "message", "boundaryMessage":
 		w.Status, w.Worker = "message", s.Message
-		w.Correlation, err = verify.Correlation(s, local)
+		w.Correlation, err = p.Correlation(s, local)
 	case "timer", "boundaryTimer":
 		due := now.Add(time.Duration(s.Seconds) * time.Second)
 		w.Status = "timer"
 		w.Due = &due
 	default:
-		w.Input, w.Assignee, err = verify.Input(s, local)
+		w.Input, w.Assignee, err = p.Input(s, local)
 		if err != nil {
 			return w, fmt.Errorf("%s: %w", s.ID, err)
 		}

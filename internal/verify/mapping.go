@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,7 +27,7 @@ func validPath(x string) bool {
 	return true
 }
 func Type(t string) bool {
-	return t == "string" || t == "int" || t == "bool" || t == "array" || t == "object"
+	return t == "string" || t == "int" || t == "number" || t == "bool" || t == "array" || t == "object"
 }
 func Schema(schema map[string]string) error {
 	for k, v := range schema {
@@ -90,12 +91,12 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 		if s.Message == "" || len(s.Message) > 256 || strings.TrimSpace(s.Message) != s.Message {
 			return fmt.Errorf("invalid message name")
 		}
-		if t := types[source(s.Correlation)]; t != "string" && t != "int" {
+		if t := types[source(s.Correlation)]; t != "string" && t != "int" && !computed(s.Correlation) {
 			return fmt.Errorf("correlation must reference a declared string or int, got %q", s.Correlation)
 		}
 	}
 	itemAssignee := s.MultiInstance != nil && s.MultiInstance.Item != "" && source(s.Assignee) == s.MultiInstance.Item
-	if strings.HasPrefix(s.Assignee, "=") && !itemAssignee && types[source(s.Assignee)] != "string" {
+	if strings.HasPrefix(s.Assignee, "=") && !itemAssignee && types[source(s.Assignee)] != "string" && !computed(s.Assignee) {
 		return fmt.Errorf("assignee must reference a string")
 	}
 	if err := Schema(s.Results); err != nil {
@@ -105,13 +106,13 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 		return fmt.Errorf("reserved result now")
 	}
 	for k, t := range s.Form {
-		if !validPath(k) || strings.Contains(k, ".") || (t != "int" && t != "string" && t != "bool") {
+		if !validPath(k) || strings.Contains(k, ".") || (t != "int" && t != "number" && t != "string" && t != "bool") {
 			return fmt.Errorf("invalid form field %s", k)
 		}
 	}
 	for _, m := range []map[string]string{s.Inputs, s.Outputs} {
 		for a, x := range m {
-			if !validPath(a) || !validPath(source(x)) {
+			if !validPath(a) || !validPath(source(x)) && !computed(x) {
 				return fmt.Errorf("invalid mapping %s = %s", a, x)
 			}
 			for b := range m {
@@ -126,6 +127,9 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 		if s.MultiInstance != nil && (root == s.MultiInstance.Item || root == "loopCounter") {
 			continue
 		}
+		if computed(x) {
+			continue // compiled with the step, see Program.compute
+		}
 		if types[source(x)] == "" {
 			return fmt.Errorf("input %s: undeclared %s", k, x)
 		}
@@ -137,20 +141,27 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 		}
 		results = s.Form
 	}
-	if len(s.Outputs) > 0 && results == nil {
+	reads := false
+	for _, x := range s.Outputs {
+		reads = reads || !computed(x)
+	}
+	if reads && results == nil {
 		return fmt.Errorf("declare result types or form fields for output sources")
 	}
 	for k, x := range s.Outputs {
 		if types[k] == "" {
 			return fmt.Errorf("undeclared output target %s", k)
 		}
-		if results != nil && results[source(x)] != types[k] {
+		if computed(x) {
+			continue
+		}
+		if results != nil && results[source(x)] != types[k] && !(types[k] == "number" && results[source(x)] == "int") {
 			return fmt.Errorf("output %s: missing or incompatible result %s, expected %s", k, x, types[k])
 		}
 	}
 	if s.Outputs == nil {
 		for k, t := range results {
-			if types[k] != t {
+			if types[k] != t && !(types[k] == "number" && t == "int") {
 				return fmt.Errorf("result %s requires a compatible process variable or mapping", k)
 			}
 		}
@@ -162,7 +173,23 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 func Normalize(v any) (any, error) {
 	switch x := v.(type) {
 	case json.Number:
-		return x.Int64()
+		if n, err := x.Int64(); err == nil {
+			return n, nil
+		}
+		f, err := x.Float64()
+		if err != nil {
+			return nil, fmt.Errorf("number %s out of range", x)
+		}
+		return Normalize(f)
+	case float64:
+		// A whole number is stored one way, however it was written.
+		if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+			return int64(x), nil
+		}
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, fmt.Errorf("number out of range")
+		}
+		return x, nil
 	case int:
 		return int64(x), nil
 	case int64, string, bool, nil:
@@ -196,7 +223,9 @@ func matches(v any, t string) bool {
 	case string:
 		return t == "string"
 	case int64:
-		return t == "int"
+		return t == "int" || t == "number"
+	case float64:
+		return t == "number"
 	case bool:
 		return t == "bool"
 	case []any:
@@ -253,10 +282,13 @@ func Values(raw map[string]any, types map[string]string) (map[string]any, error)
 	}
 	return out, nil
 }
-func project(vars map[string]any, rules map[string]string) (map[string]any, error) {
+func (m Program) project(vars map[string]any, rules map[string]string) (map[string]any, error) {
 	out := map[string]any{}
 	for target, x := range rules {
-		v, ok := lookup(vars, source(x))
+		v, ok, err := m.value(x, vars)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", target, err)
+		}
 		if !ok {
 			return nil, fmt.Errorf("missing source %s for %s", x, target)
 		}
@@ -264,10 +296,16 @@ func project(vars map[string]any, rules map[string]string) (map[string]any, erro
 	}
 	return out, nil
 }
-func Input(s *ir.Step, vars map[string]any) (map[string]any, string, error) {
+
+// Input is what a step's worker or person is given, and who a user task
+// is for.
+func (m Program) Input(s *ir.Step, vars map[string]any) (map[string]any, string, error) {
 	a := s.Assignee
 	if strings.HasPrefix(a, "=") {
-		v, _ := lookup(vars, source(a))
+		v, _, err := m.value(a, vars)
+		if err != nil {
+			return nil, "", fmt.Errorf("%s: assignee: %w", s.ID, err)
+		}
 		a, _ = v.(string)
 		if strings.TrimSpace(a) == "" {
 			return nil, "", fmt.Errorf("%s: missing assignee", s.ID)
@@ -276,11 +314,11 @@ func Input(s *ir.Step, vars map[string]any) (map[string]any, string, error) {
 	if s.Inputs == nil {
 		return maps.Clone(vars), a, nil
 	}
-	out, e := project(vars, s.Inputs)
+	out, e := m.project(vars, s.Inputs)
 	return out, a, e
 }
 func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
-	next, err := merged(s, vars, raw)
+	next, err := p.merged(s, vars, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +327,7 @@ func (p Program) Output(s *ir.Step, vars, raw map[string]any) (map[string]any, e
 
 // merged checks raw against the step's declared results and lays its
 // outputs over vars.
-func merged(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
+func (m Program) merged(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
 	results := s.Results
 	// Message payloads come from outside callers, so only declared results pass.
 	if (s.Kind == "message" || s.Kind == "boundaryMessage") && results == nil && len(raw) > 0 {
@@ -329,6 +367,18 @@ func merged(s *ir.Step, vars, raw map[string]any) (map[string]any, error) {
 	} else {
 		for target, x := range s.Outputs {
 			v, ok := lookup(raw, source(x))
+			if computed(x) {
+				// It sees the results, and the variables they do not hide.
+				env := maps.Clone(vars)
+				if env == nil {
+					env = map[string]any{}
+				}
+				maps.Copy(env, raw)
+				var err error
+				if v, ok, err = m.value(x, env); err != nil {
+					return nil, fmt.Errorf("%s: %s: %w", s.ID, target, err)
+				}
+			}
 			if !ok {
 				return nil, fmt.Errorf("%s: missing result %s", s.ID, x)
 			}
@@ -495,8 +545,11 @@ func (p *Program) scopes() error {
 
 // Correlation returns the key a message must carry to reach this wait.
 // Integers use their decimal form so publishers can send either type.
-func Correlation(s *ir.Step, vars map[string]any) (string, error) {
-	v, _ := lookup(vars, source(s.Correlation))
+func (m Program) Correlation(s *ir.Step, vars map[string]any) (string, error) {
+	v, _, err := m.value(s.Correlation, vars)
+	if err != nil {
+		return "", fmt.Errorf("%s: correlation key: %w", s.ID, err)
+	}
 	switch x := v.(type) {
 	case string:
 		if x != "" {
