@@ -1,6 +1,6 @@
 {
   "name": "castwork",
-  "version": "1.3.3",
+  "version": "1.4.0",
   "author": { "name": "Orvex" },
   "description": "Code mode cho MCP tool: Claude viết TypeScript gọi nhiều tool trong một sandbox local, có log, luật duyệt và snippet đã test."
 }

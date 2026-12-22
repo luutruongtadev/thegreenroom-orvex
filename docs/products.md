@@ -31,7 +31,7 @@ File `VERSION` ở gốc repo giữ phiên bản chung. `scripts/release/version
 
 ## Phát hành một bản
 
-1. Trên nhánh phát hành, chạy `scripts/release/version.sh set X.Y.Z`.
+1. Trên nhánh phát hành, chạy `scripts/release/version.sh set X.Y.Z` và ghi mục `## X.Y.Z` vào [CHANGELOG.md](../CHANGELOG.md). Mục này mở đầu ghi chú của release.
 2. Chạy `scripts/release/checksums.sh`. Script build 6 binary và Castwork cho Node.js bằng đúng phiên bản Go của workflow (`GO_VERSION` trong `release.yml`, tải qua `GOTOOLCHAIN`), rồi ghi `plugin/SHA256SUMS`, `castwork-plugin/SHA256SUMS` và `castwork-plugin/NODE_SHA256SUMS`. Build tái lập được: cùng mã và cùng Go thì ra cùng file. Chạy bước này **sau mọi thay đổi**, ngay trước khi commit, vì chỉ cần sửa một dòng là checksum đổi.
 3. Commit. Tạo tag `orvex-vX.Y.Z` trên **đúng commit đó**. Bản 1.2.0 hỏng vì tag trỏ vào commit trước commit checksum.
 4. Push tag. Workflow [`release.yml`](../.github/workflows/release.yml) build mọi sản phẩm, đối chiếu checksum với plugin, chạy test của Castwork cho Node.js trên Linux, Windows và macOS, rồi kiểm tra release có đúng các file của `assets.sh`. Chỉ khi đủ, workflow mới đăng release.

@@ -20,11 +20,11 @@ claude plugin marketplace add luutruongtadev/thegreenroom-orvex
 claude plugin install orvex@orvex-dev-kit
 ```
 
-Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#orvex-v1.3.0`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
+Để cài đúng một bản phát hành thay vì nhánh main, thêm tag vào lệnh đầu, ví dụ `/plugin marketplace add luutruongtadev/thegreenroom-orvex#orvex-v1.4.0`. Khi có bản mới, chạy `/plugin marketplace update orvex-dev-kit`, cập nhật Orvex trong `/plugin`, rồi `/reload-plugins`. Nếu trước đó đã cài từ file zip, gỡ bằng `/plugin uninstall orvex@orvex-dev-kit` và `/plugin marketplace remove orvex-dev-kit` trước, vì hai cách dùng chung tên marketplace.
 
 Nếu Claude Code báo chờ kích hoạt, dùng `/reload-plugins` hoặc mở phiên mới. Kiểm tra Orvex đã kết nối trong `/mcp`. Khi MCP được mở lần đầu, launcher chọn Linux, macOS hoặc Windows và CPU amd64 hoặc arm64. Dùng Claude Code CLI hiện hành và Git. Trên Windows, chỉ cần Git for Windows với `git.exe` trong PATH. MCP và hook dùng shell đi kèm Git qua một alias tạm thời, không sửa cấu hình Git và không gọi bash của WSL. Không cần thêm Git Bash vào PATH, cài Node.js hoặc tải ZIP. Trên Linux và macOS, launcher dùng /bin/sh, curl, gzip và sha256sum hoặc shasum. Với Linux tối giản, các tiện ích này có thể chưa có sẵn.
 
-Plugin 1.3.0 tự tải [Orvex 1.3.0](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/orvex-v1.3.0). `/orvex:init autonomous` chọn lệnh test của bước Check theo stack của dự án (Maven, Gradle, npm, Go, pytest).
+Plugin 1.4.0 tự tải [Orvex 1.4.0](https://github.com/luutruongtadev/thegreenroom-orvex/releases/tag/orvex-v1.4.0). `/orvex:init autonomous` chọn lệnh test của bước Check theo stack của dự án (Maven, Gradle, npm, Go, pytest).
 
 Launcher tải đúng phiên bản từ [GitHub Releases](https://github.com/luutruongtadev/thegreenroom-orvex/releases), đối chiếu SHA-256 của binary giải nén với plugin/SHA256SUMS rồi mới đưa vào `${CLAUDE_PLUGIN_DATA}/bin/<version>`. MCP và hook dùng cùng cache. Chỉ MCP tải file. Nếu có lỗi checksum, kiểm tra mạng, phiên bản marketplace và kết nối lại MCP. Không bỏ qua kiểm tra. Gói cài trực tiếp không cần Go, GitHub CLI hay Docker.
 

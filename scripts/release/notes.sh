@@ -5,6 +5,10 @@ set -euo pipefail
 v=${1:?version}
 repo=${2:-luutruongtadev/thegreenroom-orvex}
 docs="https://github.com/$repo/blob/orvex-v$v/docs"
+# What changed comes first, with links that work outside the repository.
+awk -v h="## $v" '$0 == h {on=1; next} /^## / {on=0} on' "$(dirname "$0")/../../CHANGELOG.md" |
+  sed "s#](docs/#]($docs/#g"
+echo
 cat <<MD
 Mọi sản phẩm Orvex phát hành cùng tag \`orvex-v$v\` và cùng phiên bản $v, kể cả sản phẩm không đổi trong bản này. \`RELEASE-SHA256SUMS\` là SHA-256 của mọi file dưới đây. \`SHA256SUMS\` là SHA-256 của các binary \`orvex\` sau khi giải nén, đúng như plugin kiểm tra.
 
