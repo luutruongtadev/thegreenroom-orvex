@@ -43,9 +43,11 @@ func (e *Engine) stepBudgets(ctx context.Context, t string, version int64) (map[
 		return nil, err
 	}
 	out := map[string]*ir.Budget{}
-	for _, s := range p.Plan().Steps {
-		if s.Budget != nil {
-			out[s.ID] = s.Budget
+	for _, part := range p.All() {
+		for _, s := range part.Plan().Steps {
+			if s.Budget != nil {
+				out[s.ID] = s.Budget
+			}
 		}
 	}
 	budgets.Store(key, out)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -32,7 +33,7 @@ func (e *Engine) Fork(ctx context.Context, t, id string, r ForkRequest) (Instanc
 	}
 	now := i.At
 	i.Action = "sandbox"
-	i.Raised, i.Thrown, i.Finished = nil, "", false
+	i.Raised, i.Thrown, i.Finished, i.Sent = nil, "", false, nil
 	if r.Revision == 1 && r.Step == "" {
 		if r.Timeout {
 			return Instance{}, ErrConflict
@@ -40,7 +41,7 @@ func (e *Engine) Fork(ctx context.Context, t, id string, r ForkRequest) (Instanc
 		if r.Variables == nil {
 			r.Variables = i.Variables
 		}
-		i = Instance{Deployment: i.Deployment, Action: "sandbox", At: now}
+		i = Instance{Deployment: i.Deployment, Part: i.Part, Action: "sandbox", At: now}
 		r.Output = r.Variables
 	} else {
 		if r.Step == "" {
@@ -50,7 +51,7 @@ func (e *Engine) Fork(ctx context.Context, t, id string, r ForkRequest) (Instanc
 			return Instance{}, err
 		}
 		if r.Variables != nil {
-			p, err := d.program()
+			p, err := d.of(i).program()
 			if err != nil {
 				return Instance{}, err
 			}
@@ -69,7 +70,7 @@ func (e *Engine) Fork(ctx context.Context, t, id string, r ForkRequest) (Instanc
 			now = *i.Due
 		}
 	}
-	if err = i.advance(ctx, d, r.Output, now); err != nil {
+	if err = i.advance(ctx, d.of(i), r.Output, now); err != nil {
 		return Instance{}, err
 	}
 	i.At = now
@@ -125,6 +126,10 @@ func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
 	if err := rows.Err(); err != nil {
 		return f, err
 	}
+	program, err := e.programs.get(d.of(first))
+	if err != nil {
+		return f, err
+	}
 	seen := map[string]bool{}
 	for n, s := range h {
 		for _, w := range s.Waits {
@@ -132,7 +137,15 @@ func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
 				continue
 			}
 			seen[w.Step] = true
-			if w.Status == "message" && w.Scope != "" && !slices.ContainsFunc(h[n+1:], func(next Instance) bool { return next.Handled == w.Step && next.Action == "correlate" }) {
+			if (w.Status == "message" || w.Status == "signal") && w.Scope != "" && !slices.ContainsFunc(h[n+1:], func(next Instance) bool { return next.Handled == w.Step && next.Action == "correlate" }) {
+				continue
+			}
+			if step := program.Step(base(w.Step)); step != nil && step.Part {
+				// One item of a repeated subprocess: its own steps have the
+				// mocks, each used once per item in item order.
+				if err := e.inside(ctx, t, w.Correlation, &f); err != nil {
+					return f, err
+				}
 				continue
 			}
 			key := w.Worker
@@ -175,7 +188,7 @@ func (e *Engine) Fixture(ctx context.Context, t, id string) (Fixture, error) {
 						found = true
 					}
 					mock.Seconds = int64(next.At.Sub(s.At) / time.Second)
-					if w.Status == "message" && w.Scope != "" {
+					if (w.Status == "message" || w.Status == "signal") && w.Scope != "" {
 						for _, extra := range h[n+1:] {
 							if extra.Revision > next.Revision && extra.Handled == w.Step && extra.Action == "correlate" {
 								mock.RepeatAt = append(mock.RepeatAt, int64(extra.At.Sub(s.At)/time.Second))
@@ -230,4 +243,27 @@ func (e *Engine) DecisionLabels(ctx context.Context, t, id string) (map[string]s
 		return nil, err
 	}
 	return p.DecisionLabels(), nil
+}
+
+// inside adds the mocks of one run of a repeated subprocess. The runs share
+// the names, so each adds one visit.
+func (e *Engine) inside(ctx context.Context, t, id string, f *Fixture) error {
+	child, err := e.Fixture(ctx, t, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // it never started
+	}
+	if err != nil {
+		return err
+	}
+	f.Missing = append(f.Missing, child.Missing...)
+	for key, m := range child.Suite.Mocks {
+		all := f.Suite.Mocks[key]
+		if len(m.Visits) > 0 {
+			all.Visits = append(all.Visits, m.Visits...)
+		} else {
+			all.Visits = append(all.Visits, verify.VisitMock{Seconds: m.Seconds, Output: m.Output, Error: m.Error})
+		}
+		f.Suite.Mocks[key] = all
+	}
+	return nil
 }

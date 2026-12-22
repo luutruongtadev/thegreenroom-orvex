@@ -274,7 +274,7 @@ func (x observations) call(name string, args []ref.Val) ref.Val {
 			return types.False
 		}
 		fired := slices.ContainsFunc(t.Executions, func(e Execution) bool { return e.Step == a && !e.Interrupted })
-		return types.Bool(fired && ((name == "timerFired" && (s.Kind == "timer" || s.Kind == "boundaryTimer")) || (name == "messageCorrelated" && (s.Kind == "message" || s.Kind == "boundaryMessage")) || (name == "errorCaught" && s.Kind == "boundaryError")))
+		return types.Bool(fired && ((name == "timerFired" && (s.Kind == "timer" || s.Kind == "boundaryTimer")) || (name == "messageCorrelated" && (s.Kind == "message" || s.Kind == "boundaryMessage")) || (name == "errorCaught" && s.Raised())))
 	case "input":
 		if v, ok := t.Inputs[a]; ok {
 			return val(v)

@@ -47,6 +47,8 @@ type Definition struct {
 	// Decisions holds the DMN documents deployed with the workflow. They
 	// are bound at deploy time, so a version never changes its tables.
 	Decisions []string `json:",omitempty"`
+	// part limits the program to a repeated subprocess, see of.
+	part string
 }
 type Deployment struct {
 	Process string
@@ -92,6 +94,15 @@ type Instance struct {
 	Thrown string `json:",omitempty"`
 	// Parent is the call activity that started this instance.
 	Parent *Parent `json:",omitempty"`
+	// Part names the repeated subprocess this instance runs one item of.
+	// Its caller is an instance of the same version.
+	Part string `json:",omitempty"`
+	// Completed logs the activities that compensation can still undo, in
+	// order, and Undoing the compensation under way.
+	Completed []string   `json:",omitempty"`
+	Undoing   []*Undoing `json:",omitempty"`
+	// Sent lists the signals this transition threw.
+	Sent []Sent `json:",omitempty"`
 	// outside reports whether a caller of the instance catches an error.
 	outside func(code string) (bool, error)
 	// recorded is the snapshot a replayed transition must reproduce.
@@ -124,7 +135,9 @@ type Command struct {
 	ParkKey string `json:"-"`
 	// Buffered consumes a buffered message for a correlate transition.
 	Buffered int64 `json:"-"`
-	Output   map[string]any
+	// signal consumes a recorded signal for a correlate transition.
+	signal int64
+	Output map[string]any
 	// ErrorCode and ErrorMessage describe the BPMN error of ThrowError.
 	ErrorCode    string `json:",omitempty"`
 	ErrorMessage string `json:",omitempty"`
@@ -201,17 +214,25 @@ func (d Definition) program() (verify.Program, error) {
 	if err != nil {
 		return p, err
 	}
-	for _, s := range p.Plan().Steps {
-		if s.Kind == "serviceTask" && s.Retries != "" {
-			if _, err := strconv.ParseUint(s.Retries, 10, 32); err != nil {
-				return p, fmt.Errorf("%s: invalid retry count", s.ID)
+	for _, part := range p.All() {
+		for _, s := range part.Plan().Steps {
+			if s.Kind == "serviceTask" && s.Retries != "" {
+				if _, err := strconv.ParseUint(s.Retries, 10, 32); err != nil {
+					return p, fmt.Errorf("%s: invalid retry count", s.ID)
+				}
+			}
+			if s.Kind == "serviceTask" && s.Worker == "" {
+				return p, fmt.Errorf("%s: missing worker", s.ID)
 			}
 		}
-		if s.Kind == "serviceTask" && s.Worker == "" {
-			return p, fmt.Errorf("%s: missing worker", s.ID)
-		}
 	}
-	return p, nil
+	return p.Part(d.part)
+}
+
+// of limits a definition to the part of it an instance runs.
+func (d Definition) of(i Instance) Definition {
+	d.part = i.Part
+	return d
 }
 func (e *Engine) Deploy(ctx context.Context, tenant string, d Definition) (Deployment, error) {
 	process, err := e.Validate(tenant, d)
@@ -226,7 +247,10 @@ func (e *Engine) Deploy(ctx context.Context, tenant string, d Definition) (Deplo
 		if err := gate(ctx, tx, tenant, "deploy"); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, "INSERT INTO orvex_definitions(tenant,process,definition) VALUES($1,$2,$3) RETURNING version", tenant, dep.Process, d).Scan(&dep.Version)
+		if err := tx.QueryRow(ctx, "INSERT INTO orvex_definitions(tenant,process,definition) VALUES($1,$2,$3) RETURNING version", tenant, dep.Process, d).Scan(&dep.Version); err != nil {
+			return err
+		}
+		return e.reschedule(ctx, tx, tenant, dep.Process)
 	})
 	return dep, err
 }
@@ -426,7 +450,7 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 			if action == "return" && i.Status != "call" || action == "throw" && (i.Status == "call") != (c.Lease == "") {
 				return ErrConflict
 			}
-			if (action == "correlate") != (i.Status == "message") && (action == "correlate" || action == "complete") {
+			if (action == "correlate") != (i.Status == "message" || i.Status == "signal") && (action == "correlate" || action == "complete") {
 				return ErrConflict
 			}
 		}
@@ -469,8 +493,24 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 			}
 		}
 
+		if i.Status == "signal" && action == "correlate" {
+			var raw []byte
+			err := tx.QueryRow(ctx, "DELETE FROM orvex_signals WHERE seq=$1 AND tenant=$2 AND id=$3 AND step=$4 AND name=$5 RETURNING variables", c.signal, tenant, i.ID, i.Step, i.Worker).Scan(&raw)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrConflict
+			}
+			if err != nil {
+				return err
+			}
+			d := json.NewDecoder(bytes.NewReader(raw))
+			d.UseNumber()
+			if err := d.Decode(&c.Output); err != nil {
+				return err
+			}
+		}
+
 		moved := false
-		i.Raised, i.Thrown, i.Finished = nil, "", false
+		i.Raised, i.Thrown, i.Finished, i.Sent = nil, "", false, nil
 		i.outside = func(code string) (bool, error) { return e.caughtOutside(ctx, tx, tenant, i.ID, i.Parent, code) }
 		switch action {
 		case "fail", "expire":
@@ -514,7 +554,7 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 				return err
 			}
 		case "halt":
-			if i.Status == "incident" || i.Status == "human" || i.Status == "message" {
+			if i.Status == "incident" || i.Status == "human" || i.Status == "message" || i.Status == "signal" {
 				return ErrConflict
 			}
 			i.Halted, i.Status, i.Failure = i.Status, "incident", c.Reason
@@ -546,7 +586,7 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 			i.Waits = nil
 			i.Deferred = nil
 			i.Arrivals = nil
-			i.Catching, i.Repeats = nil, nil
+			i.Catching, i.Repeats, i.Completed, i.Undoing = nil, nil, nil, nil
 			i.Branches = nil
 			i.Form = nil
 			i.Assignee = ""
@@ -574,11 +614,15 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 			if action == "timeout" && (i.Deadline == nil || now.Before(*i.Deadline)) {
 				return ErrConflict
 			}
-			p, err := e.programs.get(d)
+			p, err := e.programs.get(d.of(i))
 			if err != nil {
 				return err
 			}
 			if policy, ok := e.policies[tenant]; ok && action == "start" {
+				if i.Part != "" {
+					// The instance that repeats it passed the approval.
+					policy.Approval = ""
+				}
 				if err = policy.check(p); err != nil {
 					return err
 				}
@@ -626,6 +670,11 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 		if err := i.syncWaits(ctx, tx, tenant); err != nil {
 			return err
 		}
+		for _, s := range i.Sent {
+			if _, err := addressed(ctx, tx, tenant, i.ID, s); err != nil {
+				return err
+			}
+		}
 		var captured any
 		if os.Getenv("ORVEX_CAPTURE_OUTPUT") == "1" && (action == "complete" || action == "correlate") {
 			captured = c.Output
@@ -654,6 +703,13 @@ func (e *Engine) transition(ctx context.Context, tenant string, i Instance, acti
 		if w.Status == "message" && w.Revision == i.Revision {
 			i = e.deliver(ctx, tenant, i)
 			break
+		}
+	}
+	if len(i.Sent) > 0 {
+		// Tick repeats what fails here.
+		_ = e.spread(ctx, tenant)
+		if now, err := e.Get(ctx, tenant, i.ID); err == nil {
+			i = now
 		}
 	}
 	if called || i.calls() || i.Parent != nil && (i.Status == "completed" || i.Status == "cancelled") {

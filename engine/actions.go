@@ -174,7 +174,7 @@ func (e *Engine) RequestAction(ctx context.Context, t, id string, c Command, r A
 		if err != nil {
 			return err
 		}
-		p, err := d.program()
+		p, err := d.of(i).program()
 		if err != nil {
 			return err
 		}

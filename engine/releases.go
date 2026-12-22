@@ -101,8 +101,12 @@ func (e *Engine) Publish(ctx context.Context, t, env string, r ReleaseRequest) (
 		}
 		actor, _ := Caller(ctx)
 		out = Release{Environment: env, Version: r.Version, Previous: h.Version, Actor: actor, Reason: strings.TrimSpace(r.Reason), Rollback: r.Rollback}
-		return tx.QueryRow(ctx, `INSERT INTO orvex_releases(tenant,process,environment,version,previous,actor,reason,rollback)
+		err = tx.QueryRow(ctx, `INSERT INTO orvex_releases(tenant,process,environment,version,previous,actor,reason,rollback)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING revision,recorded_at`, t, r.Process, env, r.Version, h.Version, actor, out.Reason, r.Rollback).Scan(&out.Revision, &out.At)
+		if err != nil || env != "production" {
+			return err
+		}
+		return e.reschedule(ctx, tx, t, r.Process)
 	})
 	return out, err
 }

@@ -33,12 +33,16 @@ func OpenWithPolicies(ctx context.Context, url string, policies map[string]Polic
 // Propagate reachability without approval in topological order. Treat every
 // branch as feasible so an untested guard cannot conceal a bypass.
 func (p Policy) check(program verify.Program) error {
+	for _, part := range program.All() {
+		for _, n := range part.Plan().Steps {
+			if n.Kind == "serviceTask" && p.Workers != nil && !slices.Contains(p.Workers, n.Worker) {
+				return fmt.Errorf("%s: worker %q forbidden by host policy", n.ID, n.Worker)
+			}
+		}
+	}
 	nodes := program.Plan().Steps
 	unapproved := map[string]bool{nodes[0].ID: true}
 	for _, n := range nodes {
-		if n.Kind == "serviceTask" && p.Workers != nil && !slices.Contains(p.Workers, n.Worker) {
-			return fmt.Errorf("%s: worker %q forbidden by host policy", n.ID, n.Worker)
-		}
 		if p.Approval == "" || !unapproved[n.ID] {
 			continue
 		}
@@ -60,7 +64,7 @@ func (p Policy) check(program verify.Program) error {
 			continue
 		}
 		// A called process could do anything a job can.
-		if n.Kind == "serviceTask" || n.Kind == "callActivity" || n.Kind == "endEvent" {
+		if n.Kind == "serviceTask" || n.Kind == "callActivity" || n.Kind == "throwSignal" || n.Kind == "endEvent" {
 			return fmt.Errorf("%s: every path must first visit human step %q", n.ID, p.Approval)
 		}
 		for _, id := range n.Next {

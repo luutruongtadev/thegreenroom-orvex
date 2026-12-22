@@ -92,7 +92,8 @@ func (e *Engine) Replay(ctx context.Context, t, id string) (int, error) {
 			prev.Variables = maps.Clone(i.Variables)
 			prev.Branches = branches
 			prev.Action = "replay"
-			prev.Raised, prev.Finished, prev.recorded = nil, false, &i
+			prev.Raised, prev.Finished, prev.Sent, prev.recorded = nil, false, nil, &i
+			prev.Part = i.Part
 			if i.Action == "throw" {
 				prev.Raised = &Raised{Code: i.Thrown}
 			}
@@ -104,7 +105,7 @@ func (e *Engine) Replay(ctx context.Context, t, id string) (int, error) {
 			if i.Action == "start" {
 				input = i.Variables
 			}
-			if err := prev.advance(ctx, d, input, i.At); err != nil {
+			if err := prev.advance(ctx, d.of(i), input, i.At); err != nil {
 				return count, err
 			}
 			if prev.Status != i.Status || prev.Step != i.Step || !slices.Equal(prev.Path, i.Path) || !slices.Equal(prev.Decisions, i.Decisions) {

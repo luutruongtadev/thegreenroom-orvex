@@ -150,11 +150,11 @@ func (r *Raised) String() string {
 	return r.Code + ": " + r.Message
 }
 
-// catcher finds the open error event that catches a code thrown at token,
+// catcher finds the open error or escalation event that catches a code thrown at token,
 // with the entry of its scope it belongs to.
-func (i *Instance) catcher(p verify.Program, token, code string) string {
+func (i *Instance) catcher(p verify.Program, token, kind, code string) string {
 	token, _, _ = repeated(token)
-	for _, e := range p.Catches(base(token), code) {
+	for _, e := range p.Catches(base(token), kind, code) {
 		best := ""
 		for _, c := range i.Catching {
 			if base(c) == e.ID && under(token, suffix(c)) && (best == "" || len(suffix(c)) > len(suffix(best))) {
@@ -182,6 +182,7 @@ func (i *Instance) uncaught() error {
 		return errUncaught
 	}
 	i.Waits, i.Catching, i.Deferred, i.Arrivals, i.Repeats = nil, nil, nil, nil, nil
+	i.Completed, i.Undoing = nil, nil
 	i.Assignee, i.Worker, i.Due, i.Deadline, i.Form, i.Input = "", "", nil, nil, nil, nil
 	i.CandidateGroups, i.CandidateUsers, i.Claimed, i.Correlation = nil, nil, false, ""
 	i.Status, i.Failure = "cancelled", "ended by error "+i.Raised.String()

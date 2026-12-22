@@ -42,10 +42,10 @@ func declared(s *ir.Step, values map[string]any) map[string]any {
 	return out
 }
 
-// Catches orders the error events that may catch a code thrown at a step,
+// Catches orders the error or escalation events that may catch a code thrown at a step,
 // innermost scope first and an exact code before a catch-all. Inside an
 // event subprocess, the other events of its scope do not apply.
-func (m Program) Catches(step, code string) []*ir.Step {
+func (m Program) Catches(step, kind, code string) []*ir.Step {
 	s := m.nodes[step]
 	if s == nil {
 		return nil
@@ -59,7 +59,7 @@ func (m Program) Catches(step, code string) []*ir.Step {
 		}
 		for _, exact := range []bool{true, false} {
 			for _, e := range m.events[scope] {
-				if e.Kind != "boundaryError" || e.Error != code && e.Error != "" || (e.Error != "") != exact || fromEvent && m.Trigger(e.ID) {
+				if e.Kind != kind || caught(e) != code && caught(e) != "" || (caught(e) != "") != exact || fromEvent && m.Trigger(e.ID) {
 					continue
 				}
 				out = append(out, e)
@@ -72,8 +72,11 @@ func (m Program) Catches(step, code string) []*ir.Step {
 	}
 }
 
-func (m Program) catcher(s *ir.Step, code string) *ir.Step {
-	if all := m.Catches(s.ID, code); len(all) > 0 {
+// caught is the error or escalation code an event catches.
+func caught(e *ir.Step) string { return e.Error + e.Escalation }
+
+func (m Program) catcher(s *ir.Step, kind, code string) *ir.Step {
+	if all := m.Catches(s.ID, kind, code); len(all) > 0 {
 		return all[0]
 	}
 	return nil

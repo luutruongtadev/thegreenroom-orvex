@@ -63,7 +63,10 @@ func TestTimerProjection(t *testing.T) {
 			t.Error(value, err)
 		}
 	}
-	for _, bad := range []string{"PT0S", "PT-2S", "P1M", "P1Y", "PT", "P", "PT1.5S", "=now"} {
+	if g, err := Parse(strings.NewReader(strings.Replace(src, "PT60S", "= wait", 1)), ".bpmn"); err != nil || g.Nodes[1].After != "= wait" {
+		t.Error("a duration may be an expression", err)
+	}
+	for _, bad := range []string{"PT0S", "PT-2S", "P1M", "P1Y", "PT", "P", "PT1.5S"} {
 		if _, err := Parse(strings.NewReader(strings.Replace(src, "PT60S", bad, 1)), ".bpmn"); err == nil {
 			t.Error(bad)
 		}

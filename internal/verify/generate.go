@@ -27,7 +27,7 @@ func Generate(ctx context.Context, req Request) (Suite, error) {
 			}
 		}
 	}
-	for _, m := range []Program{p.before, p.after} {
+	for _, m := range append(p.before.All(), p.after.All()...) {
 		for _, s := range m.plan.Steps {
 			for _, r := range m.routes[s.ID] {
 				collect(r.test)

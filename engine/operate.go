@@ -88,22 +88,24 @@ func (d Definition) graph() (Graph, error) {
 		return Graph{}, err
 	}
 	var graph Graph
-	for _, s := range p.Plan().Steps {
-		task := ""
-		if s.Event() {
-			task = s.AttachedTo
-			for _, sc := range p.Plan().Scopes {
-				if sc.ID == task {
-					if task = ""; sc.Task {
-						task = sc.Entry
+	for _, p := range p.All() {
+		for _, s := range p.Plan().Steps {
+			task := ""
+			if s.Event() {
+				task = s.AttachedTo
+				for _, sc := range p.Plan().Scopes {
+					if sc.ID == task {
+						if task = ""; sc.Task {
+							task = sc.Entry
+						}
 					}
 				}
+				if p.Step(task) == nil {
+					task = ""
+				}
 			}
-			if p.Step(task) == nil {
-				task = ""
-			}
+			graph.Nodes = append(graph.Nodes, Node{s.ID, s.Name, s.Kind, s.Next, task})
 		}
-		graph.Nodes = append(graph.Nodes, Node{s.ID, s.Name, s.Kind, s.Next, task})
 	}
 	// Pass only geometry and connectivity to the viewer, never raw executable source.
 	if strings.HasPrefix(strings.TrimSpace(d.Source), "<") {

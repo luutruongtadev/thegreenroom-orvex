@@ -22,6 +22,15 @@ type programCache struct {
 }
 
 func (c *programCache) get(d Definition) (verify.Program, error) {
+	if d.part != "" {
+		part := d.part
+		d.part = ""
+		p, err := c.get(d)
+		if err != nil {
+			return p, err
+		}
+		return p.Part(part)
+	}
 	raw, err := json.Marshal(d)
 	if err != nil || len(raw) > 128<<10 {
 		return d.program()

@@ -59,6 +59,34 @@ type Step struct {
 	// Error is the code a boundaryError catches, empty for every code, or
 	// the code an endEvent throws.
 	Error string `json:",omitempty"`
+	// At and After replace Seconds: the date and time a timer fires, or how
+	// long it waits, as text or as a FEEL expression starting with =.
+	At    string `json:",omitempty"`
+	After string `json:",omitempty"`
+	// Schedule starts the process by itself: a cycle such as R/PT1H, a cron
+	// expression, or a date and time. Only the startEvent has one.
+	Schedule string `json:",omitempty"`
+	// Terminate makes an endEvent end everything else in its subprocess, or
+	// in the process.
+	Terminate bool `json:",omitempty"`
+	// Escalation is the code a boundaryEscalation catches, empty for every
+	// code, or the code a throwEscalation or an endEvent raises.
+	Escalation string `json:",omitempty"`
+	// Signal marks a message event that listens for, or a throwSignal or
+	// endEvent that sends, a signal named by Message: everyone waiting for
+	// it gets it, without a correlation key.
+	Signal bool `json:",omitempty"`
+	// Compensate names the step that undoes this activity. ForCompensation
+	// marks that step: only compensation runs it.
+	Compensate      string `json:",omitempty"`
+	ForCompensation bool   `json:",omitempty"`
+	// Compensates makes an endEvent undo completed activities, as a
+	// compensate step does. Undo limits it to one activity or subprocess.
+	Compensates bool   `json:",omitempty"`
+	Undo        string `json:",omitempty"`
+	// Part marks a callActivity that runs a part of its own process: a
+	// subprocess repeated per item. Workflow.Parts holds it.
+	Part bool `json:",omitempty"`
 	// PropagateChild copies every variable of a called process that the
 	// caller declares too, when the call has no output mapping.
 	PropagateChild bool `json:",omitempty"`
@@ -232,13 +260,24 @@ type Workflow struct {
 	Nodes     []Step
 	Edges     []Edge
 	Scopes    []Scope `json:",omitempty"`
+	// Parts are the subprocesses that run once per item, each as an
+	// instance of its own, by ID.
+	Parts map[string]*Workflow `json:",omitempty"`
 }
 
 // Event reports whether a step is a boundary event or the trigger of an
-// event subprocess: a timer, a message or an error.
+// event subprocess: a timer, a message, a signal, an error or an
+// escalation.
 func (s *Step) Event() bool {
-	return s.Kind == "boundaryTimer" || s.Kind == "boundaryMessage" || s.Kind == "boundaryError"
+	return s.Kind == "boundaryTimer" || s.Kind == "boundaryMessage" || s.Raised()
 }
+
+// Raised reports whether a step catches what its scope raises. It has
+// nothing to wait for from outside.
+func (s *Step) Raised() bool { return s.Kind == "boundaryError" || s.Kind == "boundaryEscalation" }
+
+// Timed reports whether a timer says when it fires.
+func (s *Step) Timed() bool { return s.Seconds > 0 || s.At != "" || s.After != "" }
 
 // Activity reports whether a step waits for work: a job, a person or a
 // called process. Only activities take boundary events and repeat per item.
@@ -321,12 +360,32 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 			return nil, fmt.Errorf("%s: subprocess needs a start and an end", sc.ID)
 		}
 	}
+	undoes := map[string]bool{}
 	for _, n := range nodes {
 		if n.Scope != "" && scopes[n.Scope].ID == "" {
 			return nil, fmt.Errorf("%s: unknown scope %q", n.ID, n.Scope)
 		}
 		if n.MultiInstance != nil && !n.Activity() {
 			return nil, fmt.Errorf("%s: only a job, human or call step repeats per item", n.ID)
+		}
+		if n.Compensate != "" {
+			h := nodes[n.Compensate]
+			if h == nil || !h.ForCompensation || !n.Activity() || h.Compensate != "" {
+				return nil, fmt.Errorf("%s: compensation needs a job, human or call step marked for it, got %q", n.ID, n.Compensate)
+			}
+			if undoes[h.ID] {
+				return nil, fmt.Errorf("%s: one step cannot undo two activities", h.ID)
+			}
+			undoes[h.ID] = true
+		}
+		if n.ForCompensation && (!n.Activity() || n.MultiInstance != nil) {
+			return nil, fmt.Errorf("%s: only a job, human or call step that runs once can compensate", n.ID)
+		}
+		if u := nodes[n.Undo]; n.Undo != "" && scopes[n.Undo].ID == "" && (u == nil || u.Compensate == "") {
+			return nil, fmt.Errorf("%s: %q is not a subprocess or a step with compensation", n.ID, n.Undo)
+		}
+		if n.Schedule != "" && n.Kind != "startEvent" {
+			return nil, fmt.Errorf("%s: only the start has a schedule", n.ID)
 		}
 		if n.Error != "" && n.Kind != "endEvent" && n.Kind != "boundaryError" {
 			return nil, fmt.Errorf("%s: only error events and end events name an error", n.ID)
@@ -341,6 +400,12 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 		task := nodes[n.AttachedTo]
 		if !n.Event() || task == nil {
 			continue
+		}
+		if task.ForCompensation {
+			return nil, fmt.Errorf("%s: a compensation step takes no boundary events", n.ID)
+		}
+		if n.Kind == "boundaryEscalation" {
+			return nil, fmt.Errorf("%s: an escalation is caught at a subprocess that runs once, not at a task or a repeated subprocess", n.ID)
 		}
 		// BPMN only attaches boundary events to activities, not to events.
 		if !task.Activity() {
@@ -392,7 +457,7 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 		}
 		trigger := Trigger(scopes, g.Process, n)
 		for _, m := range nodes {
-			if m.ID == n.ID || m.ID == sc.Exit {
+			if m.ID == n.ID || m.ID == sc.Exit || m.ForCompensation {
 				continue
 			}
 			member := MainMember(scopes, g.Process, m, n.AttachedTo)
@@ -436,11 +501,14 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 		case "endEvent":
 			valid = in >= 1 && out == 0
 		case "task", "userTask", "serviceTask", "callActivity", "message", "businessRuleTask":
+		case "throwSignal", "throwEscalation", "compensate":
 		case "timer":
-			valid = valid && n.Seconds > 0
+			valid = valid && n.Timed()
 		case "boundaryTimer":
 			// A boundary event is entered by its trigger alone.
-			valid = in == 1 && out == 1 && n.Seconds > 0
+			valid = in == 1 && out == 1 && n.Timed()
+		case "boundaryEscalation":
+			valid = in == 1 && out == 1
 		case "boundaryMessage":
 			valid = in == 1 && out == 1 && n.Message != ""
 		case "boundaryError":
@@ -465,6 +533,11 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 			}
 		default:
 			return nil, fmt.Errorf("%s: unsupported kind %q", n.ID, n.Kind)
+		}
+		if n.ForCompensation {
+			if valid = in == 0 && out == 0; valid && !undoes[n.ID] {
+				return nil, fmt.Errorf("%s: no activity is compensated by this step", n.ID)
+			}
 		}
 		if !valid {
 			return nil, fmt.Errorf("%s: invalid degree (%d in, %d out)", n.ID, in, out)
@@ -494,6 +567,11 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 				incoming[exit]++
 			}
 		}
+		// Ending a subprocess early leads to its exit without a flow.
+		if exit := scopes[n.Scope].Exit; n.Kind == "endEvent" && n.Terminate && exit != "" {
+			after[n.ID] = append(after[n.ID], exit)
+			incoming[exit]++
+		}
 		if n.Event() && nodes[n.AttachedTo] == nil {
 			// Scope events are not reached by a flow: they wait for the
 			// steps of their scope instead of a trigger.
@@ -502,6 +580,10 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 				p.Steps = append(p.Steps, n)
 			}
 		}
+	}
+	for _, t := range undoFirst(g, nodes, scopes, after) {
+		after[t[0]] = append(after[t[0]], t[1])
+		incoming[t[1]]++
 	}
 	for i := 0; i < len(p.Steps); i++ {
 		next := slices.Concat(p.Steps[i].Next, after[p.Steps[i].ID])
@@ -518,6 +600,12 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 			}
 		}
 	}
+	for _, node := range g.Nodes {
+		// Compensation steps are reached by no flow.
+		if n := nodes[node.ID]; n.ForCompensation {
+			p.Steps = append(p.Steps, n)
+		}
+	}
 	if len(p.Steps) != len(nodes) {
 		var missing []string
 		for _, n := range g.Nodes {
@@ -529,12 +617,52 @@ func (g *Workflow) topology(bool) (*Plan, error) {
 	}
 	for _, n := range p.Steps {
 		if n.Event() && n.NonInterrupting {
-			if err := sidePath(n, nodes, g.Edges); err != nil {
+			if err := sidePath(n, nodes, scopes, g.Edges); err != nil {
 				return nil, err
 			}
 		}
 	}
 	return p, nil
+}
+
+// undoFirst orders each activity with compensation before the steps that
+// may compensate it, when no flow says so already: Verify must know what
+// completed on another branch by then.
+func undoFirst(g *Workflow, nodes map[string]*Step, scopes map[string]Scope, after map[string][]string) [][2]string {
+	next := map[string][]string{}
+	for id, n := range nodes {
+		next[id] = append(slices.Clone(flows(n)), after[id]...)
+	}
+	reaches := func(from, to string) bool {
+		seen := map[string]bool{}
+		queue := []string{from}
+		for len(queue) > 0 {
+			id := queue[0]
+			queue = queue[1:]
+			if id == to {
+				return true
+			}
+			if !seen[id] {
+				seen[id] = true
+				queue = append(queue, next[id]...)
+			}
+		}
+		return false
+	}
+	var out [][2]string
+	for _, a := range g.Nodes {
+		if nodes[a.ID].Compensate == "" {
+			continue
+		}
+		for _, t := range g.Nodes {
+			if n := nodes[t.ID]; n.Kind != "compensate" && !n.Compensates || reaches(t.ID, a.ID) || reaches(a.ID, t.ID) {
+				continue
+			}
+			next[a.ID] = append(next[a.ID], t.ID)
+			out = append(out, [2]string{a.ID, t.ID})
+		}
+	}
+	return out
 }
 
 // flows lists where a token may go from a step: its flows and its boundary.
@@ -709,7 +837,7 @@ func findLoops(start string, nodes map[string]*Step, scopes map[string]Scope) ([
 // sidePath checks the path a non-interrupting timer starts. It runs while
 // the task continues, so it must not merge back into the main flow, and
 // it must not write variables the main flow could read in either order.
-func sidePath(b *Step, nodes map[string]*Step, edges []Edge) error {
+func sidePath(b *Step, nodes map[string]*Step, scopes map[string]Scope, edges []Edge) error {
 	side := map[string]bool{b.ID: true}
 	queue := []string{b.ID}
 	for len(queue) > 0 {
@@ -732,8 +860,11 @@ func sidePath(b *Step, nodes map[string]*Step, edges []Edge) error {
 		}
 	}
 	for id := range side {
-		if n := nodes[id]; n.MultiInstance != nil && n.MultiInstance.OutputCollection != "" || n.PropagateChild || len(n.Outputs) > 0 || len(n.Results) > 0 || len(n.Form) > 0 {
+		if n := nodes[id]; n.MultiInstance != nil && n.MultiInstance.OutputCollection != "" || n.PropagateChild && !n.Part || len(n.Outputs) > 0 || len(n.Results) > 0 || len(n.Form) > 0 {
 			return fmt.Errorf("%s: steps after non-interrupting event %s cannot write variables", id, b.ID)
+		}
+		if n := nodes[id]; n.Terminate && n.Scope != "" && !scopes[n.Scope].Event {
+			return fmt.Errorf("%s: a path after non-interrupting event %s cannot terminate its subprocess", id, b.ID)
 		}
 	}
 	return nil

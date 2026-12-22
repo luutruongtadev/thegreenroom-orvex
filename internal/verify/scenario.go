@@ -156,7 +156,9 @@ func (m Program) place(t *Trace, c clock, b Branches, vars map[string]any, now i
 			b[k] = vars
 		}
 		for sc := s.Scope; sc != ""; sc = m.scopeMap[sc].Parent {
-			m.arm(sc, now, mocks, c)
+			if err := m.arm(sc, now, vars, mocks, c); err != nil {
+				return err
+			}
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(m.joins)) {
@@ -193,6 +195,17 @@ func (m Program) scenarioRun(ctx context.Context, vars map[string]any, mocks map
 	}
 	for id := range m.scopeMap {
 		t.States[id] = "notReached"
+	}
+	for _, part := range m.parts {
+		for id := range part.nodes {
+			t.States[id] = "notReached"
+		}
+		for id := range part.scopeMap {
+			t.States[id] = "notReached"
+		}
+	}
+	for id := range t.inner {
+		t.States[id] = "executed"
 	}
 	// Only nodes downstream of an actual diverging choice can be skipped.
 	var work []string

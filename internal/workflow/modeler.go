@@ -15,6 +15,9 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(g.Parts) > 0 {
+		return nil, fmt.Errorf("repeated subprocesses can only be edited as BPMN")
+	}
 	steps := map[string]any{}
 	spec := map[string]any{"start": p.Steps[0].ID, "steps": steps}
 	if g.Variables != nil {
@@ -151,14 +154,38 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 			if len(outgoing[b.ID]) != 1 {
 				return nil, fmt.Errorf("%s: boundary timer needs one outgoing flow", b.ID)
 			}
-			timeout := map[string]any{"seconds": b.Seconds, "next": outgoing[b.ID][0].Target}
+			timeout := map[string]any{"next": outgoing[b.ID][0].Target}
+			when(timeout, b)
 			if b.NonInterrupting {
 				timeout["interrupting"] = false
 			}
 			step["timeout"] = timeout
 		}
-		if kind == "message" {
+		if n.Signal {
+			step["signal"] = n.Message
+		} else if kind == "message" {
 			step["message"], step["correlation"] = n.Message, n.Correlation
+		}
+		if n.Kind == "throwEscalation" || n.Escalation != "" {
+			return nil, fmt.Errorf("%s: escalations can only be edited as BPMN", n.ID)
+		}
+		if n.Schedule != "" {
+			step["schedule"] = n.Schedule
+		}
+		if n.Terminate {
+			step["terminate"] = true
+		}
+		if n.Compensate != "" {
+			step["undo"] = n.Compensate
+		}
+		if n.Kind == "compensate" && n.Undo != "" {
+			step["of"] = n.Undo
+		}
+		if n.Compensates {
+			step["compensate"] = true
+			if n.Undo != "" {
+				step["compensate"] = n.Undo
+			}
 		}
 		if kind == "decision" {
 			var rules []map[string]any
@@ -180,7 +207,7 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 			step["name"] = n.Name
 		}
 		if kind == "timer" {
-			step["seconds"] = n.Seconds
+			when(step, n)
 		}
 		if kind == "job" {
 			if n.Worker == "" {
@@ -237,4 +264,16 @@ func Native(g *ir.Workflow) (map[string]any, error) {
 		}
 	}
 	return map[string]any{"apiVersion": "orvex/v1", "kind": "Workflow", "metadata": map[string]string{"id": g.Process}, "spec": spec}, nil
+}
+
+// when writes how long a timer waits, or until when.
+func when(out map[string]any, s *ir.Step) {
+	switch {
+	case s.At != "":
+		out["until"] = s.At
+	case s.After != "":
+		out["after"] = s.After
+	default:
+		out["seconds"] = s.Seconds
+	}
 }

@@ -57,8 +57,9 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 			}
 		}
 	}
-	writes := s.Kind == "message" || s.Kind == "businessRuleTask" || s.Kind == "boundaryMessage" || s.Kind == "boundaryError"
-	if !s.Activity() && (s.Inputs != nil || (!writes && (s.Outputs != nil || s.Results != nil))) {
+	writes := s.Kind == "message" || s.Kind == "businessRuleTask" || s.Kind == "boundaryMessage" || s.Raised()
+	sends := s.Kind == "throwSignal" || s.Kind == "endEvent" && s.Signal
+	if !s.Activity() && !sends && (s.Inputs != nil || (!writes && (s.Outputs != nil || s.Results != nil))) {
 		return fmt.Errorf("mapping requires a service or user task")
 	}
 	if s.Kind == "businessRuleTask" {
@@ -84,14 +85,14 @@ func checkBinding(s *ir.Step, types map[string]string) error {
 	} else if s.Rules != nil {
 		return fmt.Errorf("rules require a decision")
 	}
-	if len(s.Error) > 256 || strings.TrimSpace(s.Error) != s.Error {
-		return fmt.Errorf("invalid error code")
+	if code := caught(s); len(code) > 256 || strings.TrimSpace(code) != code {
+		return fmt.Errorf("invalid error or escalation code")
 	}
-	if s.Kind == "message" || s.Kind == "boundaryMessage" {
+	if s.Kind == "message" || s.Kind == "boundaryMessage" || sends {
 		if s.Message == "" || len(s.Message) > 256 || strings.TrimSpace(s.Message) != s.Message {
 			return fmt.Errorf("invalid message name")
 		}
-		if t := types[source(s.Correlation)]; t != "string" && t != "int" && !computed(s.Correlation) {
+		if t := types[source(s.Correlation)]; !s.Signal && t != "string" && t != "int" && !computed(s.Correlation) {
 			return fmt.Errorf("correlation must reference a declared string or int, got %q", s.Correlation)
 		}
 	}
@@ -479,8 +480,16 @@ func (p *Program) scopes() error {
 			}
 		}
 		entered[s.ID] = path
-		if len(path) > 0 && s.Kind == "endEvent" && s.Error == "" && !side[s.ID] {
+		if len(path) > 0 && s.Kind == "endEvent" && s.Error == "" && !s.Terminate && !side[s.ID] {
 			return fmt.Errorf("%s: parallel branches require a join", s.ID)
+		}
+		if (s.Kind == "compensate" || s.Compensates) && (len(path) > 0 || side[s.ID]) {
+			// Only the process sees what an undoing step writes.
+			for _, h := range p.plan.Steps {
+				if h.ForCompensation && (len(h.Outputs)+len(h.Results)+len(h.Form) > 0 || h.PropagateChild) {
+					return fmt.Errorf("%s: %s writes variables, so compensate after joining the parallel branches", s.ID, h.ID)
+				}
+			}
 		}
 		for _, f := range path {
 			p.paths[s.ID] = append(p.paths[s.ID], p.nodes[f.fork].Next[f.branch])

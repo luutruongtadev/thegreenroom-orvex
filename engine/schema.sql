@@ -179,3 +179,22 @@ CREATE INDEX IF NOT EXISTS orvex_call_waits ON orvex_waits(tenant,id) WHERE stat
 -- OpenTelemetry export: activities already sent to the trace backend.
 ALTER TABLE orvex_activities ADD COLUMN IF NOT EXISTS exported boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS orvex_activity_export ON orvex_activities(seq) WHERE NOT exported AND status<>'running';
+
+-- Signals on their way to each wait that listened when they were sent.
+-- failure keeps one the wait refused, for people to see.
+CREATE TABLE IF NOT EXISTS orvex_signals (
+ seq bigserial PRIMARY KEY, tenant text NOT NULL, id text NOT NULL, step text NOT NULL,
+ name text NOT NULL, variables jsonb NOT NULL DEFAULT '{}',
+ failure text NOT NULL DEFAULT '', sent timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS orvex_signal_open ON orvex_signals(seq) WHERE failure='';
+CREATE INDEX IF NOT EXISTS orvex_signal_tenant ON orvex_signals(tenant,seq);
+CREATE INDEX IF NOT EXISTS orvex_wait_signals ON orvex_waits(tenant,worker) WHERE status='signal';
+
+-- Processes that start by themselves, see schedules.go.
+CREATE TABLE IF NOT EXISTS orvex_schedules (
+ tenant text NOT NULL, process text NOT NULL, version bigint NOT NULL, spec text NOT NULL,
+ next timestamptz, remaining integer NOT NULL, last timestamptz, failure text NOT NULL DEFAULT '',
+ PRIMARY KEY (tenant, process)
+);
+CREATE INDEX IF NOT EXISTS orvex_schedule_due ON orvex_schedules(next) WHERE next IS NOT NULL;

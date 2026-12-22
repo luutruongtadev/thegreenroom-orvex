@@ -34,7 +34,7 @@ func (e *Engine) JobStep(ctx context.Context, t string, i Instance) (*ir.Step, e
 	if err != nil {
 		return nil, err
 	}
-	p, err := e.programs.get(d)
+	p, err := e.programs.get(d.of(i))
 	if err != nil {
 		return nil, err
 	}

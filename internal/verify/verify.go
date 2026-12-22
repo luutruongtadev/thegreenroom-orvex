@@ -14,6 +14,7 @@ import (
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/feel"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/schedule"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/workflow"
 )
 
@@ -109,6 +110,11 @@ type Trace struct {
 	Decisions  []string
 	Now        int64
 	Missing    []string
+	// inner marks what ran inside repeated subprocesses.
+	inner map[string]bool
+	// visits counts the mocks used, to go on with in the next run of a
+	// repeated subprocess.
+	visits map[string]int
 }
 type Result struct {
 	Status         string
@@ -184,6 +190,12 @@ type Program struct {
 	opens    map[string]string
 	closes   map[string]string
 	trigger  map[string]*ir.Step
+	// terminates lists the ends that end each scope or the process early.
+	terminates map[string][]*ir.Step
+	// parts are the repeated subprocesses, by ID, each run on its own.
+	parts map[string]Program
+	// visits are the mocks used before this program started, see Trace.
+	visits map[string]int
 }
 
 // CompileSuite compiles a source with the declarations of a suite.
@@ -213,7 +225,28 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 	if err != nil {
 		return Program{}, err
 	}
+	m, err := compileGraph(g, types, warnings, simulateCycles)
+	if err != nil {
+		return Program{}, err
+	}
+	for _, id := range slices.Sorted(maps.Keys(g.Parts)) {
+		g.Parts[id].Variables = g.Variables
+		part, err := compileGraph(g.Parts[id], types, nil, simulateCycles)
+		if err != nil {
+			return Program{}, fmt.Errorf("subprocess %s: %w", id, err)
+		}
+		m.parts[id] = part
+	}
+	for _, part := range m.parts {
+		// A part may repeat a part of its own.
+		maps.Copy(part.parts, m.parts)
+	}
+	return m, nil
+}
+
+func compileGraph(g *ir.Workflow, types map[string]string, warnings []string, simulateCycles bool) (Program, error) {
 	var p *ir.Plan
+	var err error
 	if simulateCycles {
 		p, err = g.VerifyTopology()
 	} else {
@@ -245,7 +278,21 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 			m.closes[sc.Exit] = sc.ID
 		}
 	}
-	m.exprs = map[string]*feel.Expr{}
+	m.exprs, m.parts, m.terminates = map[string]*feel.Expr{}, map[string]Program{}, map[string][]*ir.Step{}
+	for _, s := range p.Steps {
+		if s.Terminate {
+			scope := s.Scope
+			if scope == "" {
+				scope = p.Process
+			}
+			m.terminates[scope] = append(m.terminates[scope], s)
+		}
+		if s.Schedule != "" {
+			if _, err := schedule.Parse(s.Schedule); err != nil {
+				return Program{}, fmt.Errorf("%s: %w", s.ID, err)
+			}
+		}
+	}
 	m.inner, m.until = map[string]*ir.Step{}, map[string]expression.Condition{}
 	for _, s := range p.Steps {
 		callResults(s, types)
@@ -264,15 +311,18 @@ func compile(src Source, types map[string]string, simulateCycles bool) (Program,
 				m.trigger[s.Scope] = s
 			} else if s.Kind == "boundaryMessage" {
 				key := [2]string{s.AttachedTo, s.Message}
+				if s.Signal {
+					key[0] += "\x00signal"
+				}
 				if seenBoundary[key] {
 					return Program{}, fmt.Errorf("%s: duplicate boundary message %q", s.AttachedTo, s.Message)
 				}
 				seenBoundary[key] = true
 			}
-			if s.Kind == "boundaryError" {
-				key := [2]string{s.AttachedTo + "\x00error", s.Error}
+			if s.Raised() {
+				key := [2]string{s.AttachedTo + "\x00" + s.Kind, s.Error + s.Escalation}
 				if seenBoundary[key] {
-					return Program{}, fmt.Errorf("%s: two events catch the same error %q", s.AttachedTo, s.Error)
+					return Program{}, fmt.Errorf("%s: two events catch the same code %q", s.AttachedTo, s.Error+s.Escalation)
 				}
 				seenBoundary[key] = true
 			}
@@ -433,15 +483,27 @@ func (m Program) run(ctx context.Context, vars map[string]any, now int64, mocks 
 const cyclicStepLimit = 1000
 
 func (m Program) runOnce(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock) (Trace, error) {
-	return m.runThrown(ctx, vars, now, mocks, map[string]int64{})
+	thrown := map[string]int64{}
+	for range maxRestarts {
+		t, err := m.runThrown(ctx, vars, now, mocks, thrown)
+		if !errors.Is(err, errRestart) {
+			return t, err
+		}
+	}
+	return Trace{}, fmt.Errorf("the events of this case keep interrupting each other")
 }
 
-// runThrown runs once knowing when errors are thrown. A step sweep cannot
-// tell that a later step throws while an earlier one still runs, so the
-// first error found restarts the run with its time known, which then cuts
-// short what it interrupts. Each restart finds an earlier error or none.
+// maxRestarts bounds the runs that find out when a case throws.
+const maxRestarts = 1000
+
+var errRestart = errors.New("restart")
+
+// runThrown runs once knowing when errors and escalations are thrown and
+// scopes terminated. A step sweep cannot tell that a later step throws
+// while an earlier one still runs, so the first one found restarts the run
+// with its time known, which then cuts short what it interrupts. Each
+// restart finds an earlier one, drops one that no longer happens, or ends.
 func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, mocks map[string]Mock, thrown map[string]int64) (Trace, error) {
-	initial := vars
 	t := Trace{Warnings: slices.Clone(m.previewWarnings), Now: now, Outputs: map[string]map[string]any{}, Inputs: map[string]map[string]any{}}
 	vars = maps.Clone(vars)
 	delete(vars, "now")
@@ -455,8 +517,10 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 	side := map[string]map[string]any{}
 	// Scope events fire at a deadline set when their scope is entered.
 	c := clock{deadline: map[string]int64{}, fired: map[string]bool{}, ready: ready, clocks: clocks, side: side,
-		thrown: thrown, entries: map[string]int{}, raised: map[string]map[string]any{}}
-	m.arm(m.plan.Process, now, mocks, c)
+		thrown: thrown, entries: map[string]int{}, raised: map[string]map[string]any{}, seen: map[string]bool{}}
+	if err := m.arm(m.plan.Process, now, vars, mocks, c); err != nil {
+		return t, err
+	}
 	if err := m.place(&t, c, branches, vars, now, mocks); err != nil {
 		return t, err
 	}
@@ -467,8 +531,14 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 	// done marks the steps run in this round of every loop around them. A
 	// flow back clears the body of its loop and resumes the sweep there.
 	done := map[string]bool{}
-	visits := map[string]int{}
+	visits := maps.Clone(m.visits)
+	if visits == nil {
+		visits = map[string]int{}
+	}
+	t.visits = visits
 	instances := 0
+	// completed logs the activities compensation can undo.
+	var completed []finished
 	for index := 0; index < len(m.plan.Steps); index++ {
 		s := m.plan.Steps[index]
 		if done[s.ID] || ready[s.ID] == 0 || s.Kind == "parallelGateway" && ready[s.ID] != m.Degree[s.ID] {
@@ -497,29 +567,42 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 		at := clocks[s.ID]
 		m.now = at
 		if sc := m.opens[s.ID]; sc != "" {
-			m.arm(sc, at, mocks, c)
+			if err := m.arm(sc, at, local, mocks, c); err != nil {
+				return t, err
+			}
 		}
 		for _, policy := range m.checkpoints[s.ID] {
 			t.checkVariables(s.ID, local, policy.Variables)
 		}
 		exec := Execution{Step: s.ID, Kind: s.Kind, Worker: s.Worker, Started: at}
 		incident := false
-		duration := s.Seconds
+		var duration int64
+		if s.Kind == "timer" {
+			var err error
+			if duration, err = m.Delay(s, local, at); err != nil {
+				return t, err
+			}
+		}
+		// raiser is the step an error comes from: s or a step undoing it.
+		raiser := s
+		var undone []undoing
 		targets := s.Next
 		// output is what the step writes once it completes in time.
 		var output map[string]any
 		var remind *ir.Step
+		var limit int64
 		writes := false
 		var raised *raisedError
 		if s.Kind == "endEvent" && s.Error != "" {
 			raised = &raisedError{code: s.Error}
 		}
+		skipped := false
 		runs := len(t.Executions)
 		var refused error
 		if s.Event() {
 			// The wait was counted on the task or scope it interrupts.
 			duration = 0
-			if s.Kind == "boundaryError" && !onSide {
+			if s.Raised() && !onSide {
 				output, writes = declared(s, c.raised[s.ID]), true
 			}
 			if s.Kind == "boundaryMessage" && !onSide {
@@ -536,14 +619,16 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 			if !onSide {
 				output, writes = r.output, s.Results != nil
 			}
-			if instances == previous {
+			if skipped = instances == previous; skipped {
 				t.Path = t.Path[:len(t.Path)-1]
 			}
 		} else if s.Activity() || s.Kind == "message" {
 			var err error
 			if s.Kind == "message" {
-				if _, err = m.Correlation(s, local); err != nil {
-					return t, err
+				if !s.Signal {
+					if _, err = m.Correlation(s, local); err != nil {
+						return t, err
+					}
 				}
 			} else {
 				input, assignee, err := m.Input(s, local)
@@ -570,14 +655,19 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 			// A task still running when its boundary timer fires is
 			// interrupted: its output is discarded and the timer path runs.
 			b := m.nodes[s.Boundary]
-			if b != nil && duration > b.Seconds && b.NonInterrupting {
+			if b != nil {
+				if limit, err = m.Delay(b, local, at); err != nil {
+					return t, err
+				}
+			}
+			if b != nil && duration > limit && b.NonInterrupting {
 				// The timer starts its side path; the task carries on,
 				// unless a scope event cuts it before the timer fires.
 				remind = b
 				b = nil
 			}
-			if b != nil && duration > b.Seconds {
-				duration = b.Seconds
+			if b != nil && duration > limit {
+				duration = limit
 				incident, raised = false, nil
 				exec.Interrupted = true
 				targets = []string{b.ID}
@@ -589,15 +679,30 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 				}
 			}
 		}
+		if s.Kind == "compensate" || s.Compensates {
+			var err error
+			if undone, duration, err = m.undo(s, completed, at, mocks, visits); err != nil {
+				return t, err
+			}
+		}
+		if s.Kind == "throwSignal" || s.Kind == "endEvent" && s.Signal {
+			// Who listens is outside the case: a mock says when a signal
+			// this workflow waits for arrives.
+			input, err := m.Sends(s, local)
+			if err != nil {
+				return t, err
+			}
+			t.Inputs[s.ID] = input
+		}
 		if at > math.MaxInt64-duration {
 			return t, fmt.Errorf("clock overflow")
 		}
 		// A step of a subprocess still running when an interrupting event
 		// of the scope fires is cut short: no output, no next step.
 		cut, cutAt := m.cut(s, at+duration, local, c)
-		if remind != nil && at+remind.Seconds < cutAt {
+		if remind != nil && at+limit < cutAt {
 			ready[remind.ID]++
-			clocks[remind.ID] = at + remind.Seconds
+			clocks[remind.ID] = at + limit
 			side[remind.ID] = maps.Clone(local)
 		}
 		exec.Finished = at + duration
@@ -616,6 +721,35 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 		} else if cut {
 			t.Executions = append(t.Executions[:runs], cutRuns(t.Executions[runs:], cutAt)...)
 		}
+		for _, u := range undone {
+			if u.exec.Started >= cutAt {
+				break
+			}
+			h := m.nodes[u.exec.Step]
+			input, assignee, err := m.Input(h, vars)
+			if err != nil {
+				return t, fmt.Errorf("%s: %w", h.ID, err)
+			}
+			t.Path, t.Inputs[h.ID], u.exec.Assignee = append(t.Path, h.ID), input, assignee
+			if cut && u.exec.Finished > cutAt {
+				u.exec.Finished, u.exec.Interrupted = cutAt, true
+			} else if u.incident || u.raised != nil {
+				raiser, incident, raised, u.exec.Interrupted = h, u.incident, u.raised, true
+			} else {
+				out := u.mock.Output
+				if h.Kind == "callActivity" {
+					out = m.ChildOutput(h, out)
+				}
+				if vars, err = m.Commit(h, vars, out, branches); err != nil {
+					return t, fmt.Errorf("%s: %w", h.ID, err)
+				}
+				t.Outputs[h.ID] = m.projected(h, vars, out)
+			}
+			t.Executions = append(t.Executions, u.exec)
+		}
+		completed = slices.DeleteFunc(completed, func(f finished) bool {
+			return slices.ContainsFunc(undone, func(u undoing) bool { return u.of == f })
+		})
 		if cut {
 			continue
 		}
@@ -623,7 +757,7 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 			return t, fmt.Errorf("%s: %w", s.ID, refused)
 		}
 		if incident {
-			t.Incident = s.ID
+			t.Incident = raiser.ID
 			t.Now = max(t.Now, exec.Finished)
 			t.Variables = vars
 			return t, nil
@@ -631,25 +765,16 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 		if raised != nil {
 			at += duration
 			t.Now = max(t.Now, at)
-			e := m.catcher(s, raised.code)
+			// The error of a step that undoes comes from where undoing began.
+			e := m.catcher(s, "boundaryError", raised.code)
 			if e == nil {
-				t.Incident, t.Error, t.Variables = s.ID, raised.code, vars
+				t.Incident, t.Error, t.Variables = raiser.ID, raised.code, vars
 				return t, nil
 			}
-			key := c.entry(e)
-			if known, ok := thrown[key]; !ok || at < known {
-				thrown[key] = at
-				return m.runThrown(ctx, initial, now, mocks, thrown)
+			if !c.known(c.entry(e), at) {
+				return t, errRestart
 			}
-			if !m.Trigger(e.ID) {
-				delete(ready, m.scopeMap[e.AttachedTo].Exit)
-			}
-			c.raised[e.ID] = raised.values()
-			if !c.fired[e.ID] {
-				c.fired[e.ID] = true
-				ready[e.ID]++
-				clocks[e.ID] = at
-			}
+			m.catch(e, at, raised.values(), c)
 			continue
 		}
 		if s.Kind == "businessRuleTask" {
@@ -689,8 +814,41 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 			}
 		}
 		t.Now = max(at, t.Now)
+		if s.Compensate != "" && !skipped && !exec.Interrupted {
+			completed = append(completed, finished{len(completed), s.ID, at})
+		}
+		if e := m.escalated(s); e != nil {
+			switch {
+			case !e.NonInterrupting:
+				if !c.known(c.entry(e), at) {
+					return t, errRestart
+				}
+				m.catch(e, at, EscalationValues(s.Escalation), c)
+				continue
+			case c.fired[e.ID]:
+				return t, fmt.Errorf("%s: Verify runs non-interrupting event %s once per case, it is escalated to again", s.ID, e.ID)
+			default:
+				c.fired[e.ID] = true
+				ready[e.ID]++
+				clocks[e.ID] = at
+				side[e.ID] = maps.Clone(local)
+			}
+		}
+		if s.Terminate {
+			scope := s.Scope
+			if scope == "" {
+				scope = m.plan.Process
+			}
+			if !c.known(c.end(s, scope), at) {
+				return t, errRestart
+			}
+			if exit := m.scopeMap[scope].Exit; exit != "" {
+				ready[exit]++
+				clocks[exit] = at
+			}
+		}
 		if s.Kind == "eventBasedGateway" {
-			winner, err := m.race(s, mocks)
+			winner, err := m.race(s, local, at, mocks)
 			if err != nil {
 				return t, err
 			}
@@ -768,6 +926,17 @@ func (m Program) runThrown(ctx context.Context, vars map[string]any, now int64, 
 		}
 	}
 	t.Variables = vars
+	stale := false
+	for key := range thrown {
+		if !c.seen[key] {
+			// Something that now happens earlier prevented it.
+			delete(thrown, key)
+			stale = true
+		}
+	}
+	if stale {
+		return t, errRestart
+	}
 	return t, nil
 }
 
@@ -778,38 +947,73 @@ type clock struct {
 	ready    map[string]int
 	clocks   map[string]int64
 	side     map[string]map[string]any
-	// thrown holds when each error event catches, by entry of its scope;
-	// raised holds what the error carried.
+	// thrown holds when each error or escalation event catches and each
+	// terminate end is reached, by entry of its scope, and seen those this
+	// run came to; raised holds what was thrown.
 	thrown  map[string]int64
+	seen    map[string]bool
 	entries map[string]int
 	raised  map[string]map[string]any
 }
 
-func (c clock) entry(e *ir.Step) string { return fmt.Sprintf("%s@%d", e.ID, c.entries[e.AttachedTo]) }
+func (c clock) entry(e *ir.Step) string { return c.end(e, e.AttachedTo) }
+func (c clock) end(s *ir.Step, scope string) string {
+	return fmt.Sprintf("%s@%d", s.ID, c.entries[scope])
+}
+
+// known records that key happens at a time. It reports false when this run
+// did not expect it so early.
+func (c clock) known(key string, at int64) bool {
+	c.seen[key] = true
+	if known, ok := c.thrown[key]; ok && known <= at {
+		return true
+	}
+	c.thrown[key] = at
+	return false
+}
+
+// catch starts the path of the event that caught something thrown at a time.
+func (m Program) catch(e *ir.Step, at int64, values map[string]any, c clock) {
+	if !m.Trigger(e.ID) {
+		delete(c.ready, m.scopeMap[e.AttachedTo].Exit)
+	}
+	c.raised[e.ID] = values
+	if !c.fired[e.ID] {
+		c.fired[e.ID] = true
+		c.ready[e.ID]++
+		c.clocks[e.ID] = at
+	}
+}
 
 // arm sets when the events of a scope fire: a timer after its seconds and
 // a message after its mock's seconds. A message without a mock never comes.
-func (m Program) arm(scope string, at int64, mocks map[string]Mock, c clock) {
+func (m Program) arm(scope string, at int64, vars map[string]any, mocks map[string]Mock, c clock) error {
 	c.entries[scope]++
 	for _, e := range m.events[scope] {
-		if e.Kind == "boundaryError" {
+		if e.Raised() {
 			if at, ok := c.thrown[c.entry(e)]; ok {
 				c.deadline[e.ID] = at
 			}
 			continue
 		}
-		delay := e.Seconds
+		var delay int64
 		if e.Kind == "boundaryMessage" {
 			mock, ok := mocks[e.Message]
 			if !ok {
 				continue
 			}
 			delay = mock.Seconds
+		} else {
+			var err error
+			if delay, err = m.Delay(e, vars, at); err != nil {
+				return err
+			}
 		}
 		if at <= math.MaxInt64-delay {
 			c.deadline[e.ID] = at + delay
 		}
 	}
+	return nil
 }
 
 // cut applies the events of every scope holding s to a step that would
@@ -857,6 +1061,11 @@ func (m Program) cut(s *ir.Step, finish int64, local map[string]any, c clock) (b
 				cutBy, cutAt = e.ID, d
 			}
 		}
+		for _, e := range m.terminates[a] {
+			if d, ok := c.thrown[c.end(e, a)]; ok && m.closes[s.ID] != a && d < finish && d < cutAt {
+				cutBy, cutAt = e.ID, d
+			}
+		}
 		if m.scopeMap[a].Event {
 			inEvent = true
 		}
@@ -872,6 +1081,9 @@ func (m Program) cut(s *ir.Step, finish int64, local map[string]any, c clock) (b
 	}
 	if cutBy == "" {
 		return false, math.MaxInt64
+	}
+	if m.nodes[cutBy].Terminate {
+		return true, cutAt // the end goes on to the exit by itself
 	}
 	if event := m.nodes[cutBy]; m.trigger[event.Scope] != event {
 		delete(c.ready, m.scopeMap[event.AttachedTo].Exit)
@@ -939,17 +1151,22 @@ func (m Program) Decide(ctx context.Context, step string, vars map[string]any, n
 // race picks the event that fires first after an event-based gateway: a
 // timer after its seconds, a message after its mock's seconds. A message
 // without a mock never arrives. Ties go to the earlier outgoing flow.
-func (m Program) race(s *ir.Step, mocks map[string]Mock) (string, error) {
+func (m Program) race(s *ir.Step, vars map[string]any, now int64, mocks map[string]Mock) (string, error) {
 	winner, best := "", int64(math.MaxInt64)
 	for _, id := range s.Next {
 		e := m.nodes[id]
-		at := e.Seconds
+		var at int64
 		if e.Kind == "message" {
 			mock, ok := mocks[e.Message]
 			if !ok {
 				continue
 			}
 			at = mock.Seconds
+		} else {
+			var err error
+			if at, err = m.Delay(e, vars, now); err != nil {
+				return "", err
+			}
 		}
 		if at < best {
 			winner, best = id, at
@@ -973,15 +1190,17 @@ func (m Program) untested(cases []Result, after bool) []string {
 		}
 	}
 	missing := []string{}
-	for _, s := range m.plan.Steps {
-		rs := m.routes[s.ID]
-		if s.Kind == "businessRuleTask" {
-			rs = m.rules[s.ID]
-		}
-		if (isChoice(s.Kind) || s.Kind == "businessRuleTask") && len(rs) > 1 {
-			for _, r := range rs {
-				if !covered[r.ID] {
-					missing = append(missing, r.ID)
+	for _, m := range m.All() {
+		for _, s := range m.plan.Steps {
+			rs := m.routes[s.ID]
+			if s.Kind == "businessRuleTask" {
+				rs = m.rules[s.ID]
+			}
+			if (isChoice(s.Kind) || s.Kind == "businessRuleTask") && len(rs) > 1 {
+				for _, r := range rs {
+					if !covered[r.ID] {
+						missing = append(missing, r.ID)
+					}
 				}
 			}
 		}
@@ -1308,6 +1527,9 @@ func (m Program) Events(scope string) []*ir.Step { return m.events[scope] }
 func (m Program) Opens(step string) string  { return m.opens[step] }
 func (m Program) Closes(step string) string { return m.closes[step] }
 
+// Exit names the step that completes a subprocess, "" for others.
+func (m Program) Exit(scope string) string { return m.scopeMap[scope].Exit }
+
 // EventScope names the scope an event step belongs to as a trigger, or
 // returns "" for task boundaries and other steps.
 func (m Program) EventScope(step string) string {
@@ -1328,13 +1550,15 @@ func (m Program) Within(step, scope string) bool {
 // a condition against variables from a later checkpoint.
 func (m Program) DecisionLabels() map[string]string {
 	labels := map[string]string{}
-	for id, routes := range m.routes {
-		for _, r := range routes {
-			reason := "default"
-			if r.Condition != nil {
-				reason = r.Condition.Language + " " + r.Condition.Source
+	for _, m := range m.All() {
+		for id, routes := range m.routes {
+			for _, r := range routes {
+				reason := "default"
+				if r.Condition != nil {
+					reason = r.Condition.Language + " " + r.Condition.Source
+				}
+				labels[r.ID] = id + " → " + r.Target + " · " + reason
 			}
-			labels[r.ID] = id + " → " + r.Target + " · " + reason
 		}
 	}
 	return labels

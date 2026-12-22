@@ -63,6 +63,9 @@ var loopCounters = []string{"loopCounter", "numberOfInstances", "numberOfActiveI
 
 func (m Program) validateMultiInstance(s *ir.Step, types map[string]string) error {
 	loop, inner := s.MultiInstance, m.inner[s.ID]
+	if s.Part && loop.Item != "" && types[loop.Item] == "" {
+		return fmt.Errorf("declare %s as a variable: each run of the subprocess gets its item in it", loop.Item)
+	}
 	if loop.Item != "" && (!instancePath.MatchString(loop.Item) || strings.Contains(loop.Item, ".") || loop.Item == "now" || slices.Contains(loopCounters, loop.Item)) {
 		return fmt.Errorf("unsupported multi-instance input element %q", loop.Item)
 	}
@@ -161,7 +164,7 @@ func (m Program) Local(s *ir.Step, vars map[string]any, k int, item any) map[str
 	if name := s.MultiInstance.Item; name != "" {
 		local[name] = item
 	}
-	if s.Inputs != nil {
+	if s.Inputs != nil || s.Part {
 		local["loopCounter"] = loopCounter(s, k)
 	}
 	return local
@@ -293,6 +296,7 @@ func (m Program) runMultiInstance(ctx context.Context, trace *Trace, s *ir.Step,
 		vars     map[string]any
 		mock     Mock
 		incident bool
+		inside   *Trace
 		exec     Execution
 		input    map[string]any
 	}
@@ -303,7 +307,18 @@ func (m Program) runMultiInstance(ctx context.Context, trace *Trace, s *ir.Step,
 		if err != nil {
 			return r, err
 		}
-		if r.mock, err = m.taskMock(s, mocks, visits); err != nil {
+		if s.Part {
+			// A repeated subprocess runs its own steps on the same mocks.
+			part := m.parts[s.ID]
+			part.scenario, part.visits = Case{Mocks: m.scenario.Mocks}, visits
+			inside, err := part.run(ctx, m.Known(r.vars), started, mocks)
+			if err != nil {
+				return r, err
+			}
+			maps.Copy(visits, inside.visits)
+			r.inside, r.mock = &inside, Mock{Seconds: inside.Now - started, Output: inside.Variables, Error: inside.Error}
+			r.incident = inside.Incident != "" && inside.Error == ""
+		} else if r.mock, err = m.taskMock(s, mocks, visits); err != nil {
 			return r, err
 		}
 		seconds, attempts := r.mock.Seconds, 0
@@ -323,6 +338,28 @@ func (m Program) runMultiInstance(ctx context.Context, trace *Trace, s *ir.Step,
 		trace.Executions = append(trace.Executions, r.exec)
 		trace.Inputs[s.ID] = r.input
 		trace.TaskVisits = append(trace.TaskVisits, TaskVisit{Step: s.ID, Input: r.input})
+		if in := r.inside; in != nil {
+			ran := cutRuns(in.Executions, r.exec.Finished)
+			if !r.exec.Interrupted {
+				ran = in.Executions
+			}
+			trace.Executions = append(trace.Executions, ran...)
+			trace.Flows, trace.Decisions = append(trace.Flows, in.Flows...), append(trace.Decisions, in.Decisions...)
+			trace.Missing = append(trace.Missing, in.Missing...)
+			if trace.inner == nil {
+				trace.inner = map[string]bool{}
+			}
+			maps.Copy(trace.inner, in.inner)
+			part := m.parts[s.ID]
+			for _, e := range ran {
+				trace.inner[e.Step] = true
+				if n := part.nodes[e.Step]; n != nil {
+					for sc := n.Scope; sc != ""; sc = part.scopeMap[sc].Parent {
+						trace.inner[sc] = true
+					}
+				}
+			}
+		}
 	}
 	completed := 0
 	// settle applies the end of one run; true ends the whole step there.

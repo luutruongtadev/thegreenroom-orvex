@@ -178,6 +178,9 @@ func (m Program) coverage(cases []Result, after bool) Coverage {
 		for _, id := range t.Path {
 			nodes[id] = true
 		}
+		for id := range t.inner {
+			nodes[id] = true
+		}
 		for _, id := range t.Decisions {
 			choices[id] = true
 		}
@@ -190,15 +193,17 @@ func (m Program) coverage(cases []Result, after bool) Coverage {
 		}
 		v.Percent = math.Round(10000*float64(v.Covered)/float64(v.Total)) / 100
 	}
-	for _, s := range m.plan.Steps {
-		add(&cov.Nodes, nodes[s.ID])
-		if isChoice(s.Kind) && len(m.routes[s.ID]) > 1 {
-			for _, r := range m.routes[s.ID] {
-				add(&cov.Routes, choices[r.ID])
+	for _, m := range m.All() {
+		for _, s := range m.plan.Steps {
+			add(&cov.Nodes, nodes[s.ID])
+			if isChoice(s.Kind) && len(m.routes[s.ID]) > 1 {
+				for _, r := range m.routes[s.ID] {
+					add(&cov.Routes, choices[r.ID])
+				}
 			}
-		}
-		for _, r := range m.rules[s.ID] {
-			add(&cov.Decisions, choices[r.ID])
+			for _, r := range m.rules[s.ID] {
+				add(&cov.Decisions, choices[r.ID])
+			}
 		}
 	}
 	return cov
@@ -234,6 +239,12 @@ func decisionRules(rules []ir.Rule) []ir.Rule {
 	return out
 }
 
+func inside(a, b Program) []Difference {
+	// Every part also knows the others; the caller already goes through them.
+	a.parts, b.parts = nil, nil
+	return differences(a, b)
+}
+
 func differences(a, b Program) []Difference {
 	var changes []Difference
 	for _, s := range a.plan.Steps {
@@ -258,6 +269,17 @@ func differences(a, b Program) []Difference {
 		compare("candidateGroups", s.CandidateGroups, n.CandidateGroups)
 		compare("candidateUsers", s.CandidateUsers, n.CandidateUsers)
 		compare("timerSeconds", s.Seconds, n.Seconds)
+		compare("timerDate", s.At, n.At)
+		compare("timerDuration", s.After, n.After)
+		compare("schedule", s.Schedule, n.Schedule)
+		compare("terminate", s.Terminate, n.Terminate)
+		compare("error", s.Error, n.Error)
+		compare("escalation", s.Escalation, n.Escalation)
+		compare("signal", s.Signal, n.Signal)
+		compare("compensate", s.Compensate, n.Compensate)
+		compare("compensates", s.Compensates, n.Compensates)
+		compare("undo", s.Undo, n.Undo)
+		compare("part", s.Part, n.Part)
 		compare("repeat", s.Repeat, n.Repeat)
 		compare("multiInstance", s.MultiInstance, n.MultiInstance)
 		compare("retries", s.Retries, n.Retries)
@@ -273,6 +295,11 @@ func differences(a, b Program) []Difference {
 	for _, s := range b.plan.Steps {
 		if a.nodes[s.ID] == nil {
 			changes = append(changes, Difference{s.ID, "added", nil, s.Kind})
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(a.parts)) {
+		if part, ok := b.parts[id]; ok {
+			changes = append(changes, inside(a.parts[id], part)...)
 		}
 	}
 	return changes

@@ -173,7 +173,7 @@ func (i *Instance) reachable(p verify.Program, token string) bool {
 	target, suf := base(token), suffix(token)
 	var queue []string
 	for _, w := range i.Waits {
-		step := w.Step
+		step := i.origin(w.Step)
 		if body, _, ok := repeated(step); ok {
 			step = body
 		}
@@ -229,10 +229,12 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 		i.Branches = verify.Branches{}
 	}
 	queue := []string{p.Plan().Steps[0].ID}
+	// ended marks an end event passed before the walk below.
+	ended := false
 	// open subscribes to the events of a scope as it is entered.
 	open := func(scope, suf string, local map[string]any) error {
 		for _, e := range p.Events(scope) {
-			if e.Kind == "boundaryError" {
+			if e.Raised() {
 				i.Catching = append(i.Catching, e.ID+suf)
 				continue
 			}
@@ -260,27 +262,86 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 			}
 		}
 	}
+	// drop ends what runs at the tokens inside, and the waits and events
+	// also names.
+	drop := func(inside func(token string) bool, also func(event, scope string) bool) {
+		waiting := slices.Clone(i.Undoing)
+		origin := func(token string) string {
+			for _, u := range waiting {
+				if u.Handler == token {
+					return u.Throw
+				}
+			}
+			return token
+		}
+		i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool {
+			return inside(origin(w.Step)) || w.Scope != "" && also(base(w.Step), w.Scope)
+		})
+		i.Catching = slices.DeleteFunc(i.Catching, func(c string) bool {
+			return inside(c) || also(base(c), p.EventScope(base(c))+suffix(c))
+		})
+		i.Undoing = slices.DeleteFunc(i.Undoing, func(u *Undoing) bool { return inside(u.Throw) })
+		i.Deferred = slices.DeleteFunc(i.Deferred, inside)
+		queue = slices.DeleteFunc(queue, inside)
+		maps.DeleteFunc(i.Arrivals, func(token string, _ int) bool { return inside(token) })
+		maps.DeleteFunc(i.Repeats, func(token string, _ *Repeat) bool { return inside(token) })
+	}
 	// interrupt ends everything still running in one entry of the scope an
 	// event is attached to. A boundary event ends the scope with its other
 	// events; an event subprocess runs inside the scope, whose boundary
 	// events still apply until it completes.
 	interrupt := func(event, suf string) {
 		scope, trigger := p.EventScope(event), p.Trigger(event)
-		inside := func(token string) bool { return within(token, scope, suf) }
-		i.Waits = slices.DeleteFunc(i.Waits, func(w Wait) bool {
-			return inside(w.Step) || !trigger && w.Scope == scope+suf
-		})
-		i.Catching = slices.DeleteFunc(i.Catching, func(c string) bool {
-			return inside(c) || !trigger && p.EventScope(base(c)) == scope && suffix(c) == suf
-		})
-		i.Deferred = slices.DeleteFunc(i.Deferred, inside)
-		queue = slices.DeleteFunc(queue, inside)
-		maps.DeleteFunc(i.Arrivals, func(token string, _ int) bool { return inside(token) })
-		maps.DeleteFunc(i.Repeats, func(token string, _ *Repeat) bool { return inside(token) })
+		drop(func(token string) bool { return within(token, scope, suf) },
+			func(_, of string) bool { return !trigger && of == scope+suf })
+	}
+	// fire counts a firing of a non-interrupting scope event and queues its
+	// path. The first run keeps the plain step names; later runs get a
+	// token of their own.
+	fire := func(token string) int {
+		if i.Fired == nil {
+			i.Fired = map[string]int{}
+		}
+		i.Fired[token]++
+		suf := suffix(token)
+		if i.Fired[token] > 1 {
+			i.Spawned++
+			suf += "#" + strconv.Itoa(i.Spawned)
+		}
+		queue = append(queue, tokens(p.Step(base(token)).Next, suf)...)
+		return i.Fired[token]
+	}
+	// escalate hands an escalation to the event that catches it, if any.
+	// It reports whether that ended the step which raised it.
+	escalate := func(token, code string) (bool, error) {
+		catcher := i.catcher(p, token, "boundaryEscalation", code)
+		if catcher == "" {
+			return false, nil
+		}
+		e := p.Step(base(catcher))
+		i.Path = append(i.Path, e.ID)
+		if e.NonInterrupting {
+			fire(catcher)
+			return false, nil
+		}
+		interrupt(e.ID, suffix(catcher))
+		if i.Action != "replay" {
+			if i.Variables, err = p.Commit(e, i.Variables, p.Raised(e.ID, verify.EscalationValues(code)), i.Branches); err != nil {
+				return false, fmt.Errorf("%s: %w", e.ID, err)
+			}
+		}
+		queue = append(queue, tokens(e.Next, suffix(catcher))...)
+		return true, nil
+	}
+	// complete logs an activity that compensation can undo later.
+	complete := func(s *ir.Step, token string) {
+		if s.Compensate != "" {
+			i.Completed = append(i.Completed, token)
+		}
 	}
 	// raise hands an error thrown at token to the event that catches it.
 	raise := func(token string) error {
-		catcher := i.catcher(p, token, i.Raised.Code)
+		catcher := i.catcher(p, i.origin(token), "boundaryError", i.Raised.Code)
 		if catcher == "" {
 			return errUncaught
 		}
@@ -332,6 +393,7 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 			}
 			if done {
 				suf = suffix(body)
+				complete(s, body)
 				queue = tokens(s.Next, suf)
 				if ts := p.TaskScope(s.ID); ts != "" {
 					leave(ts + suf)
@@ -355,6 +417,9 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 			}
 		} else if scope := p.EventScope(s.ID); scope != "" {
 			i.Path = append(i.Path, s.ID)
+			if s.Signal {
+				output = p.Raised(s.ID, output)
+			}
 			if !s.NonInterrupting {
 				next := queue
 				queue = nil
@@ -365,17 +430,9 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 				}
 			} else {
 				// It fires again for every message, or every cycle of its
-				// timer, until the scope ends. The first run keeps the plain
-				// step names; later runs get a token of their own.
-				if i.Fired == nil {
-					i.Fired = map[string]int{}
-				}
-				i.Fired[i.Step]++
-				n := i.Fired[i.Step]
-				if n > 1 {
-					i.Spawned++
-					queue = tokens(s.Next, suf+"#"+strconv.Itoa(i.Spawned))
-				}
+				// timer, until the scope ends.
+				queue = nil
+				n := fire(i.Step)
 				w := i.focused
 				w.Revision = i.Revision + 1
 				if s.Kind == "boundaryMessage" {
@@ -390,7 +447,20 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 			if s.Kind == "callActivity" {
 				output = p.ChildOutput(s, output)
 			}
+			if s.Signal {
+				output = p.Raised(s.ID, output)
+			}
 			i.Variables, err = p.Commit(s, i.Variables, output, i.Branches)
+		}
+		if err == nil && s.MultiInstance == nil && i.Raised == nil && i.Action != "timeout" {
+			if complete(s, i.Step); s.ForCompensation {
+				var throw string
+				if throw, err = i.undone(p, i.Step, now); throw != "" {
+					next := p.Step(base(throw)).Next
+					queue = tokens(next, suffix(throw))
+					ended = len(next) == 0
+				}
+			}
 		}
 		// A task that completes leaves the scope of its extra boundaries.
 		if ts := p.TaskScope(s.ID); ts != "" && i.Action != "timeout" && i.Raised == nil && s.MultiInstance == nil {
@@ -408,6 +478,9 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 	i.Failures, i.MaxAttempts, i.Failure = 0, 0, ""
 	i.Due = nil
 	i.Worker = ""
+	if ended {
+		i.Status = "completed"
+	}
 	if i.Arrivals == nil {
 		i.Arrivals = map[string]int{}
 	}
@@ -415,7 +488,7 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 	// An embedded scope stays open until its active event handlers finish.
 	busy := func(token string) bool {
 		scope := p.Closes(base(token))
-		return scope != "" && slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Scope == "" && within(w.Step, scope, suffix(token)) })
+		return scope != "" && slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Scope == "" && within(i.origin(w.Step), scope, suffix(token)) })
 	}
 	// A loop must pass a step that waits; one that does not would spin.
 	moves := 0
@@ -495,6 +568,45 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 		}
 		if scope := p.Closes(id); scope != "" {
 			leave(scope + suf)
+		}
+		if s.Terminate {
+			scope, in := s.Scope, suf
+			if scope == "" {
+				scope, in = p.Process(), ""
+			}
+			drop(func(t string) bool { return within(t, scope, in) }, func(string, string) bool { return false })
+			if exit := p.Exit(scope); exit != "" {
+				queue = append(queue, exit+suf)
+				continue
+			}
+		}
+		if s.Kind == "throwSignal" || s.Kind == "endEvent" && s.Signal {
+			sent := Sent{Name: s.Message}
+			if i.Action != "replay" {
+				if sent.Variables, err = p.Sends(s, local); err != nil {
+					return err
+				}
+			}
+			for _, w := range i.Waits {
+				if w.Status == "signal" && w.Worker == s.Message {
+					sent.Own = append(sent.Own, w.Step)
+				}
+			}
+			i.Sent = append(i.Sent, sent)
+		}
+		if s.Escalation != "" && !s.Event() {
+			if over, err := escalate(token, s.Escalation); err != nil {
+				return err
+			} else if over {
+				continue
+			}
+		}
+		if s.Kind == "compensate" || s.Compensates {
+			if none, err := i.undo(p, s, token, now); err != nil {
+				return err
+			} else if !none {
+				continue
+			}
 		}
 		switch s.Kind {
 		case "endEvent":
@@ -588,7 +700,7 @@ func (i *Instance) advanceProgram(ctx context.Context, p verify.Program, output 
 	}
 	// Subscriptions alone do not keep an instance running.
 	if len(i.Arrivals) == 0 && !slices.ContainsFunc(i.Waits, func(w Wait) bool { return w.Scope == "" }) {
-		i.Waits, i.Catching = nil, nil
+		i.Waits, i.Catching, i.Completed = nil, nil, nil
 	}
 	if len(i.Waits) == 0 && (len(i.Arrivals) > 0 || i.Status != "completed") {
 		return fmt.Errorf("incomplete join or no reachable wait")
@@ -600,15 +712,25 @@ func newWait(p verify.Program, s *ir.Step, local map[string]any, now time.Time, 
 	w := Wait{Step: s.ID, Status: "human", Revision: revision, Form: s.Form}
 	var err error
 	if b := p.Step(s.Boundary); b != nil {
-		deadline := now.Add(time.Duration(b.Seconds) * time.Second)
+		delay, err := p.Delay(b, local, now.Unix())
+		if err != nil {
+			return w, err
+		}
+		deadline := now.Add(time.Duration(delay) * time.Second)
 		w.Deadline = &deadline
 	}
 	switch s.Kind {
 	case "message", "boundaryMessage":
 		w.Status, w.Worker = "message", s.Message
+		if s.Signal {
+			w.Status = "signal"
+			break
+		}
 		w.Correlation, err = p.Correlation(s, local)
 	case "timer", "boundaryTimer":
-		due := now.Add(time.Duration(s.Seconds) * time.Second)
+		var delay int64
+		delay, err = p.Delay(s, local, now.Unix())
+		due := now.Add(time.Duration(delay) * time.Second)
 		w.Status = "timer"
 		w.Due = &due
 	default:
@@ -645,6 +767,7 @@ func (i Instance) taskView(step string) (Instance, error) {
 		i.Arrivals = nil
 		i.Branches = nil
 		i.Repeats, i.Catching, i.Raised = nil, nil, nil
+		i.Completed, i.Undoing, i.Sent = nil, nil, nil
 		return i, nil
 	}
 	return Instance{}, ErrConflict

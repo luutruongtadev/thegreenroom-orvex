@@ -242,6 +242,24 @@ func engineRouter(e *engine.Engine, auth authenticate, models ...*llm.Gateway) *
 		i := p.Instance
 		respond(c, gin.H{"ID": i.ID, "BusinessKey": i.BusinessKey, "Process": i.Process, "Version": i.Version, "Revision": i.Revision, "Status": i.Status}, nil)
 	})
+	// A signal reaches every instance waiting for its name.
+	g.POST("/signals", role("publisher"), func(c *gin.Context) {
+		var s engine.Signal
+		if err := decode(http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20), &s); err != nil {
+			respond(c, nil, err)
+			return
+		}
+		n, err := e.Broadcast(c.Request.Context(), c.Param("tenant"), s)
+		respond(c, gin.H{"Received": n}, err)
+	})
+	g.GET("/signals", role("operator"), func(c *gin.Context) {
+		v, err := e.Signals(c.Request.Context(), c.Param("tenant"))
+		respond(c, v, err)
+	})
+	g.GET("/schedules", role("operator"), func(c *gin.Context) {
+		v, err := e.Schedules(c.Request.Context(), c.Param("tenant"))
+		respond(c, v, err)
+	})
 	g.GET("/messages", role("operator"), func(c *gin.Context) {
 		v, err := e.Messages(c.Request.Context(), c.Param("tenant"))
 		respond(c, v, err)

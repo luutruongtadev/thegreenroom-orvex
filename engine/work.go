@@ -55,11 +55,20 @@ func (e *Engine) Tick(ctx context.Context) error {
 	if err := e.deliverAll(ctx, ""); err != nil {
 		failures = errors.Join(failures, err)
 	}
+	if err := e.spread(ctx, ""); err != nil {
+		failures = errors.Join(failures, err)
+	}
+	if err := e.startScheduled(ctx); err != nil {
+		failures = errors.Join(failures, err)
+	}
 	// Called instances whose start, return or cancellation was cut short.
 	if err := e.settleAll(ctx); err != nil {
 		failures = errors.Join(failures, err)
 	}
 	if _, err := e.db.Exec(ctx, "DELETE FROM orvex_messages WHERE expires<=now()"); err != nil {
+		failures = errors.Join(failures, err)
+	}
+	if _, err := e.db.Exec(ctx, "DELETE FROM orvex_signals WHERE failure<>'' AND sent<now()-interval '30 days'"); err != nil {
 		failures = errors.Join(failures, err)
 	}
 	return failures

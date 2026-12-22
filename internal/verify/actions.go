@@ -97,6 +97,7 @@ func (r actionRule) matches(tool string) bool {
 // rule whose declared arguments are missing or of another type, or whose
 // condition fails to evaluate, denies: the gate fails closed.
 func (m Program) Action(ctx context.Context, step, tool string, args, vars map[string]any) (Verdict, error) {
+	m = m.owner(step)
 	rules := m.actions[step]
 	if m.nodes[step] == nil {
 		return Verdict{}, fmt.Errorf("unknown step %s", step)
@@ -155,9 +156,11 @@ func (m Program) Action(ctx context.Context, step, tool string, args, vars map[s
 // two versions can be compared for a change in what agents may do.
 func (m Program) ActionRules() string {
 	out := map[string][]ir.ActionRule{}
-	for step, rules := range m.actions {
-		for _, r := range rules {
-			out[step] = append(out[step], r.ActionRule)
+	for _, m := range m.All() {
+		for step, rules := range m.actions {
+			for _, r := range rules {
+				out[step] = append(out[step], r.ActionRule)
+			}
 		}
 	}
 	b, _ := json.Marshal(out)
@@ -181,7 +184,7 @@ func checkBudget(s *ir.Step) error {
 
 // Budget returns the budget of a job step, nil when it has none.
 func (m Program) Budget(step string) *ir.Budget {
-	if s := m.nodes[step]; s != nil {
+	if s := m.owner(step).nodes[step]; s != nil {
 		return s.Budget
 	}
 	return nil

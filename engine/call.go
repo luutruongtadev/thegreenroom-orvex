@@ -164,49 +164,48 @@ func (e *Engine) startChild(ctx context.Context, w callWait) error {
 	if depth > maxCallDepth {
 		return fmt.Errorf("calls nested deeper than %d", maxCallDepth)
 	}
-	version, err := e.calledVersion(ctx, w.Tenant, w.Process)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("process %q is not deployed", w.Process)
-	}
+	d, err := e.Definition(ctx, w.Tenant, parent.Version)
 	if err != nil {
 		return err
 	}
-	d, err := e.Definition(ctx, w.Tenant, version)
+	p, err := e.programs.get(d.of(parent))
 	if err != nil {
 		return err
 	}
-	child, err := e.programs.get(d)
-	if err != nil {
-		return err
-	}
-	d, err = e.Definition(ctx, w.Tenant, parent.Version)
-	if err != nil {
-		return err
-	}
-	p, err := e.programs.get(d)
-	if err != nil {
-		return err
-	}
-	if s := p.Step(base(w.Step)); s == nil {
+	s := p.Step(base(w.Step))
+	if s == nil {
 		return ErrConflict
-	} else if s.Inputs == nil {
+	}
+	next := Instance{Deployment: Deployment{Process: w.Process}, ID: w.Child, Variables: map[string]any{},
+		BusinessKey: parent.BusinessKey + "/" + w.Step + "/" + w.Child[:8],
+		Parent:      &Parent{ID: w.ID, Step: w.Step, Depth: depth}}
+	if s.Part {
+		// One item of a repeated subprocess runs in the caller's version.
+		next.Deployment, next.Part = parent.Deployment, s.ID
+	} else if next.Version, err = e.calledVersion(ctx, w.Tenant, w.Process); errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("process %q is not deployed", w.Process)
+	} else if err != nil {
+		return err
+	}
+	if s.Inputs == nil {
+		if d, err = e.Definition(ctx, w.Tenant, next.Version); err != nil {
+			return err
+		}
+		child, err := e.programs.get(d.of(next))
+		if err != nil {
+			return err
+		}
 		// Without a mapping the called process gets what it declares.
 		input = child.Known(input)
 	}
-	_, err = e.transition(ctx, w.Tenant, Instance{
-		Deployment: Deployment{Process: w.Process, Version: version}, ID: w.Child, Variables: map[string]any{},
-		BusinessKey: parent.BusinessKey + "/" + w.Step + "/" + w.Child[:8],
-		Parent:      &Parent{ID: w.ID, Step: w.Step, Depth: depth},
-	}, "start", Command{Output: input}, "", "")
+	_, err = e.transition(ctx, w.Tenant, next, "start", Command{Output: input}, "", "")
 	return err
 }
 
 // calledVersion picks the version a call activity starts: the one released
 // to production, or the newest when the process has no production release.
 func (e *Engine) calledVersion(ctx context.Context, t, process string) (version int64, err error) {
-	err = e.db.QueryRow(ctx, `SELECT version FROM (
- (SELECT version,0 AS rank FROM orvex_releases WHERE tenant=$1 AND process=$2 AND environment='production' ORDER BY revision DESC LIMIT 1)
- UNION ALL (SELECT version,1 FROM orvex_definitions WHERE tenant=$1 AND process=$2 ORDER BY version DESC LIMIT 1)) v ORDER BY rank LIMIT 1`, t, process).Scan(&version)
+	err = e.db.QueryRow(ctx, activeVersion, t, process).Scan(&version)
 	return version, err
 }
 
@@ -265,10 +264,10 @@ func (e *Engine) caughtOutside(ctx context.Context, tx pgx.Tx, t, id string, par
 			return false, err
 		}
 		var p verify.Program
-		if p, err = e.programs.get(d); err != nil {
+		if p, err = e.programs.get(d.of(i)); err != nil {
 			return false, err
 		}
-		if i.catcher(p, parent.Step, code) != "" {
+		if i.catcher(p, i.origin(parent.Step), "boundaryError", code) != "" {
 			return true, nil
 		}
 		id, parent = i.ID, i.Parent

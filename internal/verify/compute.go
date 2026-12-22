@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/feel"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
@@ -74,6 +76,28 @@ func (m Program) compute(s *ir.Step, types map[string]string) error {
 			return fmt.Errorf("input %s: %w", target, err)
 		}
 	}
+	for x, what := range map[string]string{s.At: "date", s.After: "duration"} {
+		if !strings.HasPrefix(x, "=") {
+			if x != "" && what == "duration" {
+				return fmt.Errorf("invalid timer duration %q", x)
+			}
+			if x != "" {
+				if _, err := feel.ParseTime(x); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		e, err := feel.Compile(x, types)
+		if err != nil {
+			return fmt.Errorf("timer: %w", err)
+		}
+		allowed := map[string][]string{"date": {"any", "string", "date", "datetime"}, "duration": {"any", "string", "duration", "number"}}[what]
+		if !slices.Contains(allowed, e.Type()) {
+			return fmt.Errorf("timer: the expression gives %s, not a %s", e.Type(), what)
+		}
+		m.exprs[timerKey+x] = e
+	}
 	schema := maps.Clone(types)
 	maps.Copy(schema, s.Results)
 	maps.Copy(schema, s.Form)
@@ -106,4 +130,41 @@ func (m Program) compute(s *ir.Step, types map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// timerKey keeps timers apart from mappings with the same source: a
+// mapping that is a plain path is not run as an expression.
+const timerKey = "timer "
+
+// maxDelay is a hundred years, which also fits a time.Duration.
+const maxDelay = 100 * 366 * 86400
+
+// Delay is how many seconds a timer waits from now. A date in the past
+// fires at once.
+func (m Program) Delay(s *ir.Step, vars map[string]any, now int64) (int64, error) {
+	if s.At == "" && s.After == "" {
+		return s.Seconds, nil
+	}
+	env := maps.Clone(vars)
+	if env == nil {
+		env = map[string]any{}
+	}
+	env["now"] = now
+	var seconds int64
+	var err error
+	if s.After != "" {
+		seconds, err = m.exprs[timerKey+s.After].Seconds(context.Background(), env)
+	} else {
+		var at time.Time
+		if e := m.exprs[timerKey+s.At]; e != nil {
+			at, err = e.Time(context.Background(), env)
+		} else {
+			at, err = feel.ParseTime(s.At)
+		}
+		seconds = at.Unix() - now
+	}
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", s.ID, err)
+	}
+	return max(0, min(seconds, maxDelay)), nil
 }

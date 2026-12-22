@@ -9,10 +9,12 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/feel"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 )
 
@@ -39,6 +41,12 @@ func newStep(t xml.StartElement, id string, warnings *[]string) (*ir.Step, error
 	current := &ir.Step{ID: id, Kind: key, Name: attr(t, "", "name")}
 	if key == "intermediateCatchEvent" {
 		current.Kind = "timer"
+	}
+	if key == "intermediateThrowEvent" {
+		current.Kind = "throw" // its definition says what, see parse
+	}
+	if attr(t, "", "isForCompensation") == "true" {
+		current.ForCompensation = true
 	}
 	if key == "boundaryEvent" {
 		current.Kind = "boundaryTimer"
@@ -143,15 +151,22 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 	type message struct{ name, key string }
 	messages := map[string]message{}
 	errorCodes := map[string]string{}
+	escalations, signals := map[string]string{}, map[string]string{}
+	// Compensation boundary events only tie a task to the step that undoes
+	// it, by an association.
+	undo, associations := map[string]string{}, map[string]string{}
 	// Subprocesses are flattened. An embedded one's start and end become
 	// pass-through tasks that its flows attach to. An event subprocess's
 	// start becomes an event of the enclosing scope.
 	type scope struct {
-		id, start    string
-		event, cuts  bool
-		nodes, edges int
+		id, start   string
+		name        string
+		event, cuts bool
+		nodes       int
+		// loop repeats the subprocess per item: it becomes a part.
+		loop *ir.MultiInstance
 	}
-	var subs []scope
+	var subs, parts []scope
 	entry, exit := map[string]string{}, map[string]string{}
 	// Ends of interrupting event subprocesses flow to the exit of the
 	// subprocess they interrupt, once it is known.
@@ -196,7 +211,7 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 						starts = append(starts, n.ID)
 					case "endEvent":
 						// An error end leaves the subprocess by its error event.
-						if n.Error != "" {
+						if n.Error != "" || n.Terminate && !sub.event {
 							throws = append(throws, n.ID)
 						} else {
 							ends = append(ends, n.ID)
@@ -208,8 +223,8 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 					if start == nil || len(starts) > 0 || len(ends) > 1 || len(ends)+len(throws) == 0 {
 						return nil, fmt.Errorf("%s: an event subprocess needs one start and one end event", sub.id)
 					}
-					if start.Kind == "boundaryTimer" && start.Seconds == 0 {
-						return nil, fmt.Errorf("%s: an event subprocess starts with a timer, a message or an error", sub.id)
+					if start.Kind == "boundaryTimer" && !start.Timed() {
+						return nil, fmt.Errorf("%s: an event subprocess starts with a timer, a message, a signal, an error or an escalation", sub.id)
 					}
 					if sub.cuts && parent != "" && len(ends) == 1 {
 						pending[parent] = append(pending[parent], ends[0])
@@ -218,13 +233,52 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 					current = nil
 					continue
 				}
-				if len(starts) != 1 || len(ends) != 1 {
-					return nil, fmt.Errorf("%s: an embedded subprocess needs one start and one end event", sub.id)
+				if sub.loop != nil {
+					if len(starts) != 1 || len(ends)+len(throws) == 0 {
+						return nil, fmt.Errorf("%s: a repeated subprocess needs one start and an end event", sub.id)
+					}
+					g.Scopes = append(g.Scopes, ir.Scope{ID: sub.id, Parent: parent})
+					parts = append(parts, sub)
+					current = nil
+					continue
 				}
-				index(starts[0]).Kind, index(ends[0]).Kind = "task", "task"
+				if len(ends) == 0 {
+					// Every end terminates: nothing else can be running, or
+					// the branches would need a join.
+					for _, id := range throws {
+						if n := index(id); n.Terminate {
+							n.Terminate = false
+							ends = append(ends, id)
+						}
+					}
+				}
+				if len(starts) != 1 || len(ends) == 0 {
+					return nil, fmt.Errorf("%s: an embedded subprocess needs one start and an end event", sub.id)
+				}
+				for _, end := range ends[1:] {
+					// Other ends lead to the first, which completes the
+					// subprocess whichever is reached.
+					if n := index(end); n.Escalation == "" && n.Message == "" && !n.Compensates {
+						n.Kind = "task"
+					}
+					pending[sub.id] = append(pending[sub.id], end)
+				}
+				endKind(index(ends[0]))
+				index(starts[0]).Kind = "task"
+				if index(ends[0]).Kind == "endEvent" {
+					index(ends[0]).Kind = "task"
+				} else {
+					// An end that also throws keeps doing so before the exit.
+					extra := ends[0] + ".exit"
+					g.Nodes = append(g.Nodes, ir.Step{ID: extra, Kind: "task", Scope: sub.id})
+					g.Edges = append(g.Edges, ir.Edge{ID: ends[0] + ".done", Source: ends[0], Target: extra})
+					ends[0] = extra
+				}
 				for _, end := range pending[sub.id] {
 					// The interrupting event subprocess completes this one.
-					index(end).Kind = "task"
+					if endKind(index(end)); index(end).Kind == "endEvent" {
+						index(end).Kind = "task"
+					}
 					index(ends[0]).Kind = "exclusiveGateway"
 					g.Edges = append(g.Edges, ir.Edge{ID: end + ".done", Source: end, Target: ends[0]})
 				}
@@ -287,6 +341,19 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 					return nil, fmt.Errorf("error without an id")
 				}
 				errorCodes[id] = attr(t, "", "errorCode")
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
+			} else if depth == 1 && t.Name.Space == model && (key == "escalation" || key == "signal") {
+				if id == "" {
+					return nil, fmt.Errorf("%s without an id", key)
+				}
+				if key == "signal" {
+					signals[id] = attr(t, "", "name")
+				} else {
+					escalations[id] = attr(t, "", "escalationCode")
+				}
 				if err := d.Skip(); err != nil {
 					return nil, err
 				}
@@ -464,12 +531,29 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 				}
 				continue
 			} else if depth == 2 && t.Name.Space == model && key == "multiInstanceLoopCharacteristics" {
-				return nil, fmt.Errorf("unsupported multiInstanceLoopCharacteristics on subprocess")
+				if len(subs) == 0 || subs[len(subs)-1].event || subs[len(subs)-1].loop != nil {
+					return nil, fmt.Errorf("unsupported multiInstanceLoopCharacteristics")
+				}
+				sub := &subs[len(subs)-1]
+				if sub.loop, err = parseMultiInstance(d, t, language); err != nil {
+					return nil, fmt.Errorf("%s: %w", sub.id, err)
+				}
+				continue
 			} else if depth == 2 {
 				if t.Name.Space != model || id == "" {
 					return nil, fmt.Errorf("unexpected namespace or missing id on %s", key)
 				}
 				switch key {
+				case "textAnnotation", "group", "association":
+					// Notes for people. An association from a compensation
+					// event names the step that undoes its task.
+					if key == "association" {
+						associations[attr(t, "", "sourceRef")] = attr(t, "", "targetRef")
+					}
+					if err := d.Skip(); err != nil {
+						return nil, err
+					}
+					continue
 				case "subProcess":
 					event := attr(t, "", "triggeredByEvent") == "true"
 					for _, a := range t.Attr {
@@ -477,12 +561,12 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 							return nil, fmt.Errorf("%s: unsupported %s", id, a.Name.Local)
 						}
 					}
-					subs = append(subs, scope{id: id, event: event, nodes: len(g.Nodes)})
+					subs = append(subs, scope{id: id, name: attr(t, "", "name"), event: event, nodes: len(g.Nodes)})
 					current = nil
 					continue
 				case "sequenceFlow":
 					g.Edges = append(g.Edges, ir.Edge{ID: id, Name: attr(t, "", "name"), Source: attr(t, "", "sourceRef"), Target: attr(t, "", "targetRef")})
-				case "callActivity", "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "inclusiveGateway", "eventBasedGateway", "businessRuleTask":
+				case "callActivity", "intermediateThrowEvent", "intermediateCatchEvent", "boundaryEvent", "startEvent", "endEvent", "serviceTask", "userTask", "task", "parallelGateway", "exclusiveGateway", "inclusiveGateway", "eventBasedGateway", "businessRuleTask":
 					current, err = newStep(t, id, warnings)
 					if err != nil {
 						return nil, err
@@ -514,7 +598,7 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 				default:
 					return nil, fmt.Errorf("%s: unsupported element %s", id, key)
 				}
-			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer") && current.Seconds == 0 && t.Name == (xml.Name{Space: model, Local: "messageEventDefinition"}) {
+			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer") && !current.Timed() && t.Name == (xml.Name{Space: model, Local: "messageEventDefinition"}) {
 				// Resolved against definitions-level messages after parsing.
 				current.Kind = map[string]string{"timer": "message", "boundaryTimer": "boundaryMessage"}[current.Kind]
 				current.Message = "#" + attr(t, "", "messageRef")
@@ -522,7 +606,15 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 					return nil, err
 				}
 				continue
-			} else if depth == 3 && current != nil && current.Seconds == 0 && (current.Kind == "boundaryTimer" || current.Kind == "endEvent" && current.Error == "") && t.Name == (xml.Name{Space: model, Local: "errorEventDefinition"}) {
+			} else if depth == 3 && current != nil && !current.Timed() && t.Name.Space == model && (key == "signalEventDefinition" || key == "escalationEventDefinition" || key == "compensateEventDefinition" || key == "terminateEventDefinition") && plainEvent(current) {
+				if err := eventDefinition(current, t); err != nil {
+					return nil, err
+				}
+				if err := d.Skip(); err != nil {
+					return nil, err
+				}
+				continue
+			} else if depth == 3 && current != nil && !current.Timed() && (current.Kind == "boundaryTimer" || current.Kind == "endEvent" && plainEvent(current)) && t.Name == (xml.Name{Space: model, Local: "errorEventDefinition"}) {
 				// Resolved against definitions-level errors after parsing.
 				ref := attr(t, "", "errorRef")
 				if current.Kind == "endEvent" && ref == "" {
@@ -546,19 +638,43 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 					return nil, err
 				}
 				continue
-			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer") && t.Name == (xml.Name{Space: model, Local: "timerEventDefinition"}) && current.Seconds == 0 {
+			} else if depth == 3 && current != nil && (current.Kind == "timer" || current.Kind == "boundaryTimer" || current.Kind == "startEvent" && len(subs) == 0) && t.Name == (xml.Name{Space: model, Local: "timerEventDefinition"}) && !current.Timed() && current.Schedule == "" {
 				var timer struct {
 					Duration []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeDuration"`
 					Cycle    []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeCycle"`
+					Date     []string   `xml:"http://www.omg.org/spec/BPMN/20100524/MODEL timeDate"`
 					Other    []struct{} `xml:",any"`
 				}
 				if err := d.DecodeElement(&timer, &t); err != nil {
 					return nil, err
 				}
-				if len(timer.Duration)+len(timer.Cycle) != 1 || len(timer.Other) > 0 {
-					return nil, fmt.Errorf("%s: a timer needs one timeDuration or timeCycle; timeDate is not supported", current.ID)
+				if len(timer.Duration)+len(timer.Cycle)+len(timer.Date) != 1 || len(timer.Other) > 0 {
+					return nil, fmt.Errorf("%s: a timer needs one timeDuration, timeCycle or timeDate", current.ID)
 				}
-				value := strings.Join(append(timer.Duration, timer.Cycle...), "")
+				value := strings.TrimSpace(strings.Join(append(append(timer.Duration, timer.Cycle...), timer.Date...), ""))
+				if current.Kind == "startEvent" {
+					if len(timer.Duration) == 1 {
+						return nil, fmt.Errorf("%s: a process starts on a timeCycle or a timeDate", current.ID)
+					}
+					if value == "" || strings.HasPrefix(value, "=") {
+						return nil, fmt.Errorf("%s: the schedule of a start must be fixed, nothing is known before it", current.ID)
+					}
+					current.Schedule = value
+					continue
+				}
+				if len(timer.Date) == 1 {
+					if !strings.HasPrefix(value, "=") {
+						if _, err := feel.ParseTime(value); err != nil {
+							return nil, fmt.Errorf("%s: %w", current.ID, err)
+						}
+					}
+					current.At = value
+					continue
+				}
+				if len(timer.Duration) == 1 && strings.HasPrefix(value, "=") {
+					current.After = value
+					continue
+				}
 				seconds, repeat, err := Timer(value, len(timer.Cycle) == 1)
 				if err != nil {
 					return nil, fmt.Errorf("%s: %w", current.ID, err)
@@ -663,8 +779,41 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 			e.Source = v
 		}
 	}
+	for i := 0; i < len(g.Nodes); i++ {
+		n := &g.Nodes[i]
+		if n.Kind == "boundaryCompensation" {
+			handler := associations[n.ID]
+			if handler == "" || n.AttachedTo == "" || undo[n.AttachedTo] != "" {
+				return nil, fmt.Errorf("%s: a compensation event needs one association to the step that undoes its task", n.ID)
+			}
+			undo[n.AttachedTo] = handler
+			g.Nodes = slices.Delete(g.Nodes, i, i+1)
+			i--
+		}
+	}
+	for task, handler := range undo {
+		n := index(task)
+		if n == nil {
+			return nil, fmt.Errorf("%s: compensation of a subprocess is not supported, compensate the tasks in it", task)
+		}
+		n.Compensate = handler
+	}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
+		if n.Kind == "throw" {
+			n.Kind = "task" // a none event only marks a place
+		}
+		if ref, ok := strings.CutPrefix(n.Escalation, "#"); ok {
+			if n.Escalation = escalations[ref]; n.Escalation == "" {
+				return nil, fmt.Errorf("%s: escalation reference needs an escalation with an escalationCode", n.ID)
+			}
+		}
+		if n.Signal {
+			if n.Message = signals[strings.TrimPrefix(n.Message, "#")]; n.Message == "" || strings.HasPrefix(n.Message, "=") {
+				return nil, fmt.Errorf("%s: signal reference needs a signal with a fixed name", n.ID)
+			}
+			continue
+		}
 		if dynamicAssignees[n.ID] {
 			expr := strings.TrimSpace(n.Assignee[2 : len(n.Assignee)-1])
 			if n.MultiInstance == nil || n.MultiInstance.Item == "" || expr != n.MultiInstance.Item {
@@ -691,6 +840,10 @@ func parse(input io.Reader, warnings *[]string) (*ir.Workflow, error) {
 			return nil, fmt.Errorf("%s: message reference needs a named message with a correlation key", n.ID)
 		}
 		n.Message, n.Correlation = m.name, m.key
+	}
+	// Inner parts close first, so an outer one moves the step that calls it.
+	for _, sub := range parts {
+		extract(g, sub.id, sub.name, sub.loop)
 	}
 	return g, nil
 }
@@ -812,4 +965,140 @@ func layoutOnly(d *xml.Decoder, root string, refs *[]string, ids map[string]bool
 		}
 	}
 	return nil
+}
+
+// plainEvent reports whether an event has no definition yet.
+func plainEvent(s *ir.Step) bool {
+	switch s.Kind {
+	case "timer", "boundaryTimer", "throw":
+		return true
+	case "endEvent":
+		return s.Error == "" && s.Escalation == "" && s.Message == "" && !s.Compensates && !s.Terminate
+	}
+	return false
+}
+
+// eventDefinition reads the definitions that refer to nothing but a name:
+// signal, escalation, compensation and terminate.
+func eventDefinition(s *ir.Step, t xml.StartElement) error {
+	catches := s.Kind == "timer" || s.Kind == "boundaryTimer"
+	switch t.Name.Local {
+	case "signalEventDefinition":
+		ref := attr(t, "", "signalRef")
+		if ref == "" {
+			return fmt.Errorf("%s: a signal event needs a signal", s.ID)
+		}
+		s.Message, s.Signal = "#"+ref, true
+		if kind := map[string]string{"timer": "message", "boundaryTimer": "boundaryMessage", "throw": "throwSignal"}[s.Kind]; kind != "" {
+			s.Kind = kind
+		}
+	case "escalationEventDefinition":
+		if s.Kind == "timer" {
+			return fmt.Errorf("%s: an escalation is caught at a subprocess, not in the flow", s.ID)
+		}
+		if target := attr(t, camunda, "escalationCodeVariable"); target != "" && catches {
+			s.Results, s.Outputs = map[string]string{"escalationCode": "string"}, map[string]string{target: "escalationCode"}
+		}
+		if ref := attr(t, "", "escalationRef"); ref != "" {
+			s.Escalation = "#" + ref
+		} else if !catches {
+			return fmt.Errorf("%s: an escalation event needs an escalation", s.ID)
+		}
+		if kind := map[string]string{"boundaryTimer": "boundaryEscalation", "throw": "throwEscalation"}[s.Kind]; kind != "" {
+			s.Kind = kind
+		}
+	case "compensateEventDefinition":
+		switch s.Kind {
+		case "timer":
+			return fmt.Errorf("%s: compensation is not caught in the flow", s.ID)
+		case "boundaryTimer":
+			s.Kind = "boundaryCompensation"
+			return nil
+		case "throw":
+			s.Kind = "compensate"
+		default:
+			s.Compensates = true
+		}
+		s.Undo = attr(t, "", "activityRef")
+	case "terminateEventDefinition":
+		if s.Kind != "endEvent" {
+			return fmt.Errorf("%s: only an end event terminates", s.ID)
+		}
+		s.Terminate = true
+	}
+	return nil
+}
+
+// endKind turns an end that throws, inside a subprocess where a flow must
+// go on to the exit, into the matching throw.
+func endKind(s *ir.Step) {
+	if s.Kind != "endEvent" {
+		return
+	}
+	switch {
+	case s.Signal:
+		s.Kind = "throwSignal"
+	case s.Escalation != "":
+		s.Kind = "throwEscalation"
+	case s.Compensates:
+		s.Kind, s.Compensates = "compensate", false
+	}
+}
+
+// extract moves a repeated subprocess into a workflow of its own, which
+// each run executes with its own variables, and leaves a step calling it.
+func extract(g *ir.Workflow, id, name string, loop *ir.MultiInstance) {
+	inside := map[string]bool{id: true}
+	parent := ""
+	for changed := true; changed; {
+		changed = false
+		for _, sc := range g.Scopes {
+			if sc.ID == id {
+				parent = sc.Parent
+			}
+			if inside[sc.Parent] && !inside[sc.ID] {
+				inside[sc.ID], changed = true, true
+			}
+		}
+	}
+	part := &ir.Workflow{Process: id, Variables: g.Variables}
+	moved := map[string]bool{}
+	var nodes []ir.Step
+	for _, n := range g.Nodes {
+		if !inside[n.Scope] {
+			nodes = append(nodes, n)
+			continue
+		}
+		moved[n.ID] = true
+		if n.Scope == id {
+			n.Scope = ""
+		}
+		part.Nodes = append(part.Nodes, n)
+	}
+	g.Nodes = append(nodes, ir.Step{ID: id, Name: name, Kind: "callActivity", Worker: id, Part: true, PropagateChild: true, MultiInstance: loop, Scope: parent})
+	var scopes []ir.Scope
+	for _, sc := range g.Scopes {
+		if !inside[sc.ID] {
+			scopes = append(scopes, sc)
+		} else if sc.ID != id {
+			if sc.Parent == id {
+				sc.Parent = ""
+			}
+			part.Scopes = append(part.Scopes, sc)
+		}
+	}
+	g.Scopes = scopes
+	var edges []ir.Edge
+	for _, e := range g.Edges {
+		if moved[e.Source] || moved[e.Target] {
+			part.Edges = append(part.Edges, e)
+		} else {
+			edges = append(edges, e)
+		}
+	}
+	g.Edges = edges
+	if g.Parts == nil {
+		g.Parts = map[string]*ir.Workflow{}
+	}
+	g.Parts[id] = part
 }

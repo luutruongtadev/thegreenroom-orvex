@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/bpmn"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/expression"
+	"github.com/luutruongtadev/thegreenroom-orvex/internal/feel"
 	"github.com/luutruongtadev/thegreenroom-orvex/internal/ir"
 	"gopkg.in/yaml.v3"
 )
@@ -138,4 +141,110 @@ func aiTask(n *yaml.Node) (*ir.AI, error) {
 		return nil, fmt.Errorf("ai: %w", err)
 	}
 	return a, nil
+}
+
+// timing reads when a timer fires: seconds, after (a duration such as
+// PT1H or a FEEL expression) or until (a date and time, or FEEL).
+func timing(s *ir.Step, f fields) error {
+	given := 0
+	for _, key := range []string{"seconds", "after", "until"} {
+		if f[key] != nil {
+			given++
+		}
+	}
+	if given != 1 {
+		return fmt.Errorf("a timer needs one of seconds, after and until")
+	}
+	if v := f["seconds"]; v != nil {
+		n, err := strconv.ParseInt(v.Value, 10, 32)
+		if err != nil || n <= 0 || v.Tag != "!!int" {
+			return fmt.Errorf("expected positive timer seconds")
+		}
+		s.Seconds = n
+		return nil
+	}
+	if v := f["after"]; v != nil {
+		if !isString(v) {
+			return fmt.Errorf("after must be a duration such as PT1H or an expression starting with =")
+		}
+		if s.After = strings.TrimSpace(v.Value); strings.HasPrefix(s.After, "=") {
+			return nil
+		}
+		var err error
+		s.Seconds, _, err = bpmn.Timer(s.After, false)
+		s.After = ""
+		return err
+	}
+	// YAML reads an unquoted date as a timestamp, not as text.
+	v := f["until"]
+	if v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) == "" {
+		return fmt.Errorf("until must be a date and time or an expression starting with =")
+	}
+	if s.At = strings.TrimSpace(v.Value); strings.HasPrefix(s.At, "=") {
+		return nil
+	}
+	_, err := feel.ParseTime(s.At)
+	return err
+}
+
+// events reads what only some steps take: schedule on the start, signal on
+// message, send and end, terminate and compensate on end, undo on work and
+// of on compensate.
+func events(s *ir.Step, f fields) error {
+	if v := f["schedule"]; v != nil {
+		if s.Kind != "startEvent" || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) == "" {
+			return fmt.Errorf("schedule belongs to the start: a cron expression, a cycle such as R/P1D or a date")
+		}
+		s.Schedule = strings.TrimSpace(v.Value)
+	}
+	if v := f["signal"]; v != nil || s.Kind == "throwSignal" {
+		if s.Kind != "message" && s.Kind != "throwSignal" && s.Kind != "endEvent" || !isString(v) {
+			return fmt.Errorf("signal names what a send or end step sends, or a message step waits for")
+		}
+		if f["message"] != nil || f["correlation"] != nil {
+			return fmt.Errorf("a signal has no message name and no correlation")
+		}
+		s.Signal, s.Message = true, v.Value
+	}
+	if v := f["terminate"]; v != nil {
+		if s.Kind != "endEvent" || v.Tag != "!!bool" {
+			return fmt.Errorf("terminate is true or false on an end")
+		}
+		s.Terminate = strings.EqualFold(v.Value, "true")
+	}
+	if v := f["undo"]; v != nil {
+		if !s.Activity() || !isString(v) {
+			return fmt.Errorf("undo names the step that undoes a job, human or call")
+		}
+		s.Compensate = v.Value
+	}
+	if v := f["of"]; v != nil {
+		if s.Kind != "compensate" || !isString(v) {
+			return fmt.Errorf("of names the step a compensate step undoes")
+		}
+		s.Undo = v.Value
+	}
+	if v := f["compensate"]; v != nil {
+		if s.Kind != "endEvent" {
+			return fmt.Errorf("compensate belongs to an end; elsewhere use type compensate")
+		}
+		switch {
+		case v.Tag == "!!bool":
+			s.Compensates = strings.EqualFold(v.Value, "true")
+		case isString(v):
+			s.Compensates, s.Undo = true, v.Value
+		default:
+			return fmt.Errorf("compensate is true or the step to undo")
+		}
+	}
+	doing := 0
+	for _, on := range []bool{s.Signal, s.Terminate, s.Compensates, f["error"] != nil} {
+		if on {
+			doing++
+		}
+	}
+	if s.Kind == "endEvent" && doing > 1 {
+		return fmt.Errorf("an end does one of error, signal, terminate and compensate")
+	}
+	return nil
 }

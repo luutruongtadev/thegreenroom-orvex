@@ -98,10 +98,17 @@ func (m Program) inventory() map[string]item {
 			add(Element{ID: sc.ID, Kind: "node", Type: "subProcess", Path: m.path(sc.Parent, sc.ID)}, sc, sc.ID)
 		}
 	}
+	for id, part := range m.parts {
+		part.parts = nil
+		for k, v := range part.inventory() {
+			v.Path = id + "/" + v.Path
+			out[k] = v
+		}
+	}
 	incoming := map[string]route{}
 	for _, s := range m.plan.Steps {
 		for _, r := range m.routes[s.ID] {
-			if r.ID == s.ID+".done" && m.scopeMap[s.Scope].Event {
+			if r.ID == s.ID+".done" && (m.scopeMap[s.Scope].Event || m.closes[r.Target] != "") {
 				continue
 			}
 			incoming[r.Target] = r
@@ -133,11 +140,17 @@ func (m Program) inventory() map[string]item {
 		} else if sc.Exit == s.ID {
 			e.Type = "endEvent"
 		}
+		if s.Part {
+			e.Type = "subProcess"
+		}
 		if s.Event() {
 			e.Source = strings.TrimSuffix(s.AttachedTo, ":boundary")
-			e.Condition = s.Message
+			e.Condition = s.Message + caught(s)
 			if s.Kind == "boundaryTimer" {
-				e.Condition = fmt.Sprintf("PT%dS", s.Seconds)
+				e.Condition = s.At + s.After
+				if s.Seconds > 0 {
+					e.Condition = fmt.Sprintf("PT%dS", s.Seconds)
+				}
 			}
 		}
 		sig := *s

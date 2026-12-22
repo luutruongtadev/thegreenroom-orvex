@@ -67,7 +67,7 @@ func validDecision(d string) bool {
 }
 
 func (m Program) decideAction(ctx context.Context, c ActionCase, raw map[string]any) (Verdict, string, error) {
-	if m.nodes[c.Step] == nil {
+	if m.owner(c.Step).nodes[c.Step] == nil {
 		return Verdict{Rule: -1, Reason: "step " + c.Step + " does not exist"}, decisionAbsent, nil
 	}
 	vars, err := Values(raw, m.Types)

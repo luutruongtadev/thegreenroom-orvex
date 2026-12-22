@@ -145,13 +145,23 @@ func parseNative(r io.Reader) (*ir.Workflow, error) {
 			g.Edges = append(g.Edges, ir.Edge{ID: "__start.next", Source: "__start", Target: id})
 		}
 	}
+	for _, n := range g.Nodes {
+		if n.Compensate == "" {
+			continue
+		}
+		k := slices.IndexFunc(g.Nodes, func(h ir.Step) bool { return h.ID == n.Compensate })
+		if k < 0 {
+			return nil, fmt.Errorf("spec.steps.%s: undo must name a step, got %q", n.ID, n.Compensate)
+		}
+		g.Nodes[k].ForCompensation = true
+	}
 	return g, nil
 }
 
-var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "inclusive": "inclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask", "call": "callActivity"}
+var kinds = map[string]string{"start": "startEvent", "end": "endEvent", "job": "serviceTask", "human": "userTask", "task": "task", "parallel": "parallelGateway", "timer": "timer", "choice": "exclusiveGateway", "inclusive": "inclusiveGateway", "message": "message", "event": "eventBasedGateway", "decision": "businessRuleTask", "call": "callActivity", "send": "throwSignal", "compensate": "compensate"}
 
 func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
-	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions", "budget", "process", "error", "catch", "forEach", "ai")
+	f, err := mapping(n, "step", "type", "name", "worker", "retries", "next", "when", "routes", "seconds", "inputs", "outputs", "results", "form", "assignee", "candidateGroups", "candidateUsers", "message", "correlation", "timeout", "rules", "actions", "budget", "process", "error", "catch", "forEach", "ai", "after", "until", "schedule", "signal", "terminate", "undo", "compensate", "of")
 	if err != nil {
 		return err
 	}
@@ -187,7 +197,10 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 			*dst = append(*dst, item.Value)
 		}
 	}
-	if step.Kind == "message" {
+	if err := events(&step, f); err != nil {
+		return err
+	}
+	if step.Kind == "message" && !step.Signal {
 		if !isString(f["message"]) || !isString(f["correlation"]) {
 			return fmt.Errorf("message and correlation required")
 		}
@@ -195,14 +208,12 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 	} else if f["message"] != nil || f["correlation"] != nil {
 		return fmt.Errorf("message and correlation require type message")
 	}
-	if v := f["seconds"]; v != nil || step.Kind == "timer" {
-		if step.Kind != "timer" || v == nil || v.Tag != "!!int" {
-			return fmt.Errorf("seconds required only for timer")
+	if step.Kind == "timer" {
+		if err := timing(&step, f); err != nil {
+			return err
 		}
-		step.Seconds, err = strconv.ParseInt(v.Value, 10, 32)
-		if err != nil || step.Seconds <= 0 {
-			return fmt.Errorf("expected positive timer seconds")
-		}
+	} else if f["seconds"] != nil || f["after"] != nil || f["until"] != nil {
+		return fmt.Errorf("seconds, after and until require type timer")
 	}
 	if name := f["name"]; name != nil {
 		if !isString(name) {
@@ -334,7 +345,7 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 		if !step.Activity() {
 			return fmt.Errorf("timeout requires job, human or call")
 		}
-		t, err := mapping(v, "timeout", "seconds", "next", "interrupting")
+		t, err := mapping(v, "timeout", "seconds", "after", "until", "next", "interrupting")
 		if err != nil {
 			return err
 		}
@@ -345,15 +356,15 @@ func addStep(g *ir.Workflow, id string, n *yaml.Node, lang string) error {
 			}
 			interrupting = strings.EqualFold(x.Value, "true")
 		}
-		var seconds int64
-		if n := t["seconds"]; n != nil && n.Tag == "!!int" {
-			seconds, _ = strconv.ParseInt(n.Value, 10, 32)
-		}
-		if seconds <= 0 || !isString(t["next"]) {
-			return fmt.Errorf("timeout requires positive seconds and next")
-		}
 		b := id + ".timeout"
-		g.Nodes = append(g.Nodes, ir.Step{ID: b, Kind: "boundaryTimer", AttachedTo: id, Seconds: seconds, NonInterrupting: !interrupting})
+		timer := ir.Step{ID: b, Kind: "boundaryTimer", AttachedTo: id, NonInterrupting: !interrupting}
+		if err := timing(&timer, t); err != nil {
+			return fmt.Errorf("timeout: %w", err)
+		}
+		if !isString(t["next"]) {
+			return fmt.Errorf("timeout requires next")
+		}
+		g.Nodes = append(g.Nodes, timer)
 		g.Edges = append(g.Edges, ir.Edge{ID: b + ".next", Source: b, Target: t["next"].Value})
 	}
 	if v := f["catch"]; v != nil {
