@@ -1,0 +1,43 @@
+# Books a trip every weekday morning and undoes the bookings when one fails.
+# See docs/bpmn-events.md.
+apiVersion: orvex/v1
+kind: Workflow
+metadata: { id: BookTrip }
+spec:
+  start: Start
+  variables:
+    { hotel: string, flight: string, price: number, limit: number, note: string }
+  expressionLanguage: feel
+  steps:
+    Start: { type: start, schedule: "0 8 * * 1-5", next: Hotel }
+    Hotel:
+      type: job
+      worker: hotel
+      results: { hotel: string }
+      undo: CancelHotel
+      next: Flight
+    Flight:
+      type: job
+      worker: flight
+      results: { flight: string, price: number }
+      undo: CancelFlight
+      catch: [{ error: FULL, next: Undo }]
+      next: Check
+    Check:
+      type: choice
+      routes:
+        - { when: "price > 1500.5", next: Undo }
+        - { next: Wait }
+    Wait: { type: event, next: [Confirmed, Expired] }
+    Confirmed: { type: message, signal: TRIPS_CONFIRMED, next: Booked }
+    Expired: { type: timer, after: P1D, next: Undo }
+    Booked: { type: end }
+    Undo: { type: compensate, next: Tell }
+    Tell:
+      type: send
+      signal: TRIP_CANCELLED
+      inputs: { note: '= "Cancelled: " + hotel' }
+      next: Stopped
+    Stopped: { type: end, terminate: true }
+    CancelHotel: { type: job, worker: cancel-hotel, inputs: { id: hotel } }
+    CancelFlight: { type: job, worker: cancel-flight, inputs: { id: flight } }

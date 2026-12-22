@@ -34,7 +34,7 @@
     "text": {"type": "string", "pattern": "\\S"},
     "types": {
       "type":"object", "minProperties":1,
-      "additionalProperties":{"enum":["string","int","bool","object","array"]}
+      "additionalProperties":{"enum":["string","int","number","bool","object","array"]}
     },
     "mapping": {
       "type":"object", "minProperties":1,
@@ -45,7 +45,7 @@
       "additionalProperties": false,
       "required": ["type"],
       "properties": {
-        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "inclusive", "event", "decision", "timer", "message", "end"]},
+        "type": {"enum": ["start", "job", "human", "task", "parallel", "choice", "inclusive", "event", "decision", "timer", "message", "call", "send", "compensate", "end"]},
         "name": {"$ref": "#/$defs/text"},
         "inputs": {"$ref":"#/$defs/mapping"},
         "outputs": {"$ref":"#/$defs/mapping"},
@@ -53,14 +53,15 @@
         "assignee": {"$ref":"#/$defs/text"},
         "candidateGroups": {"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","pattern":"^[^,=\\s]([^,=]*[^,=\\s])?$","maxLength":256}},
         "candidateUsers": {"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","pattern":"^[^,=\\s]([^,=]*[^,=\\s])?$","maxLength":256}},
-        "form": {"type":"object","minProperties":1,"additionalProperties":{"enum":["string","bool","int"]}},
+        "form": {"type":"object","minProperties":1,"additionalProperties":{"enum":["string","bool","int","number"]}},
         "worker": {"$ref": "#/$defs/text"},
         "message": {"$ref": "#/$defs/text", "description": "Message name published to POST /messages."},
         "correlation": {"$ref": "#/$defs/text", "description": "Path to a declared string or int variable holding the correlation key."},
         "timeout": {
-          "type": "object", "additionalProperties": false, "required": ["seconds", "next"],
+          "type": "object", "additionalProperties": false, "required": ["next"],
           "description": "Boundary timer named <step>.timeout. Interrupting by default.",
-          "properties": {"seconds": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "next": {"$ref": "#/$defs/text"}, "interrupting": {"type": "boolean", "default": true, "description": "false keeps the task running and starts a side path that ends on its own and writes no variables."}}
+          "oneOf": [{"required": ["seconds"]}, {"required": ["after"]}, {"required": ["until"]}],
+          "properties": {"seconds": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "after": {"$ref": "#/$defs/text"}, "until": {"$ref": "#/$defs/text"}, "next": {"$ref": "#/$defs/text"}, "interrupting": {"type": "boolean", "default": true, "description": "false keeps the task running and starts a side path that ends on its own and writes no variables."}}
         },
         "retries": {"type": "integer", "minimum": 0, "maximum": 4294967295},
         "next": {
@@ -70,6 +71,36 @@
           ]
         },
         "seconds": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "after": {"$ref": "#/$defs/text", "description": "Duration such as PT1H, or a FEEL expression starting with =."},
+        "until": {"$ref": "#/$defs/text", "description": "Date and time such as 2026-12-31T17:00:00+07:00, or a FEEL expression starting with =."},
+        "schedule": {"$ref": "#/$defs/text", "description": "Starts the process by itself: a cron expression, a cycle such as R/P1D or a date."},
+        "signal": {"$ref": "#/$defs/text", "description": "Signal a send or end sends, or a message step waits for."},
+        "terminate": {"type": "boolean", "description": "Ends everything still running."},
+        "undo": {"$ref": "#/$defs/text", "description": "Step that undoes this one when compensation is asked for."},
+        "compensate": {"oneOf": [{"const": true}, {"$ref": "#/$defs/text"}], "description": "On an end: undo everything completed, or one step."},
+        "of": {"$ref": "#/$defs/text", "description": "The one step a compensate step undoes."},
+        "process": {"$ref": "#/$defs/text", "description": "Process a call step starts."},
+        "error": {"$ref": "#/$defs/text", "description": "Error code an end throws."},
+        "catch": {
+          "type": "array", "minItems": 1,
+          "description": "Error events of this step. Without error it catches any code.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["next"],
+            "properties": {"error": {"$ref": "#/$defs/text"}, "next": {"$ref": "#/$defs/text"}, "outputs": {"$ref": "#/$defs/mapping"}, "results": {"$ref": "#/$defs/types"}}
+          }
+        },
+        "forEach": {
+          "type": "object", "additionalProperties": false,
+          "oneOf": [{"required": ["in"]}, {"required": ["count"]}],
+          "properties": {
+            "in": {"$ref": "#/$defs/text"}, "count": {"type": ["integer", "string"]}, "as": {"$ref": "#/$defs/text"},
+            "sequential": {"type": "boolean"}, "until": {"$ref": "#/$defs/text"},
+            "collect": {"type": "object", "additionalProperties": false, "required": ["into", "from"], "properties": {"into": {"$ref": "#/$defs/text"}, "from": {"$ref": "#/$defs/text"}}}
+          }
+        },
+        "ai": {"type": "object", "required": ["prompt"], "description": "Prompt and limits of an AI task, see docs/ai-task.md."},
+        "actions": {"type": "array", "description": "Rules for the actions an agent asks for, see docs/action-gate.md."},
+        "budget": {"type": "object", "description": "Limits of an agent, see docs/agents.md."},
         "rules": {
           "type": "array", "minItems": 1,
           "description": "Decision table: the first rule whose condition holds sets every result. Only the last rule may omit when.",
@@ -89,25 +120,29 @@
       },
       "allOf": [
         {
-          "if": {"properties":{"type":{"enum":["job","human"]}}},
-          "else": {"if": {"properties":{"type":{"enum":["message","decision"]}}}, "then": {"properties":{"inputs":false}}, "else": {"properties":{"inputs":false,"outputs":false,"results":false}}}
+          "if": {"properties": {"type": {"enum": ["job", "human", "call"]}}},
+          "else": {"properties": {"timeout": false, "catch": false, "forEach": false, "undo": false}}
         },
         {
-          "if": {"properties":{"type":{"const":"message"}}},
-          "then": {"required":["message","correlation"]},
-          "else": {"properties":{"message":false,"correlation":false}}
+          "if": {"properties": {"type": {"enum": ["job", "human", "call", "message", "decision"]}}},
+          "else": {"properties": {"outputs": false, "results": false}}
         },
         {
-          "if": {"properties":{"type":{"enum":["job","human"]}}},
-          "else": {"properties":{"timeout":false}}
+          "if": {"properties": {"type": {"enum": ["job", "human", "call", "send", "end"]}}},
+          "else": {"properties": {"inputs": false}}
         },
         {
-          "if": {"properties":{"type":{"const":"human"}}},
-          "else": {"properties":{"form":false,"assignee":false,"candidateGroups":false,"candidateUsers":false}}
+          "if": {"properties": {"type": {"const": "message"}}},
+          "then": {"oneOf": [{"required": ["message", "correlation"]}, {"required": ["signal"]}]},
+          "else": {"properties": {"message": false, "correlation": false}}
         },
         {
-          "if": {"required":["outputs"]},
-          "then": {"oneOf":[{"required":["results"]},{"required":["form"]}]}
+          "if": {"properties": {"type": {"const": "send"}}},
+          "then": {"required": ["signal"]}
+        },
+        {
+          "if": {"properties": {"type": {"const": "human"}}},
+          "else": {"properties": {"form": false, "assignee": false, "candidateGroups": false, "candidateUsers": false}}
         },
         {
           "if": {"properties": {"type": {"const": "decision"}}},
@@ -116,25 +151,42 @@
         },
         {
           "if": {"properties": {"type": {"const": "timer"}}},
-          "then": {"required": ["seconds"]},
-          "else": {"properties": {"seconds": false}}
+          "then": {"oneOf": [{"required": ["seconds"]}, {"required": ["after"]}, {"required": ["until"]}]},
+          "else": {"properties": {"seconds": false, "after": false, "until": false}}
         },
         {
           "if": {"properties": {"type": {"const": "job"}}},
-          "then": {"required": ["worker"]},
-          "else": {"properties": {"worker": false, "retries": false}}
+          "then": {"oneOf": [{"required": ["worker"]}, {"required": ["ai"]}]},
+          "else": {"properties": {"worker": false, "retries": false, "ai": false, "actions": false, "budget": false}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "call"}}},
+          "then": {"required": ["process"]},
+          "else": {"properties": {"process": false}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "start"}}},
+          "else": {"properties": {"schedule": false}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "compensate"}}},
+          "else": {"properties": {"of": false}}
         },
         {
           "if": {"properties": {"type": {"const": "end"}}},
-          "then": {"properties": {"next": false, "when": false}},
-          "else": {"oneOf": [{"required": ["next"]}, {"required": ["routes"]}]}
+          "then": {"properties": {"next": false}},
+          "else": {
+            "properties": {"error": false, "terminate": false, "compensate": false},
+            "if": {"properties": {"type": {"enum": ["job", "human", "call"]}}},
+            "else": {"oneOf": [{"required": ["next"]}, {"required": ["routes"]}]}
+          }
         },
         {
           "if": {"properties": {"type": {"enum": ["choice", "inclusive"]}}},
           "else": {"properties": {"routes": false}}
         },
         {
-          "if": {"properties": {"type": {"const": "parallel"}}},
+          "if": {"properties": {"type": {"enum": ["parallel", "event"]}}},
           "else": {"properties": {"next": {"type": "string"}}}
         }
       ]

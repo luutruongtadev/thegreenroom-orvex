@@ -104,7 +104,14 @@ func (d Definition) graph() (Graph, error) {
 					task = ""
 				}
 			}
-			graph.Nodes = append(graph.Nodes, Node{s.ID, s.Name, s.Kind, s.Next, task})
+			kind := s.Kind
+			if s.Signal {
+				kind = map[string]string{"message": "signal", "boundaryMessage": "boundarySignal"}[kind]
+				if kind == "" {
+					kind = s.Kind
+				}
+			}
+			graph.Nodes = append(graph.Nodes, Node{s.ID, s.Name, kind, s.Next, task})
 		}
 	}
 	// Pass only geometry and connectivity to the viewer, never raw executable source.

@@ -182,6 +182,15 @@ func TestSignalEventsInOneInstance(t *testing.T) {
 	f.job(i.ID, "Note#1", "", nil)
 	f.job(i.ID, "After", "", nil)
 	f.ended(i.ID, d, nil, "S", "Work", "Throw", "After", "On", "Note", "On", "Note", "NE", "NE", "E")
+	// Verify hears a signal only through a mock, also one it sends itself.
+	src := verify.Source{Format: d.Format, Source: d.Source}
+	for want, mocks := range map[bool]map[string]verify.Mock{false: quick("work", "after", "note"), true: {"work": timed(1), "after": timed(9), "note": timed(0), "PING": timed(2)}} {
+		r, err := verify.Compare(f.ctx, verify.Request{Before: src, After: src, Suite: verify.Suite{Mocks: mocks, Cases: []verify.Case{{ID: "x"}}}})
+		f.check(err)
+		if got := slices.Contains(r.Cases[0].After.Path, "Note"); got != want {
+			t.Fatal(want, r.Cases[0].After.Path)
+		}
+	}
 }
 
 const scoped = `<escalation id="esc" escalationCode="LATE"/><error id="err" errorCode="BAD"/>`
@@ -572,5 +581,41 @@ func TestNestedRepeatedSubprocess(t *testing.T) {
 	f.ended(i.ID, d, map[string]verify.Mock{"read": {Seconds: 100, Output: map[string]any{"got": 1}}}, "S", "Each", "Late", "LE")
 	if c := f.get(child); c.Status != "cancelled" {
 		t.Fatal(c.Status)
+	}
+}
+
+// Each pass of a loop completes the activity once and is undone once.
+func TestCompensationInLoop(t *testing.T) {
+	f := newFlow(t)
+	d := yamlFlow("Rounds", "again: bool", `
+    A: {type: job, worker: a, results: {again: bool}, undo: U, next: X}
+    X: {type: choice, routes: [{when: again, next: A}, {next: Back}]}
+    Back: {type: compensate, of: A, next: E}
+    U: {type: job, worker: u}
+    E: {type: end}
+`)
+	i := f.start(f.deploy(d), nil)
+	f.job(i.ID, "A", "", map[string]any{"again": true})
+	f.job(i.ID, "A", "", map[string]any{"again": false})
+	f.job(i.ID, "U", "", nil)
+	f.job(i.ID, "U", "", nil)
+	f.ended(i.ID, d, map[string]verify.Mock{"a": {Visits: []verify.VisitMock{{Output: map[string]any{"again": true}}, {Output: map[string]any{"again": false}}}}, "u": {Output: map[string]any{}}},
+		"S", "A", "X", "A", "X", "Back", "U", "U", "E")
+}
+
+func TestComputedMapping(t *testing.T) {
+	f := newFlow(t)
+	d := yamlFlow("Sum", "lines: array, total: number, first: string", `
+    A: {type: job, worker: a, inputs: {sum: '= sum(lines.price) * 1.1', sku: '= lines[1].sku'}, results: {fee: number}, outputs: {total: '= fee + 0.2'}, next: E}
+    E: {type: end}
+`)
+	i := f.start(f.deploy(d), map[string]any{"lines": []any{map[string]any{"price": 10, "sku": "K1"}, map[string]any{"price": 2.5, "sku": "K2"}}})
+	if in := i.Waits[0].Input; in["sum"] != 13.75 || in["sku"] != "K1" {
+		t.Fatal(in)
+	}
+	f.job(i.ID, "A", "", map[string]any{"fee": 0.1})
+	i = f.ended(i.ID, d, map[string]verify.Mock{"a": {Output: map[string]any{"fee": 0.1}}}, "S", "A", "E")
+	if i.Variables["total"] != 0.3 {
+		t.Fatal(i.Variables)
 	}
 }

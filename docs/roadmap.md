@@ -12,7 +12,7 @@
 
 Đã [phân loại 145 file bị chặn](verify-compatibility.md#compatibility-follow-up-on-the-145-blocked-files). 11 file chạy ngay, 18 file cần mock, 70 file còn thiếu tính năng và 46 file bị engine đối chứng từ chối trong cấu hình thử nghiệm.
 
-Không mở rộng Verify để sao chép thêm tính năng của Camunda. 70 trường hợp thiếu tính năng, gồm compensation (17 file), multi-instance (7 file) và thuộc tính Camunda (6 file), tiếp tục báo `UNSUPPORTED` kèm phần tử gây chặn. Chỉ xem xét lại một hạng mục khi quy trình thật của khách cần đến nó. Không tự động bỏ qua hành vi chưa hỗ trợ để tăng tỷ lệ PASS. Phase 6 vẫn tạm hoãn.
+Trong 70 trường hợp thiếu tính năng, compensation (17 file) và multi-instance (7 file) nay đã có trong cả Engine và Verify; chưa đếm lại bộ 154 file. Phần còn lại tiếp tục báo `UNSUPPORTED` kèm phần tử gây chặn và chỉ được xem xét khi quy trình thật của khách cần đến nó. Không tự động bỏ qua hành vi chưa hỗ trợ để tăng tỷ lệ PASS. Phase 6 vẫn tạm hoãn.
 
 ### Backlog tương thích Camunda
 
@@ -20,10 +20,10 @@ Không mở rộng Verify để sao chép thêm tính năng của Camunda. 70 tr
 
 | Hạng mục | Số file | Trạng thái |
 |---|---:|---|
-| Multi-instance | 7 | Verify hỗ trợ tập con cho User Task và Service Task. Subprocess báo `UNSUPPORTED`. |
-| Compensation Event | 17 | Báo `UNSUPPORTED`. |
+| Multi-instance | 7 | Đã hỗ trợ cho task, call activity và subprocess. |
+| Compensation Event | 17 | Đã hỗ trợ trên task và call activity. |
 | Camunda Properties | 6 | Báo `UNSUPPORTED`. |
-| Intermediate Throw Event | 4 | Báo `UNSUPPORTED`. |
+| Intermediate Throw Event | 4 | Đã hỗ trợ signal, escalation và compensation. |
 | Expression, Async và extension khác | | Báo `UNSUPPORTED`. |
 
 ### Verify 2.4
@@ -96,6 +96,7 @@ Các tháng tính từ khi bắt đầu giai đoạn 1.1, là ước tính cho m
 | 6.1 · Error, multi-instance, call activity | Lỗi nghiệp vụ, lặp theo danh sách và gọi quy trình con trong Engine, Verify và Modeler | [flow.md](flow.md), khôi phục sau crash, Replay và Verify đi cùng đường |
 | 6.2 · AI Task | Prompt và kiểu kết quả trong BPMN, model theo bí danh, guardrail, duyệt câu trả lời, trace OpenTelemetry hai chiều | [ai-task.md](ai-task.md), thử với server model giả, chưa đo trên model thật |
 | 6.3 · Evals trong Verify | Chấm Before và After trên bộ ví dụ, chặn khi điểm giảm | Chạy lại từ câu trả lời đã ghi, không cần model |
+| 6.4 · Event và biểu thức BPMN | FEEL đầy đủ hơn và số thập phân, timer theo ngày, lịch chạy, signal, escalation, terminate, compensation, subprocess lặp | [bpmn-events.md](bpmn-events.md), Engine, Replay và Verify đi cùng đường |
 | Tạm hoãn | Chọn tính năng theo pilot trả phí. Các lựa chọn gồm lịch sử kiểm thử nhóm, quản trị deployment, managed cloud, AI worker dùng model local hoặc khóa của khách | Đo chi phí vận hành và giờ hỗ trợ mỗi khách. Với AI, thử lỗi model, vượt ngân sách và yêu cầu người duyệt trước hành động quan trọng |
 
 ## Orvex Expression Engine

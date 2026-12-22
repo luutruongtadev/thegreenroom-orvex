@@ -189,6 +189,10 @@ export function Mapping({
   const bo = node.businessObject;
   // Message events take no inputs; their payload has result types.
   const event = !!bo.eventDefinitions?.length;
+  // A thrown signal only sends inputs.
+  const sends = ["bpmn:EndEvent", "bpmn:IntermediateThrowEvent"].includes(
+    bo.$type,
+  );
   // Output sources read the task's own result or form fields.
   const results = useMemo(
     (): Scope => ({ ...scope, fields: b.schema }),
@@ -291,6 +295,7 @@ export function Mapping({
                 {[
                   "string",
                   "int",
+                  "number",
                   "bool",
                   ...(b.field === "form" ? [] : ["array", "object"]),
                 ].map((t) => (
@@ -414,7 +419,7 @@ export function Mapping({
           </small>
         </div>
       )}
-      {!event && !b.decision && (
+      {(!event || sends) && !b.decision && (
         <>
           {rows("Inputs", b.inputs, b.setInputs, "path")}
           <details open>
@@ -431,16 +436,17 @@ export function Mapping({
           <pre>{JSON.stringify(simulated[bo.id], null, 2)}</pre>
         </details>
       )}
-      {rows(
-        b.field === "form"
-          ? "Form fields"
-          : event
-            ? "Payload types"
-            : "Result types",
-        b.schema,
-        b.setSchema,
-      )}
-      {rows("Outputs", b.outputs, b.setOutputs, "result")}
+      {!sends &&
+        rows(
+          b.field === "form"
+            ? "Form fields"
+            : event
+              ? "Payload types"
+              : "Result types",
+          b.schema,
+          b.setSchema,
+        )}
+      {!sends && rows("Outputs", b.outputs, b.setOutputs, "result")}
     </>
   );
 }

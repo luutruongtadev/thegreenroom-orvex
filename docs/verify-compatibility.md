@@ -34,7 +34,7 @@ The original nine passing files still pass. Here is the disposition of the other
 
 The categories use a single primary blocker. An engine rejection takes precedence over an Orvex error. Schema diagnostics take priority over missing executable processes. A reference rejection applies only to the specified engine and configuration. For example, the connector model has not been retested with the plugin. The CSV stores the number of deployed definitions for accepted files and up to 600 characters of reference diagnostics for rejected files.
 
-Of the 70 confirmed feature gaps, the first Orvex diagnostic identifies 17 compensation boundary events, 7 multi-instance constructs and 6 Camunda properties containers. Addressing one diagnostic can expose another. We are not extending Verify to replicate these Camunda features. They remain UNSUPPORTED with the blocking element named, and an item is reconsidered only when a customer model requires it.
+Of the 70 confirmed feature gaps, the first Orvex diagnostic identifies 17 compensation boundary events, 7 multi-instance constructs and 6 Camunda properties containers. Addressing one diagnostic can expose another. Compensation and multi-instance subprocesses have since been added ([events](bpmn-events.md)); the corpus has not been recounted. The rest remain UNSUPPORTED with the blocking element named, and an item is reconsidered only when a customer model requires it.
 
 ### Reading a local failure
 
@@ -46,15 +46,15 @@ Verify simulates literal Camunda 7 assignments and candidates. Check tenant iden
 {"mocks":{"ServiceTask_1":{"seconds":2}},"cases":[{"id":"handler","assert":["isNodeExecuted('ServiceTask_1')","totalDuration() == duration('PT2S')"]}]}
 ```
 
-Java code never runs inside Verify. Orvex runtime compilation continues to reject Java delegates and form keys. For preview, passive pools, lanes and explicitly non-executable companion processes carry warnings. Multiple executable processes, message flows between pools, dynamic assignment, execution listeners and escalation, signal and compensation handlers remain blocked. Lanes do not convey access rights.
+Java code never runs inside Verify. Orvex runtime compilation continues to reject Java delegates and form keys. For preview, passive pools, lanes and explicitly non-executable companion processes carry warnings. Multiple executable processes, message flows between pools, dynamic assignment, execution listeners and conditional events remain blocked. Lanes do not convey access rights.
 
 ### Multi-instance tasks
 
 Verify and the engine run sequential and parallel User Tasks, Service Tasks and Call Activities. See [repeating work](flow.md#lặp-theo-danh-sách-multi-instance). Camunda 7 accepts a literal or integer variable path for cardinality, or an array path for `camunda:collection`. A user task can bind its assignee to the current `camunda:elementVariable` with a simple expression such as `${reviewer}`. Zeebe accepts array paths, JSON-style lists, and literal ranges such as `=for i in 1..3 return i`. Each iteration receives its own input element. The execution trace includes per-iteration timings and `nodeExecCount` counts iterations. Sequential duration sums mock times and parallel duration uses the longest mock.
 
-The limit is 1,000 iterations per activity visit and 10,000 per execution. Completion conditions, output collections, mocked outputs, retries and errors, and boundary events are simulated. Loops on subprocesses are outside this profile: repeat a call activity instead.
+The limit is 1,000 iterations per activity visit and 10,000 per execution. Completion conditions, output collections, mocked outputs, retries and errors, and boundary events are simulated. A repeated subprocess runs its steps once per element with variables of its own.
 
-The 154-file smoke totals were unchanged. In 104 and 105, Verify now reaches the compensation boundary diagnostic. File 141 now reports multiple executable processes. Four other files still need multi-instance subprocess support. The two new parity fixtures exercise sequential Camunda 7 assignment and parallel Zeebe job inputs. The reference harness compares all three assignees or input items and completion.
+The 154-file smoke totals were unchanged. At that time 104 and 105 stopped at compensation and four other files at multi-instance subprocesses, both supported since. File 141 reports multiple executable processes. The two new parity fixtures exercise sequential Camunda 7 assignment and parallel Zeebe job inputs. The reference harness compares all three assignees or input items and completion.
 
 ## Differential execution
 

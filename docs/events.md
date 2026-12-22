@@ -89,7 +89,7 @@ Approve:
   next: Approved
 ```
 
-- `timeout` chỉ dùng cho `job` và `human`. Native YAML có tối đa một timer mỗi task; BPMN gắn được nhiều boundary, xem [Nhiều boundary trên một task](#nhiều-boundary-trên-một-task--523). Mặc định là interrupting. BPMN dùng `boundaryEvent attachedToRef` với `timerEventDefinition`. Thời lượng theo ISO 8601 như Camunda: `PT30S`, `PT15M`, `PT1H30M`, `P1D`, `P2W`. Tháng, năm, `timeDate` và biểu thức FEEL chưa được hỗ trợ. Native đặt tên node là `<task>.timeout`.
+- `timeout` chỉ dùng cho `job` và `human`. Native YAML có tối đa một timer mỗi task; BPMN gắn được nhiều boundary, xem [Nhiều boundary trên một task](#nhiều-boundary-trên-một-task--523). Mặc định là interrupting. BPMN dùng `boundaryEvent attachedToRef` với `timerEventDefinition`. Thời lượng theo ISO 8601 như Camunda: `PT30S`, `PT15M`, `PT1H30M`, `P1D`, `P2W`. `timeDate` và biểu thức FEEL: xem [Timer theo ngày giờ](bpmn-events.md#timer-theo-ngày-giờ-và-theo-biểu-thức). Thời lượng cố định chưa nhận tháng và năm. Native đặt tên node là `<task>.timeout`.
 - Khi hết hạn, task bị hủy và không ghi output. Lease của job bị thu hồi, nên worker gửi kết quả muộn nhận 409. Nhánh timer chỉ thấy các biến có trước khi task bắt đầu.
 - Verify chọn nhánh timer khi thời gian mock **lớn hơn** timeout. Hoàn thành đúng bằng timeout vẫn tính là kịp.
 - Engine lưu deadline tuyệt đối trong `orvex_waits.deadline`. `Tick` xử lý timer quá hạn, kể cả timer bị lỡ trong lúc dịch vụ dừng. Timeline ghi thao tác `timeout`.
@@ -137,7 +137,7 @@ BPMN gắn được nhiều boundary event vào một `userTask` hoặc `service
   - Engine giữ subprocess mở khi event subprocess vẫn còn việc đang chờ, kể cả sau khi luồng chính bên trong đã kết thúc. Dùng test tích hợp PostgreSQL để kiểm tra các trường hợp chồng lấn. Trong Go, gọi `Engine.PublishMessage` để gửi message. `Engine.Publish` dành cho phát hành phiên bản.
 - YAML có `timeout` cho một timer. Task có message boundary hoặc nhiều boundary chỉ sửa được ở BPMN.
 
-Error boundary, error end event và error event subprocess: xem [Error, lặp và gọi quy trình con](flow.md). Chưa hỗ trợ: escalation, signal và conditional; receive task; timer `timeDate`.
+Error boundary, error end event và error event subprocess: xem [Error, lặp và gọi quy trình con](flow.md). Signal, escalation, compensation và lịch chạy: xem [bpmn-events.md](bpmn-events.md). Chưa hỗ trợ: conditional event và receive task.
 
 ## Nâng cấp
 

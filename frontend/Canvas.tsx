@@ -7,6 +7,17 @@ import {
   usesAI,
   writeAI,
 } from "./Advanced";
+import {
+  EventFields,
+  TimerFields,
+  applyEvents,
+  compensationOf,
+  escalationOf,
+  readTimer,
+  signalOf,
+  throws,
+  writeTimer,
+} from "./Events";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { OrvexExpressionEditor, type Evaluate } from "./ExpressionEditor";
 import type { Language, Scope, ScopeVar } from "./expression";
@@ -52,30 +63,6 @@ export function focusOf(node?: Element) {
   return bo.id as string;
 }
 // Reserve room for the bpmn-js palette and top-right controls.
-// Read the seconds of an ISO 8601 duration such as PT1H30M or P1D, and the
-// repetitions of a cycle such as R3/PT1H: "" for none, "-1" until done.
-export function timerOf(def?: {
-  timeDuration?: { body?: string };
-  timeCycle?: { body?: string };
-}) {
-  let text = (def?.timeDuration?.body || def?.timeCycle?.body || "").trim();
-  let repeat = "";
-  const cycle = /^R(\d*)\/(P.+)$/.exec(text);
-  if (def?.timeCycle && cycle) {
-    repeat = cycle[1] || "-1";
-    text = cycle[2];
-  }
-  const m =
-    /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(
-      text,
-    );
-  const units = [604800, 86400, 3600, 60, 1];
-  const seconds = m
-    ? units.reduce((sum, u, i) => sum + Number(m[i + 1] || 0) * u, 0)
-    : 0;
-  return { seconds: seconds || "", repeat, text };
-}
-
 function fit(canvas: Canvas) {
   const { inner, outer } = canvas.viewbox();
   if (!outer.width || !outer.height) return;
@@ -330,6 +317,8 @@ function Properties({
   const bindable =
     catcher ||
     (!!errorEvent(bo) && bo.$type !== "bpmn:EndEvent") ||
+    !!signalOf(bo) ||
+    (!!escalationOf(bo) && !throws(bo)) ||
     [
       "bpmn:Process",
       "bpmn:UserTask",
@@ -343,8 +332,16 @@ function Properties({
   const timer = bo.eventDefinitions?.find(
     (x: { $type: string }) => x.$type === "bpmn:TimerEventDefinition",
   );
-  const schedule = timerOf(timer);
+  const schedule = readTimer(
+    timer,
+    bo.$type === "bpmn:StartEvent" && !triggered,
+  );
+  const [timing, setTiming] = useState(schedule.mode);
   const [repeat, setRepeat] = useState(schedule.repeat);
+  // Events that may leave the work running and act beside it.
+  const beside =
+    (bo.$type === "bpmn:BoundaryEvent" || triggered) &&
+    !!(timer || message || signalOf(bo) || escalationOf(bo));
   const [expr, setExpr] = useState<string>(bo.conditionExpression?.body || "");
   const [lang, setLang] = useState<Language>(() => {
     const l = String(
@@ -518,31 +515,22 @@ function Properties({
         extensionElements: ext,
       });
     }
-    if (data.has("seconds")) {
-      // A repeating timer is a cycle, as Camunda writes it: R3/PT1H.
-      const every = "PT" + data.get("seconds") + "S";
-      const times = String(data.get("times") || "").trim();
-      const cyclic = repeat !== "";
-      if (cyclic && repeat !== "-1" && !/^[1-9]\d*$/.test(times))
-        throw Error("Enter how many times the timer fires");
-      const expression = moddle.create("bpmn:FormalExpression", {
-        body: cyclic
-          ? "R" + (repeat === "-1" ? "" : times) + "/" + every
-          : every,
-      });
-      const def = moddle.create("bpmn:TimerEventDefinition", {
-        id: timer.id,
-        [cyclic ? "timeCycle" : "timeDuration"]: expression,
-      });
-      expression.$parent = def;
+    if (data.has("when")) {
+      const def = writeTimer(
+        data,
+        timer,
+        timing,
+        timing === "after" ? repeat : "",
+        moddle,
+      );
       def.$parent = bo;
       props.eventDefinitions = [def];
     }
     applyAdvanced(data, node, model, props);
-    if (bo.$type === "bpmn:BoundaryEvent" && !errorEvent(bo))
-      props.cancelActivity = data.get("interrupting") === "on";
-    if (triggered && !errorEvent(bo))
-      props.isInterrupting = data.get("interrupting") === "on";
+    applyEvents(data, node, model);
+    if (beside)
+      props[triggered ? "isInterrupting" : "cancelActivity"] =
+        data.get("interrupting") === "on";
     if (flow) {
       if (!isDefault && expr.trim()) {
         const condition = moddle.create("bpmn:FormalExpression", {
@@ -618,6 +606,7 @@ function Properties({
         </>
       )}
       <Advanced bo={bo} ai={ai} />
+      <EventFields bo={bo} model={model} />
       {bo.$type === "bpmn:BusinessRuleTask" && (
         <>
           <label>
@@ -696,31 +685,14 @@ function Properties({
           </small>
         </>
       )}
-      {timer &&
-        (["bpmn:IntermediateCatchEvent", "bpmn:BoundaryEvent"].includes(
-          bo.$type,
-        ) ||
-          triggered) && (
-          <label>
-            Duration (seconds)
-            <input
-              type="number"
-              min="1"
-              max="2147483647"
-              name="seconds"
-              required
-              defaultValue={schedule.seconds}
-            />
-            {schedule.text && !/^PT\d+S$/.test(schedule.text) && (
-              <small className="exprNote">
-                {schedule.seconds
-                  ? schedule.text + " in the source"
-                  : "Unsupported: " + schedule.text}
-              </small>
-            )}
-          </label>
-        )}
-      {timer && (bo.$type === "bpmn:BoundaryEvent" || triggered) && (
+      {timer && (
+        <TimerFields
+          mode={timing}
+          setMode={setTiming}
+          value={timing === schedule.mode ? schedule.value : ""}
+        />
+      )}
+      {timer && beside && timing === "after" && (
         <>
           <label>
             Repeat
@@ -753,32 +725,29 @@ function Properties({
           )}
         </>
       )}
-      {(timer || message) &&
-        (bo.$type === "bpmn:BoundaryEvent" || triggered) && (
-          <>
-            <label>
-              <input
-                type="checkbox"
-                name="interrupting"
-                defaultChecked={
-                  triggered
-                    ? bo.isInterrupting !== false
-                    : bo.cancelActivity !== false
-                }
-              />{" "}
-              Interrupting
-            </label>
-            <small className="exprNote">
-              Interrupting cancels the{" "}
-              {bo.$type === "bpmn:BoundaryEvent"
-                ? "task or subprocess"
-                : "scope"}{" "}
-              and takes the event path. Otherwise the work keeps running and the
-              event path runs beside it, again for every message or timer cycle;
-              that path must end on its own and cannot write variables.
-            </small>
-          </>
-        )}
+      {beside && (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              name="interrupting"
+              defaultChecked={
+                triggered
+                  ? bo.isInterrupting !== false
+                  : bo.cancelActivity !== false
+              }
+            />{" "}
+            Interrupting
+          </label>
+          <small className="exprNote">
+            Interrupting cancels the{" "}
+            {bo.$type === "bpmn:BoundaryEvent" ? "task or subprocess" : "scope"}{" "}
+            and takes the event path. Otherwise the work keeps running and the
+            event path runs beside it, again for every message or timer cycle;
+            that path must end on its own and cannot write variables.
+          </small>
+        </>
+      )}
       {flow && (
         <>
           <label>

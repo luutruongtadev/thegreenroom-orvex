@@ -74,7 +74,7 @@ Trong BPMN: `multiInstanceLoopCharacteristics` với `zeebe:loopCharacteristics`
 - Danh sách rỗng: bước được bỏ qua, mảng kết quả là `[]`.
 - Tối đa 1.000 phần tử. Mỗi lần chuyển trạng thái ghi lại mọi lần chạy đang chờ, nên với danh sách dài hãy khai báo `inputs` để job không mang theo toàn bộ biến, hoặc dùng `sequential`.
 
-Chưa hỗ trợ multi-instance trên subprocess. Đưa phần lặp vào một quy trình riêng rồi lặp call activity: mỗi phần tử có instance, biến và lịch sử riêng.
+Muốn lặp cả một nhóm bước, đặt multi-instance trên subprocess: xem [Subprocess lặp theo danh sách](bpmn-events.md#subprocess-lặp-theo-danh-sách).
 
 Trong Verify, `visits` của mock cho từng phần tử một kết quả. `nodeExecCount('Approve')` đếm số lần chạy.
 
@@ -105,4 +105,4 @@ Trong Verify, mock theo ID quy trình được gọi, như mock worker: `"PaySup
 
 ## Giới hạn
 
-Chưa hỗ trợ escalation, signal, compensation, terminate end event và multi-instance trên subprocess. Call activity chỉ nhận ID cố định và `bindingType="latest"`.
+Escalation, signal, compensation và terminate: xem [bpmn-events.md](bpmn-events.md). Call activity chỉ nhận ID cố định và `bindingType="latest"`.

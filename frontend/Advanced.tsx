@@ -158,6 +158,8 @@ export function Advanced({ bo, ai }: { bo: BO; ai: boolean }) {
           <small className="exprNote">
             Results and form fields belong to each run. Only the collection is
             written to the process, in item order.
+            {bo.$type === "bpmn:SubProcess" &&
+              " Each item runs the steps inside with variables of its own; declare the item variable in the process."}
           </small>
         </>
       )}

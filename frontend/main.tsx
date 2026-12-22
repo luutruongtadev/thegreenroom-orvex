@@ -743,9 +743,15 @@ function Instance({
                       (!/^-?\d+$/.test(v) || !Number.isSafeInteger(Number(v)))
                     )
                       throw Error(k + " requires a safe integer");
+                    if (t === "number" && !Number.isFinite(Number(v)))
+                      throw Error(k + " requires a number");
                     return [
                       k,
-                      t === "int" ? Number(v) : t === "bool" ? v === "true" : v,
+                      t === "int" || t === "number"
+                        ? Number(v)
+                        : t === "bool"
+                          ? v === "true"
+                          : v,
                     ];
                   }),
                 )
@@ -926,7 +932,9 @@ function Instance({
                         {Array.isArray(v)
                           ? "array"
                           : typeof v === "number"
-                            ? "integer"
+                            ? Number.isInteger(v)
+                              ? "integer"
+                              : "number"
                             : typeof v}
                       </td>
                       <td>
@@ -1018,7 +1026,8 @@ function Instance({
                       </select>
                     ) : (
                       <input
-                        type={t === "int" ? "number" : "text"}
+                        type={t === "int" || t === "number" ? "number" : "text"}
+                        step={t === "number" ? "any" : undefined}
                         required
                         value={fields[k] || ""}
                         onChange={(e) =>

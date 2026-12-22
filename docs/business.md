@@ -23,8 +23,8 @@ Verify giúp đội dự án biết bản sửa quy trình làm đổi hành vi 
 
 - **Camunda 7.** Khách mục tiêu là đội Java đang dùng Camunda 7 CE. Adapter hiện nhận external task qua `camunda:topic` và `camunda:type="external"`. Kiểm kê các thuộc tính và extension như `assignee`, `class`, `delegateExpression`, `formKey`, listener và biểu thức JUEL `${...}`. Báo chính xác node nào cần chuyển đổi hoặc xác minh. Với metadata không ảnh hưởng ca test, có thể cho phép phân tích kèm cảnh báo. Nếu assignment, listener hoặc Java delegate ảnh hưởng kết quả, đánh dấu ca chưa kiểm chứng cho đến khi có mock hoặc kết quả đối chứng.
 - **Vòng lặp.** Engine và Verify chạy vòng lặp có cấu trúc, kể cả quanh nhánh song song, event gateway và subprocess, giới hạn 1.000 lần ghé mỗi ca trong Verify ([vòng lặp](loops.md)). [Ví dụ vòng lặp](verify.md#rework-loops).
-- **FEEL.** Tập con hiện tại hỗ trợ so sánh số nguyên, so sánh bằng hoặc khác cho chuỗi và boolean, cùng `and`/`or`. Đánh giá ngày và hàm theo model thu được. [Giới hạn expression](expression.md).
-- **BPMN và DMN.** Đo tần suất gặp call activity, multi-instance, inclusive gateway, error boundary/end, signal, `timeDate` và receive task. DMN hiện hỗ trợ UNIQUE và FIRST. Đưa COLLECT, RULE ORDER, ANY và DRG có decision requirement vào backlog theo nhu cầu pilot.
+- **FEEL.** Hỗ trợ số thập phân, ngày giờ, danh sách, context và các hàm thông dụng ([biểu thức](bpmn-events.md#biểu-thức-và-số-thập-phân)).
+- **BPMN và DMN.** Đã có call activity, multi-instance, inclusive gateway, error, signal, escalation, compensation và `timeDate`. Đo tần suất gặp receive task và conditional event. DMN hiện hỗ trợ UNIQUE và FIRST. Đưa COLLECT, RULE ORDER, ANY và DRG có decision requirement vào backlog theo nhu cầu pilot.
 
 ### Mức 2 · Giảm công tạo và duy trì suite
 

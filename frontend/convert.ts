@@ -9,6 +9,7 @@ export type Draft = {
   Decisions?: string[];
 };
 type Fields = Record<string, string>;
+type When = { seconds?: number; after?: string; until?: string };
 type Step = {
   inputs?: Fields;
   outputs?: Fields;
@@ -19,7 +20,16 @@ type Step = {
   candidateUsers?: string[];
   message?: string;
   correlation?: string;
-  timeout?: { seconds: number; next: string; interrupting?: boolean };
+  timeout?: When & { next: string; interrupting?: boolean };
+  after?: string;
+  until?: string;
+  schedule?: string;
+  signal?: string;
+  terminate?: boolean;
+  undo?: string;
+  undoes?: string;
+  compensate?: boolean | string;
+  of?: string;
   interrupting?: boolean;
   attachedTo?: string;
   type: string;
@@ -75,7 +85,22 @@ const kinds: Record<string, string> = {
   timer: "intermediateCatchEvent",
   message: "intermediateCatchEvent",
   boundary: "boundaryEvent",
+  undone: "boundaryEvent",
+  send: "intermediateThrowEvent",
+  compensate: "intermediateThrowEvent",
 };
+const timer = (field: string, body: string) =>
+  "<timerEventDefinition><" +
+  field +
+  ' xsi:type="tFormalExpression">' +
+  esc(body) +
+  "</" +
+  field +
+  "></timerEventDefinition>";
+const when = (w: When) =>
+  w.until !== undefined
+    ? timer("timeDate", String(w.until))
+    : timer("timeDuration", w.after ?? "PT" + w.seconds + "S");
 const esc = (s: string) =>
   s
     .replaceAll("&", "&amp;")
@@ -99,10 +124,17 @@ export function encodeNative(model: Native, format: Format) {
           {
             type: "boundary",
             seconds: s.timeout.seconds,
+            after: s.timeout.after,
+            until: s.timeout.until,
             next: s.timeout.next,
             attachedTo: id,
             interrupting: s.timeout.interrupting,
           },
+        ]);
+      if (s.undo)
+        all.push([
+          id + ".undo",
+          { type: "undone", attachedTo: id, undoes: s.undo },
         ]);
       for (const c of s.catch || []) {
         const results: Fields = { ...c.results };
@@ -127,6 +159,11 @@ export function encodeNative(model: Native, format: Format) {
   const codes = [
     ...new Set(steps.map(([, s]) => s.error || s.caught || "").filter(Boolean)),
   ];
+  const signals = [
+    ...new Set(steps.map(([, s]) => s.signal || "").filter(Boolean)),
+  ];
+  const signalID = (name: string) => "Signal_" + (signals.indexOf(name) + 1);
+  const handlers = new Set(steps.map(([, s]) => s.undoes).filter(Boolean));
   const errorID = (code: string) => "Error_" + (codes.indexOf(code) + 1);
   const taken = new Set([model.metadata.id, ...steps.map(([id]) => id)]);
   if (
@@ -204,6 +241,7 @@ export function encodeNative(model: Native, format: Format) {
       if (s.interrupting === false) xml += ' cancelActivity="false"';
       if (["human", "job", "call"].includes(s.type) || s.name)
         xml += ' name="' + esc(s.name || id) + '"';
+      if (handlers.has(id)) xml += ' isForCompensation="true"';
       if (defaults.has(id)) xml += ' default="' + defaults.get(id) + '"';
       xml += ">";
       const worker = s.ai ? "orvex.ai" : s.worker;
@@ -264,11 +302,27 @@ export function encodeNative(model: Native, format: Format) {
       });
       if (ext) xml += "<extensionElements>" + ext + "</extensionElements>";
       xml += incoming.get(id)! + outgoing.get(id)!;
-      if (s.type === "timer" || s.type === "boundary")
+      if (s.type === "timer" || s.type === "boundary") xml += when(s);
+      if (s.schedule !== undefined)
+        xml += timer(
+          /^\d{4}-\d\d-\d\d/.test(String(s.schedule))
+            ? "timeDate"
+            : "timeCycle",
+          String(s.schedule),
+        );
+      if (s.signal)
         xml +=
-          '<timerEventDefinition><timeDuration xsi:type="tFormalExpression">PT' +
-          s.seconds +
-          "S</timeDuration></timerEventDefinition>";
+          '<signalEventDefinition signalRef="' + signalID(s.signal) + '"/>';
+      if (s.terminate) xml += "<terminateEventDefinition/>";
+      if (s.type === "undone") xml += "<compensateEventDefinition/>";
+      if (s.type === "compensate" || s.compensate) {
+        const only =
+          s.of || (typeof s.compensate === "string" ? s.compensate : "");
+        xml +=
+          "<compensateEventDefinition" +
+          (only ? ' activityRef="' + only + '"' : "") +
+          "/>";
+      }
       if (s.type === "catch" || s.error)
         xml +=
           "<errorEventDefinition" +
@@ -312,14 +366,14 @@ export function encodeNative(model: Native, format: Format) {
             : "") +
           "</multiInstanceLoopCharacteristics>";
       }
-      if (s.type === "message")
+      if (s.type === "message" && !s.signal)
         xml += '<messageEventDefinition messageRef="Message_' + id + '"/>';
       return xml + "</" + kind + ">";
     })
     .join("");
   // Each message step gets its own definitions-level message.
   const messages = steps
-    .filter(([, s]) => s.type === "message")
+    .filter(([, s]) => s.type === "message" && !s.signal)
     .map(
       ([id, s]) =>
         '<message id="Message_' +
@@ -334,6 +388,12 @@ export function encodeNative(model: Native, format: Format) {
   return (
     '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" targetNamespace="urn:orvex">' +
     messages +
+    signals
+      .map(
+        (name) =>
+          '<signal id="' + signalID(name) + '" name="' + esc(name) + '"/>',
+      )
+      .join("") +
     codes
       .map(
         (code) =>
@@ -356,6 +416,19 @@ export function encodeNative(model: Native, format: Format) {
       : "") +
     nodes +
     flows +
+    steps
+      .filter(([, s]) => s.undoes)
+      .map(
+        ([id, s]) =>
+          '<association id="Undo_' +
+          id +
+          '" associationDirection="One" sourceRef="' +
+          id +
+          '" targetRef="' +
+          s.undoes +
+          '"/>',
+      )
+      .join("") +
     "</process></definitions>"
   );
 }
@@ -386,6 +459,48 @@ export async function withLayout(source: string) {
     for (const child of Array.from(sub.children))
       if (child.getAttribute("id"))
         owner.set(child.getAttribute("id")!, sub.getAttribute("id")!);
+  // It also leaves out associations, which tie an activity to the step that
+  // undoes it.
+  const dc = "http://www.omg.org/spec/DD/20100524/DC";
+  const shapes = new Map(
+    Array.from(main.getElementsByTagNameNS(di, "BPMNShape")).map((s) => [
+      s.getAttribute("bpmnElement"),
+      s,
+    ]),
+  );
+  for (const link of Array.from(
+    doc.getElementsByTagNameNS(model, "association"),
+  )) {
+    const ends = ["sourceRef", "targetRef"].map((ref) => {
+      const shape = shapes.get(link.getAttribute(ref));
+      const b = shape?.getElementsByTagNameNS(dc, "Bounds")[0];
+      if (!b) return undefined;
+      const [x, y, width, height] = ["x", "y", "width", "height"].map((k) =>
+        Number(b.getAttribute(k)),
+      );
+      return { shape: shape!, x: x + width / 2, y, height };
+    });
+    const [from, to] = ends;
+    if (!from || !to || !link.getAttribute("id")) continue;
+    const edge = doc.createElementNS(di, "bpmndi:BPMNEdge");
+    edge.setAttribute("id", "BPMNEdge_" + link.getAttribute("id"));
+    edge.setAttribute("bpmnElement", link.getAttribute("id")!);
+    // Leave and enter on the sides that face each other.
+    const down = to.y > from.y;
+    for (const [x, y] of [
+      [from.x, down ? from.y + from.height : from.y],
+      [to.x, down ? to.y : to.y + to.height],
+    ]) {
+      const point = doc.createElementNS(
+        "http://www.omg.org/spec/DD/20100524/DI",
+        "di:waypoint",
+      );
+      point.setAttribute("x", String(x));
+      point.setAttribute("y", String(y));
+      edge.append(point);
+    }
+    from.shape.parentElement!.append(edge);
+  }
   const planes = new Map<string, Element>();
   const plane = main.getElementsByTagNameNS(di, "BPMNPlane")[0];
   for (const shape of Array.from(plane?.children || [])) {

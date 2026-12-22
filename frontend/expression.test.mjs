@@ -161,3 +161,23 @@ test("maps CEL compile positions", () => {
     },
   );
 });
+
+test("checks FEEL expressions in mappings and decimal operators", () => {
+  assert.deepEqual(diagnose("= amount * 2 + customer.score", "path", all), []);
+  assert.deepEqual(
+    diagnose('= if payment.status = "ok" then amount else 0', "path", all).map(
+      (p) => p.severity,
+    ),
+    ["error"],
+  );
+  assert.deepEqual(
+    diagnose("= for amount in list return amount.x", "path", all),
+    [],
+  );
+  assert.deepEqual(
+    diagnose('= date and time("2026-01-01T00:00:00Z")', "path", all),
+    [],
+  );
+  assert.ok(diagnose("= amount.", "path", all).length <= 1);
+  assert.equal(operators("number", "feel").length, 6);
+});

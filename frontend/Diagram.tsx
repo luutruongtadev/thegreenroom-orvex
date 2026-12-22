@@ -24,7 +24,14 @@ const triggers: Record<string, string> = {
   message: "message",
   boundaryMessage: "message",
   boundaryError: "error",
+  signal: "signal",
+  boundarySignal: "signal",
+  boundaryEscalation: "escalation",
+  throwSignal: "signal",
+  throwEscalation: "escalation",
+  compensate: "compensate",
 };
+const thrown = ["throwSignal", "throwEscalation", "compensate"];
 // Use generated XML identifiers even when native step keys contain spaces.
 function project({ Nodes, Layout }: Graph) {
   const ids = new Map(Nodes.map((n, i) => [n.ID, "N" + i]));
@@ -48,7 +55,9 @@ function project({ Nodes, Layout }: Graph) {
     const tag = trigger
       ? host
         ? "boundaryEvent"
-        : "intermediateCatchEvent"
+        : thrown.includes(n.Kind)
+          ? "intermediateThrowEvent"
+          : "intermediateCatchEvent"
       : n.Kind;
     const name =
       n.Name || (tag.endsWith("Event") && (!trigger || host) ? "" : n.ID);

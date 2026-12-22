@@ -1,0 +1,29 @@
+{
+  "mocks": {
+    "hotel": { "seconds": 5, "output": { "hotel": "H-1" } },
+    "flight": { "seconds": 5, "output": { "flight": "F-1", "price": 900.5 } },
+    "cancel-hotel": { "output": {} },
+    "cancel-flight": { "output": {} },
+    "TRIPS_CONFIRMED": { "seconds": 3600, "output": {} }
+  },
+  "cases": [
+    { "id": "booked", "variables": {} },
+    {
+      "id": "no-seat",
+      "variables": {},
+      "mocks": { "flight": { "error": "FULL" } }
+    },
+    {
+      "id": "too-dear",
+      "variables": {},
+      "mocks": {
+        "flight": { "output": { "flight": "F-1", "price": 2000.25 } }
+      }
+    },
+    {
+      "id": "never-confirmed",
+      "variables": {},
+      "mocks": { "TRIPS_CONFIRMED": { "seconds": 90000, "output": {} } }
+    }
+  ]
+}

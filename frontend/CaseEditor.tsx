@@ -49,7 +49,9 @@ function scalar(text: string, type: string) {
       throw Error("Expected " + type);
     return v;
   }
-  if (type === "int") return Number(text);
+  if (type === "number" && (!text.trim() || !Number.isFinite(Number(text))))
+    throw Error("Enter a number");
+  if (type === "int" || type === "number") return Number(text);
   if (type === "bool") return text === "true";
   try {
     return JSON.parse(text);

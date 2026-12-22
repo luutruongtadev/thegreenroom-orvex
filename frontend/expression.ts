@@ -49,6 +49,7 @@ export function typeOf(v: unknown): string {
   if (typeof v === "string") return "string";
   if (typeof v === "boolean") return "bool";
   if (Number.isInteger(v)) return "int";
+  if (typeof v === "number") return "number";
   if (Array.isArray(v)) return "array";
   if (v && typeof v === "object") return "object";
   return "";
@@ -133,7 +134,8 @@ export function operators(type: string, lang: Language): Operator[] {
       { label: "=", detail: "Equal" },
       { label: "!=", detail: "Not equal" },
     ];
-    if (type === "int") return [...compare, ...equality];
+    if (type === "int" || type === "number") return [...compare, ...equality];
+    // Dates are text; compare them after date("2026-12-31").
     if (type === "string" || type === "bool") return equality;
     return [];
   }
@@ -143,6 +145,7 @@ export function operators(type: string, lang: Language): Operator[] {
   ];
   switch (type) {
     case "int":
+    case "number":
       return [...compare, ...equal];
     case "string":
       return [
@@ -232,6 +235,25 @@ export function references(src: string): Reference[] {
   return out;
 }
 
+// References in a FEEL expression. Its functions have names with spaces,
+// and loops name their items.
+function computed(src: string): Reference[] {
+  const text = src.replace(
+    /\b(?:date and time|days and time duration|years and months duration|string length|upper case|lower case|starts with|ends with|list contains|day of week|week of year)(?=\s*\()/g,
+    (name) => " ".repeat(name.length),
+  );
+  const words = new Set(
+    "if then else for return some every satisfies between instance of".split(
+      " ",
+    ),
+  );
+  for (const m of text.matchAll(
+    /\b(?:for|some|every|,)\s*([A-Za-z_]\w*)\s+in\b/g,
+  ))
+    words.add(m[1]);
+  return references(text).filter((r) => !words.has(r.path.split(".")[0]));
+}
+
 function availability(
   all: Map<string, Entry>,
   ref: Reference,
@@ -304,6 +326,14 @@ export function diagnose(
   const problem = (severity: Problem["severity"], message: string) => [
     { from: ref.from, to: ref.to, severity, message },
   ];
+  if (ref.from > 0 && src.includes("=") && !pathPattern.test(ref.path)) {
+    // A FEEL expression. Results of the task come before process variables;
+    // names the editor cannot place are left to Validate.
+    return computed(src)
+      .filter((r) => !fields.some(([k]) => k === r.path.split(".")[0]))
+      .map((r) => all.has(r.path) && availability(all, r))
+      .filter((p): p is Problem => !!p);
+  }
   if (!pathPattern.test(ref.path))
     return problem("error", "Expected a variable path such as customer.id");
   if (mode === "result")

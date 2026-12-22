@@ -32,9 +32,8 @@ func TestCamunda7PublicModels(t *testing.T) {
 		{"invoiceApproval.bpmn", map[string]string{"StartEvent_1": "camunda:formKey", "UserTask_1": "camunda:assignee"}},
 		{"loanApproval.bpmn", map[string]string{"ServiceTask_1": "camunda:delegateExpression"}},
 		{"loan-granting.bpmn", map[string]string{
-			"Task_1lvjtd4": "camunda:script", "SubProcess_16kr5xn": "multiInstanceLoopCharacteristics",
+			"Task_1lvjtd4":         "camunda:script",
 			"SequenceFlow_17zmvol": "JUEL condition", "SequenceFlow_0vpum3q": "JUEL condition",
-			"StartEvent_1": "timerEventDefinition",
 		}},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
@@ -98,6 +97,29 @@ func TestAnalyzeErrorEndAndCall(t *testing.T) {
 <boundaryEvent id="B" attachedToRef="Sub"><errorEventDefinition errorRef="E"/></boundaryEvent><sequenceFlow id="e" sourceRef="B" targetRef="Call"/>
 <callActivity id="Call"><extensionElements><zeebe:calledElement processId="Q"/></extensionElements></callActivity><sequenceFlow id="f" sourceRef="Call" targetRef="Z"/><endEvent id="Z"/>
 <sequenceFlow id="g" sourceRef="Sub" targetRef="Y"/><endEvent id="Y"/></process></definitions>`, map[string]string{"n": "int"})
+	if err != nil || r.CompileError != "" {
+		t.Fatal(err, r.CompileError)
+	}
+	for _, n := range r.Nodes {
+		if n.Status == "needs-change" {
+			t.Errorf("%+v", n)
+		}
+	}
+}
+
+// What the engine runs is not reported as work to do.
+func TestAnalyzeEvents(t *testing.T) {
+	r, err := Analyze(`<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0">
+<signal id="Sig" name="PRICE"/><escalation id="Esc" escalationCode="LATE"/><process id="P" isExecutable="true">
+<startEvent id="S"><timerEventDefinition><timeCycle>0 8 * * *</timeCycle></timerEventDefinition></startEvent><sequenceFlow id="a" sourceRef="S" targetRef="Sub"/>
+<subProcess id="Sub"><multiInstanceLoopCharacteristics><extensionElements><zeebe:loopCharacteristics inputCollection="=[1,2]"/></extensionElements></multiInstanceLoopCharacteristics>
+<startEvent id="A"/><sequenceFlow id="b" sourceRef="A" targetRef="T"/><endEvent id="T"><terminateEventDefinition/></endEvent></subProcess>
+<sequenceFlow id="c" sourceRef="Sub" targetRef="Pay"/><userTask id="Pay"/><boundaryEvent id="C" attachedToRef="Pay"><compensateEventDefinition/></boundaryEvent>
+<userTask id="Refund" isForCompensation="true"/><association id="as" sourceRef="C" targetRef="Refund"/><textAnnotation id="note"/>
+<sequenceFlow id="d" sourceRef="Pay" targetRef="Wait"/><intermediateCatchEvent id="Wait"><timerEventDefinition><timeDate>2030-01-01T00:00:00Z</timeDate></timerEventDefinition></intermediateCatchEvent>
+<sequenceFlow id="e" sourceRef="Wait" targetRef="Send"/><intermediateThrowEvent id="Send"><signalEventDefinition signalRef="Sig"/></intermediateThrowEvent>
+<sequenceFlow id="f" sourceRef="Send" targetRef="Up"/><intermediateThrowEvent id="Up"><escalationEventDefinition escalationRef="Esc"/></intermediateThrowEvent>
+<sequenceFlow id="g" sourceRef="Up" targetRef="Z"/><endEvent id="Z"><compensateEventDefinition/></endEvent></process></definitions>`, nil)
 	if err != nil || r.CompileError != "" {
 		t.Fatal(err, r.CompileError)
 	}

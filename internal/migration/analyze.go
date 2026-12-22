@@ -67,8 +67,8 @@ func Analyze(source string, types map[string]string) (Report, error) {
 					}
 					condition.Reset()
 				}
-				if f.name == (xml.Name{Space: model, Local: "subProcess"}) && (f.starts != 1 || f.ends != 1) {
-					r.note(f.owner, "needs-change", f.line, "Subprocess entry/exit", "Use one start and one end within this subprocess. Merge alternate completion paths before its end and verify that outputs and interruptions still match.")
+				if f.name == (xml.Name{Space: model, Local: "subProcess"}) && (f.starts != 1 || f.ends < 1) {
+					r.note(f.owner, "needs-change", f.line, "Subprocess entry/exit", "Use one start and at least one end that completes this subprocess. Verify that outputs and interruptions still match.")
 				}
 				stack = stack[:len(stack)-1]
 			}
@@ -122,13 +122,13 @@ func Analyze(source string, types map[string]string) (Report, error) {
 			}
 		}
 		// An error end leaves a subprocess by its error event and does not
-		// count as a second way out.
+		// count as a way to complete it.
 		if t.Name.Space == model && k == "errorEventDefinition" && parent == (xml.Name{Space: model, Local: "endEvent"}) && len(stack) > 1 && stack[len(stack)-2].name == (xml.Name{Space: model, Local: "subProcess"}) {
 			stack[len(stack)-2].ends--
 		}
-		if t.Name.Space == model && (k == "timerEventDefinition" || k == "messageEventDefinition") && parent == (xml.Name{Space: model, Local: "startEvent"}) &&
+		if t.Name.Space == model && (k == "signalEventDefinition" || k == "messageEventDefinition") && parent == (xml.Name{Space: model, Local: "startEvent"}) &&
 			(len(stack) < 2 || !stack[len(stack)-2].eventSubprocess) {
-			r.note(owner, "needs-change", startLine, k, "Use an external scheduler or message adapter to start the workflow. Test duplicate delivery and correlation.")
+			r.note(owner, "needs-change", startLine, k, "Use an adapter that receives the message or signal and starts the workflow. Test duplicate delivery and correlation.")
 		}
 		stack = append(stack, frame{name: t.Name, id: node, owner: owner, line: startLine, eventSubprocess: t.Name == (xml.Name{Space: model, Local: "subProcess"}) && attribute(t, "", "triggeredByEvent") == "true"})
 		line, _ := d.InputPos()

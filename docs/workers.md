@@ -24,7 +24,7 @@ Deploy và start [before.yaml](../examples/verify/before.yaml) như trong [engin
 
 - Mỗi job có `lease` riêng. Không ghi lease vào log.
 - `variables` là các input đã map của task. `output` phải khớp `results` khai báo trên task.
-- Số đi qua `google.protobuf.Struct` dưới dạng double. Số nguyên chỉ chính xác trong khoảng ±2^53. Số lẻ trong output bị từ chối vì Orvex chỉ có kiểu `int`.
+- Số đi qua `google.protobuf.Struct` dưới dạng double. Số nguyên chỉ chính xác trong khoảng ±2^53. Số lẻ trong output cần kiểu `number`; kiểu `int` từ chối số lẻ.
 - `idempotency_key` có dạng `tenant/instance/step` và giữ nguyên qua các lần retry. Dùng nó để chống trùng tác dụng phụ, ví dụ trừ tiền hai lần khi worker chết sau khi trừ tiền nhưng trước `CompleteJob`.
 - `failures` là số lần đã lỗi, `max_attempts` là tổng số lần cho phép, mặc định 3.
 - Engine đánh thức các `ActivateJobs` đang chờ ngay khi có chuyển trạng thái trong cùng process. Job do replica khác tạo được thấy trong vòng một giây.

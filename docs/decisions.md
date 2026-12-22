@@ -71,4 +71,4 @@ Cả hai có thể interrupting (mặc định) hoặc non-interrupting (`cancel
 - Verify dùng đồng hồ ảo: một bước trong scope chưa xong khi event interrupting nổ thì bị cắt (không output, không đi tiếp), và event sớm nhất thắng. Boundary event của subprocess cắt được cả bước của event subprocess bên trong. Message nổ sau `seconds` của mock tính từ lúc vào scope; không có mock thì không bao giờ nổ. Hoàn thành đúng lúc event nổ vẫn tính là kịp. Verify hỗ trợ mock `RepeatAt` cho message non-interrupting và mô phỏng lần đầu của timer lặp. Xem giới hạn mô phỏng trong [events.md](events.md).
 - Giới hạn:
   - Không gắn event vào event subprocess. Không có luồng nào đi vào event subprocess.
-  - Boundary error, escalation, signal và conditional chưa được hỗ trợ.
+  - Conditional event chưa được hỗ trợ. Error: [flow.md](flow.md). Escalation và signal: [bpmn-events.md](bpmn-events.md).
